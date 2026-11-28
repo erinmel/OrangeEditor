@@ -10,9 +10,10 @@ It changes no graph semantics; where a change needs one (11), it is called out.
 
 Icon tabs live on the left and right rails. Top icons open side panels, and
 icons at the foot of each rail open the corresponding half of the bottom tray.
-Drag a tab to another area or onto another tab to place it before
-that tab. The tab's context menu offers the same four destinations for moving
-between areas. The icon rails have fixed widths. The side panels and bottom tray are resizable, and the two
+Drag a tab or spacing item to another area or between rail items; a preview
+follows the pointer and a thin line marks the insertion point. The tab's
+context menu offers the same four destinations for moving between areas. The
+icon rails have fixed widths. The side panels and bottom tray are resizable, and the two
 bottom areas appear side by side when both are open. The editor remembers tab
 placement, order, visibility, and panel sizes in application preferences.
 
@@ -21,7 +22,7 @@ right, Graph Info starts at the bottom left, and Problems and Log start at the b
 right. Right-click an icon to hide it, then right-click free space on a rail to add
 it back in that position. The Add icon menu shows each tool’s glyph and name.
 Context menus on an icon or empty rail can add fixed or flexible spacers and
-separators; drag these items to reorder them. Flexible spacers share available
+separators; drag these items to reorder them. Spacer slots use small, muted marks so they remain discoverable on the rail. Flexible spacers share available
 rail height. Docks use padded surfaces and gutters to separate adjacent panels.
 Resize edges become visible on hover or while dragging. Scrollbars expand within a
 reserved gutter.
@@ -32,13 +33,18 @@ sets separate corner radii for docks, windows, menus, and controls. Panels
 controls icon names and status items. Optional CPU and network readings are
 system-wide and sampled by the desktop.
 
+The status bar uses icons for execution and unsaved changes. Scrolling over the
+zoom percentage zooms the canvas around its center.
+
 The toolbar menu quickly shows or hides commands and adds fixed or flexible
 spacers and separators. In Customize toolbar, drag a command or spacing item to
 reorder it or move it between the left, center, and right groups. The drag preview
-shows the command’s icon and name, and the insertion line follows the target row.
-Flexible spacers share the room left after laying out the commands.
+shows the command or spacer and its name; a thin insertion marker tracks the target row. Fixed and flexible
+spacers have a small muted mark. Flexible command gaps share the available room
+and are capped at 96 UI points per gap.
 Keyboard shortcuts has its own action and key search, collapsible groups, and
-a confirmation before restoring defaults. Manage packages and graph bundles in
+a destructive confirmation before restoring defaults. The recorder reserves bare
+Enter to accept and bare Escape to cancel. Manage packages and graph bundles in
 Settings → Extensions → Packages. Native library approvals are on the Native
 plugins page.
 
@@ -53,10 +59,15 @@ includes group and section names, node labels, and aliases; a heading explains i
 purpose on hover.
 
 Right-click the main canvas and choose **Add comment**, or search for **Comment**,
-**note**, or **annotation** in the Nodes catalogue or canvas picker. Double-click a
-comment to edit it, drag it to move it, or use its menu to delete it. Comments have
-no ports and do not execute. They are saved with the graph and included when sharing
-it as a bundle.
+**note**, or **annotation** in the Nodes catalogue or canvas picker. The pointer
+shows a full-size note preview before placement. Click a comment’s body to edit it
+in place; its contextual menu can rename it, copy its text, duplicate or delete
+it, and change its icon, theme-aware color, or group. Custom colors are kept as the
+ten most recently used in editor preferences. A comment can be moved into or out
+of a group; grouped comments move with their frame and are hidden when it
+collapses. A group’s **Arrange** action arranges its nodes along their wires.
+Comments have no ports and do not execute. They are saved with the graph and
+included when sharing it as a bundle.
 
 Guard searches find Branch. Rising Edge and Falling Edge each have a Boolean
 input and a trigger output. When Value Changes Enough shows its tolerance on
@@ -185,8 +196,8 @@ combination in the selected language.
 | Problems | A small red or amber indicator at the top-right of the header reveals details on hover. Faulty ports and wires use the same diagnostic colour. A port outline shares the connector centre and follows its diamond, square or circle at every zoom. Clicking a validation marker opens Problems and clicking a runtime failure opens Log. The two views have independent search, filters and scroll positions. |
 | Run feedback | The reported execution route glows along the whole wire and fades in 160 ms. A stream wire with a current runtime sample shows small moving dots. A failed step retains its diagnostic dot until it succeeds. |
 | Empty | A graph with no nodes shows, at the centre of the canvas, how to begin: Tab or right-click to add a node, or drag one from the Nodes panel. |
-| Groups | Frames are drawn under cards and move by their title bars, including when collapsed. Snapping moves every member by the same offset and anchors the frame at its upper-left corner. Clicking a collapsed frame selects it for Ungroup. |
-| Comments | Canvas comments are portless editor annotations, not graph nodes. Click their body to edit plain text in place; the text area scrolls when needed. Drag the lower-right grip to resize, and drag the card to move it. Text commits on focus loss or Command/Ctrl+Enter; Escape discards the current edit. |
+| Groups | Frames are drawn under cards and move by their title bars, including when collapsed. Nodes and comments are members; snapping moves every member by the same offset and anchors the frame at its upper-left corner. The context menu can arrange the group's nodes along their wires. Clicking a collapsed frame selects it for Ungroup. |
+| Comments | Canvas comments are portless editor annotations, not graph nodes. Click their body to edit plain text in place; the text area scrolls when needed. Drag the prominent lower-right grip to resize, and drag the card to move it. Text commits on focus loss or Command/Ctrl+Enter; Escape discards the current edit. The context menu provides rename, copy, duplicate, delete, 30 note icons, ten theme-adaptive colors, custom colors, and group membership. |
 
 Click either connector, then click the opposite endpoint to wire without dragging.\nPress Escape, click the starting port again, or click the background to cancel.\n\n## 3. Cards
 

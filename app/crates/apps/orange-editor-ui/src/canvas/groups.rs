@@ -25,6 +25,8 @@ pub enum GroupEdit {
     Change(Group),
     /// Take the frame away and leave its nodes.
     Ungroup(String),
+    /// Arrange the nodes in the group along their wires.
+    Arrange(String),
 }
 
 fn color(group: &Group) -> Color32 {
@@ -40,6 +42,11 @@ impl Canvas {
             .iter()
             .filter(|group| group.collapsed)
             .flat_map(|group| group.nodes.iter().copied())
+            .collect();
+        self.hidden_comments = groups
+            .iter()
+            .filter(|group| group.collapsed)
+            .flat_map(|group| group.comments.iter().cloned())
             .collect();
         let hidden = &self.hidden;
         self.selection.retain(|node| !hidden.contains(node));
@@ -78,9 +85,8 @@ impl Canvas {
         self.hidden.contains(&node)
     }
 
-    /// The frame of a group in graph units: around its nodes with its title above, or,
-    /// collapsed, a small card where its nodes begin. `None` when none of its nodes is
-    /// placed.
+    /// The frame of a group in graph units: around its members with its title above, or,
+    /// collapsed, a small card at their top left.
     pub fn group_frame(&self, graph: &GraphView, group: &Group) -> Option<Rect> {
         let nodes: HashMap<NodeId, &NodeView> =
             graph.nodes.iter().map(|node| (node.id, &**node)).collect();
@@ -93,6 +99,14 @@ impl Canvas {
                     self.card(nodes.get(id)?).size,
                 ))
             })
+            .chain(group.comments.iter().filter_map(|id| {
+                self.comments
+                    .iter()
+                    .find(|comment| &comment.id == id)
+                    .map(|comment| {
+                        Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
+                    })
+            }))
             .reduce(|all, rect| all.union(rect))?;
         // Offsets from the first member to the frame are whole grid intervals.
         // The frame and members that were aligned can then snap together.
@@ -177,6 +191,12 @@ impl Canvas {
                         *place += by;
                     }
                 }
+                for comment in &mut self.comments {
+                    if group.comments.contains(&comment.id) {
+                        comment.at[0] += by.x;
+                        comment.at[1] += by.y;
+                    }
+                }
                 self.moving = true;
             }
             if touched.drag_stopped() && self.moving {
@@ -187,7 +207,19 @@ impl Canvas {
                             *place += by;
                         }
                     }
+                    for comment in &mut self.comments {
+                        if group.comments.contains(&comment.id) {
+                            comment.at[0] += by.x;
+                            comment.at[1] += by.y;
+                        }
+                    }
                 }
+                done.comment_moves.extend(
+                    self.comments
+                        .iter()
+                        .filter(|comment| group.comments.contains(&comment.id))
+                        .cloned(),
+                );
                 self.moving = false;
                 done.moved = true;
             }
@@ -367,6 +399,15 @@ impl Canvas {
                     self.select_many(&group.nodes);
                     ui.close();
                 }
+                if menu_action(
+                    ui,
+                    crate::icons::ARRANGE,
+                    t("arrange-selection"),
+                    group.nodes.len() > 1,
+                ) {
+                    done.group = Some(GroupEdit::Arrange(group.id.clone()));
+                    ui.close();
+                }
                 if menu_action(ui, crate::icons::UNGROUP, t("ungroup"), true) {
                     done.group = Some(GroupEdit::Ungroup(group.id.clone()));
                     ui.close();
@@ -453,11 +494,11 @@ impl Canvas {
                 colors.text,
             );
             if group.collapsed {
-                let count = group.nodes.len();
+                let count = group.nodes.len() + group.comments.len();
                 let _ = painter.text(
                     Pos2::new(shown.left() + 10.0 * zoom, title.bottom() + 15.0 * zoom),
                     Align2::LEFT_CENTER,
-                    tf("node-count", &[("count", count.into())]),
+                    tf("group-item-count", &[("count", count.into())]),
                     FontId::proportional(11.0 * zoom.max(0.5)),
                     colors.weak,
                 );
@@ -535,6 +576,7 @@ mod tests {
             name: "Original".into(),
             color: GROUP_COLORS[0],
             nodes: vec![node],
+            comments: Vec::new(),
             collapsed: true,
         };
         let mut canvas = Canvas::new();
@@ -707,6 +749,7 @@ mod tests {
             name: "An intentionally long group title that has nowhere to go".into(),
             color: GROUP_COLORS[0],
             nodes: vec![node],
+            comments: Vec::new(),
             collapsed: true,
         };
         let mut canvas = Canvas::new();
@@ -766,6 +809,7 @@ mod tests {
                 name: "Examples".into(),
                 color: [100, 100, 100],
                 nodes: vec![first, second],
+                comments: Vec::new(),
                 collapsed,
             };
             canvas.set_groups(vec![group.clone()]);

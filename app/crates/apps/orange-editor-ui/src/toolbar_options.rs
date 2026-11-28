@@ -491,18 +491,13 @@ impl Editor {
         rows: &[(usize, Action, egui::Rect)],
     ) {
         let payload = egui::DragAndDrop::payload::<Action>(ui.ctx());
-        let pickup = ui.ctx().animate_bool_with_time(
-            ui.scope_id().with("toolbar-drag-pickup"),
-            payload.is_some(),
-            ui.style().animation_time,
-        );
         let Some(action) = payload else {
             return;
         };
         let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
             return;
         };
-        self.toolbar_drag_preview(ui, *action, pointer, pickup);
+        self.toolbar_drag_preview(ui, *action, pointer);
         let clip = ui.clip_rect();
         if !clip.contains(pointer) {
             return;
@@ -529,15 +524,14 @@ impl Editor {
             .iter()
             .find(|(index, _, rect)| *index == group && pointer.y < rect.center().y);
         let target = before.map_or(zone.bottom() - 3.0, |(_, _, rect)| rect.top());
-        let line = ui.ctx().animate_value_with_time(
-            ui.scope_id().with(("toolbar-drop-line", group)),
-            target,
-            ui.style().animation_time,
-        );
-        ui.painter().hline(
-            zone.shrink(7.0).x_range(),
-            line,
-            ui.visuals().selection.stroke,
+        orange_ui_controls::drag_feedback::Marker::Line.paint(
+            ui,
+            ui.scope_id().with(("toolbar-drop-marker", group)),
+            clip,
+            egui::Rect::from_min_max(
+                egui::pos2(zone.left() + 12.0, target),
+                egui::pos2(zone.right() - 12.0, target),
+            ),
         );
         if ui.input(|input| input.pointer.primary_released()) {
             let _ = egui::DragAndDrop::take_payload::<Action>(ui.ctx());
@@ -547,67 +541,17 @@ impl Editor {
         }
     }
 
-    fn toolbar_drag_preview(
-        &self,
-        ui: &mut egui::Ui,
-        action: Action,
-        pointer: egui::Pos2,
-        pickup: f32,
-    ) {
+    fn toolbar_drag_preview(&self, ui: &mut egui::Ui, action: Action, pointer: egui::Pos2) {
         let (_, icon, _, _) = action.details();
         let label = action.title();
-        let bounds = ui.ctx().content_rect().shrink(4.0);
-        let painter = ui
-            .ctx()
-            .layer_painter(egui::LayerId::new(
-                egui::Order::Tooltip,
-                ui.scope_id().with("toolbar-drag-preview"),
-            ))
-            .with_clip_rect(bounds);
-        let theme = orange_ui_controls::Theme::of(ui);
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        let galley = painter.layout(
-            label.to_owned(),
-            font,
-            theme.text,
-            (bounds.width() - 42.0).max(1.0),
-        );
-        let size = galley.size() + egui::vec2(42.0, 14.0);
-        let offset = egui::vec2(15.0, 9.0 + 6.0 * pickup);
-        let prefer = if pointer.y + offset.y + size.y > bounds.bottom() {
-            pointer + egui::vec2(offset.x, -offset.y - size.y)
-        } else {
-            pointer + offset
-        };
-        let anchor = prefer
-            .min((bounds.max - size).max(bounds.min))
-            .max(bounds.min);
-        let rect = egui::Rect::from_min_size(anchor, size);
-        painter.rect_filled(
-            rect.translate(egui::vec2(0.0, 3.0)),
+        orange_ui_controls::drag_feedback::preview(
+            ui,
+            ui.scope_id().with("toolbar-drag-preview"),
+            pointer,
             self.corners.docks,
-            egui::Color32::from_black_alpha(75),
+            label,
+            |ui, rect, ink| icons::paint_command(ui, rect, icon, ink),
         );
-        painter.rect(
-            rect,
-            self.corners.docks,
-            theme.dialog,
-            ui.visuals().selection.stroke,
-            egui::StrokeKind::Inside,
-        );
-        let mut preview = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("toolbar-drag-icon")
-                .layer_id(painter.layer_id())
-                .max_rect(rect),
-        );
-        preview.set_clip_rect(bounds);
-        let icon_rect = egui::Rect::from_center_size(
-            anchor + egui::vec2(16.0, size.y / 2.0),
-            egui::Vec2::splat(16.0),
-        );
-        icons::paint_command(&preview, icon_rect, icon, theme.text);
-        painter.galley(anchor + egui::vec2(30.0, 7.0), galley, theme.text);
     }
 
     pub(super) fn toolbar_groups(
@@ -635,7 +579,8 @@ impl Editor {
         });
         let available = (ui.available_width() - trailing).max(1.0);
         let measured = base.iter().sum::<f32>();
-        let spacer = (available - measured).max(0.0) / spacers.iter().sum::<f32>().max(1.0);
+        let spacer =
+            ((available - measured).max(0.0) / spacers.iter().sum::<f32>().max(1.0)).min(96.0);
         let widths: [f32; 3] = std::array::from_fn(|index| base[index] + spacer * spacers[index]);
         let render = |editor: &mut Self, ui: &mut egui::Ui, host: &mut Host| {
             let origin = ui.cursor().left();
@@ -906,7 +851,7 @@ mod tests {
             );
         }
         let preview = render(&mut |ui| {
-            editor.toolbar_drag_preview(ui, Action::Snap, egui::pos2(150.0, 150.0), 1.0);
+            editor.toolbar_drag_preview(ui, Action::Snap, egui::pos2(150.0, 150.0));
         });
         assert_eq!(
             preview,
@@ -963,6 +908,7 @@ mod tests {
         };
         let target = center + egui::vec2(180.0, 3.0);
         let mut saw_preview = false;
+        let mut saw_drop_marker = false;
         for (step, events) in [
             vec![egui::Event::PointerMoved(grip)],
             vec![button(grip, true)],
@@ -984,9 +930,20 @@ mod tests {
                     })
                     .count()
                     >= 2;
+                saw_drop_marker = shapes.iter().any(|shape| {
+                    matches!(
+                        &shape.shape,
+                        egui::Shape::LineSegment { points: [a,b], stroke }
+                            if b.x-a.x > 200.0 && a.y == b.y && stroke.width == 1.0
+                    )
+                });
             }
         }
         assert!(saw_preview, "the command label follows the pointer");
+        assert!(
+            saw_drop_marker,
+            "the insertion marker follows the target row"
+        );
         assert_eq!(editor.toolbar_options.group(Action::New), 1);
     }
 

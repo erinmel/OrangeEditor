@@ -25,6 +25,44 @@ fn key(key: Key) -> Event {
     }
 }
 
+#[test]
+fn text_area_keeps_its_editor_accessible_with_a_word_counter_and_limit() {
+    use orange_ui_controls::{Surface, TextAreaCounter, TextAreaOptions, text_area_with_options};
+
+    let context = Context::default();
+    let id = egui::Id::unique("limited-text-area");
+    let mut text = String::new();
+    let mut draw = |events: Vec<Event>| {
+        let first_frame = events.is_empty();
+        let mut output = context.run_ui(input(380.0, events), |ui| {
+            let response = text_area_with_options(
+                ui,
+                Surface::Card,
+                id,
+                &mut text,
+                "",
+                TextAreaOptions {
+                    wrap: false,
+                    max_words: Some(1),
+                    counter: Some(TextAreaCounter::Words("words")),
+                    ..TextAreaOptions::default()
+                },
+            );
+            assert!(response.rect.height() > 30.0);
+            assert!(response.rect.is_finite());
+            if first_frame {
+                response.request_focus();
+            }
+        });
+        output.textures_delta.clear();
+        text.clone()
+    };
+
+    draw(Vec::new());
+    assert_eq!(draw(vec![Event::Text("first".into())]), "first");
+    assert_eq!(draw(vec![Event::Text(" second".into())]), "first");
+}
+
 fn luminance(color: egui::Color32) -> f32 {
     let [r, g, b, _] = egui::Rgba::from(color).to_array();
     0.2126 * r + 0.7152 * g + 0.0722 * b

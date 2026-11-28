@@ -529,6 +529,7 @@ pub struct Editor {
     system_status: SystemStatus,
     comment_edit: Option<orange_host::CanvasComment>,
     comment_focus: bool,
+    recent_comment_colors: Vec<String>,
     scale_applied: bool,
     shortcut_edit: Option<keymap::ShortcutEdit>,
     node_config_menu: Option<(NodeId, egui::Pos2)>,
@@ -795,6 +796,19 @@ impl Editor {
         };
         if document.draft.place(&self.canvas.places()).unwrap_or(false) {
             document.unsaved = true;
+        }
+    }
+
+    fn keep_layout_with_comments(&mut self, comments: &[orange_host::CanvasComment]) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let result = document
+            .draft
+            .place_with_comments(&self.canvas.places(), comments);
+        match result {
+            Ok(changed) => document.unsaved |= changed,
+            Err(error) => self.say(error.to_string()),
         }
     }
 
@@ -2180,82 +2194,107 @@ impl Editor {
 
     fn workspace_right(&mut self, ui: &mut egui::Ui) {
         if self.bars.zoom && self.document.is_some() {
-            ui.menu_button(format!("{:.0}%", self.canvas.zoom() * 100.0), |ui| {
-                let label = ui.label(t("canvas-zoom"));
-                let mut zoom = self.canvas.zoom();
-                let start = *canvas::ZOOM_RANGE.start();
-                let end = *canvas::ZOOM_RANGE.end();
-                let guides = [
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((0.50 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "50%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((0.75 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "75%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.00 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "100%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.25 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "125%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.50 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "150%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.75 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "175%",
-                    },
-                ];
-                if orange_ui_controls::guided_slider(
-                    ui,
-                    Surface::Dialog,
-                    &mut zoom,
-                    canvas::ZOOM_RANGE,
-                    orange_ui_controls::SliderBehavior::Free,
-                    orange_ui_controls::SliderMarks::NotchesAndValues,
-                    &guides,
-                )
-                .labelled_by(label.id)
-                .changed()
-                {
-                    self.canvas.zoom_around_center(zoom);
+            let zoom_control = ui
+                .menu_button(format!("{:.0}%", self.canvas.zoom() * 100.0), |ui| {
+                    let label = ui.label(t("canvas-zoom"));
+                    let mut zoom = self.canvas.zoom();
+                    let start = *canvas::ZOOM_RANGE.start();
+                    let end = *canvas::ZOOM_RANGE.end();
+                    let guides = [
+                        orange_ui_controls::SliderGuide {
+                            fraction: ((0.50 - f64::from(start))
+                                / (f64::from(end) - f64::from(start)))
+                                as f32,
+                            label: "50%",
+                        },
+                        orange_ui_controls::SliderGuide {
+                            fraction: ((0.75 - f64::from(start))
+                                / (f64::from(end) - f64::from(start)))
+                                as f32,
+                            label: "75%",
+                        },
+                        orange_ui_controls::SliderGuide {
+                            fraction: ((1.00 - f64::from(start))
+                                / (f64::from(end) - f64::from(start)))
+                                as f32,
+                            label: "100%",
+                        },
+                        orange_ui_controls::SliderGuide {
+                            fraction: ((1.25 - f64::from(start))
+                                / (f64::from(end) - f64::from(start)))
+                                as f32,
+                            label: "125%",
+                        },
+                        orange_ui_controls::SliderGuide {
+                            fraction: ((1.50 - f64::from(start))
+                                / (f64::from(end) - f64::from(start)))
+                                as f32,
+                            label: "150%",
+                        },
+                        orange_ui_controls::SliderGuide {
+                            fraction: ((1.75 - f64::from(start))
+                                / (f64::from(end) - f64::from(start)))
+                                as f32,
+                            label: "175%",
+                        },
+                    ];
+                    if orange_ui_controls::guided_slider(
+                        ui,
+                        Surface::Dialog,
+                        &mut zoom,
+                        canvas::ZOOM_RANGE,
+                        orange_ui_controls::SliderBehavior::Free,
+                        orange_ui_controls::SliderMarks::NotchesAndValues,
+                        &guides,
+                    )
+                    .labelled_by(label.id)
+                    .changed()
+                    {
+                        self.canvas.zoom_around_center(zoom);
+                    }
+                    ui.add_space(6.0);
+                    if ui.button(t("fit-to-view")).clicked() {
+                        self.canvas.fit();
+                        ui.close();
+                    }
+                    if ui.button(t("actual-size")).clicked() {
+                        self.canvas.reset_zoom();
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text(t("zoom-controls"));
+            if zoom_control.hovered() {
+                let delta = ui.input_mut(|input| {
+                    let delta = input.smooth_scroll_delta.y;
+                    input.smooth_scroll_delta.y = 0.0;
+                    delta
+                });
+                if delta != 0.0 {
+                    self.canvas
+                        .zoom_around_center(self.canvas.zoom() * (delta * 0.002).exp());
                 }
-                ui.add_space(6.0);
-                if ui.button(t("fit-to-view")).clicked() {
-                    self.canvas.fit();
-                    ui.close();
-                }
-                if ui.button(t("actual-size")).clicked() {
-                    self.canvas.reset_zoom();
-                    ui.close();
-                }
-            })
-            .response
-            .on_hover_text(t("zoom-controls"));
+            }
         }
-        let state = if self.is_running() {
-            t("running")
+        let (state, glyph) = if self.is_running() {
+            (t("running"), icons::RUN)
         } else if self.document.is_some() {
-            t("stopped")
+            (t("stopped"), icons::STOP)
         } else {
-            t("no-graph")
+            (t("no-graph"), icons::OPEN)
         };
         if self.bars.graph_state {
-            ui.label(state);
+            ui.horizontal(|ui| {
+                ui.label(icons::text(glyph));
+                ui.label(state);
+            });
         }
         if self.bars.graph_state && self.is_unsaved() {
-            ui.weak(t("unsaved"));
+            ui.horizontal(|ui| {
+                let accent = ui.visuals().warn_fg_color;
+                ui.label(icons::text(icons::SAVE).color(accent));
+                ui.colored_label(accent, t("unsaved"));
+            });
         }
         if self.bars.cpu
             && let Some(percent) = self.system_status.cpu_percent
@@ -2423,8 +2462,12 @@ impl Editor {
                         t("canvas-comment-help"),
                         None,
                         active,
-                        None,
-                        None,
+                        if self.node_search_previews {
+                            palette::ResultPreview::Comment
+                        } else {
+                            palette::ResultPreview::None
+                        },
+                        Some(comments::DEFINITION),
                     );
                     if row.drag_started() {
                         row.dnd_set_drag_payload(palette::PaletteDrag {
@@ -2485,7 +2528,10 @@ impl Editor {
                                                     &item.purpose,
                                                     None,
                                                     active,
-                                                    card,
+                                                    card.map_or(
+                                                        palette::ResultPreview::None,
+                                                        palette::ResultPreview::Node,
+                                                    ),
                                                     Some(&item.id),
                                                 );
                                                 if row.drag_started() {
@@ -2810,6 +2856,7 @@ impl Editor {
                 items: &comments,
                 editing: self.comment_edit.as_mut(),
                 focus: comment_focus,
+                recent_colors: &self.recent_comment_colors,
             },
         );
         if let Some(target) = self.canvas.pending_inbound_givers() {
@@ -2867,7 +2914,11 @@ impl Editor {
             }
         }
         if done.moved {
-            self.keep_layout();
+            if done.comment_moves.is_empty() {
+                self.keep_layout();
+            } else {
+                self.keep_layout_with_comments(&done.comment_moves);
+            }
         }
         if let Some(node) = done.trigger {
             self.trigger(host, node);

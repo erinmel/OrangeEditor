@@ -172,27 +172,6 @@ fn format_shortcut(binding: KeyboardShortcut) -> String {
     modifier_prefix(binding.modifiers) + binding.logical_key.name()
 }
 
-fn is_modifier_key(key: Key) -> bool {
-    matches!(
-        key.name().to_ascii_lowercase().as_str(),
-        "alt"
-            | "altleft"
-            | "altright"
-            | "control"
-            | "controlleft"
-            | "controlright"
-            | "shift"
-            | "shiftleft"
-            | "shiftright"
-            | "meta"
-            | "metaleft"
-            | "metaright"
-            | "super"
-            | "superleft"
-            | "superright"
-    )
-}
-
 fn shortcut_row(ui: &mut egui::Ui, width: f32, height: f32) -> (egui::Rect, [egui::Rect; 2]) {
     let (row, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let inner = row.shrink2(egui::vec2((width * 0.05).min(10.0), 0.0));
@@ -470,6 +449,7 @@ impl crate::Editor {
               "tree":{"guides":self.tree_style.guides,"arrows":self.tree_style.arrows,"background":self.tree_style.branch_background},
               "appearance":self.preferred_theme.map(egui::ThemePreference::name),
               "node_search_previews":self.node_search_previews,
+              "recent_comment_colors":self.recent_comment_colors,
               "wireless_opacity":self.canvas.wireless_opacity})
     }
     /// Restores supported preferences while preserving defaults for absent settings.
@@ -528,6 +508,22 @@ impl crate::Editor {
             branch_background: value["tree"]["background"].as_bool().unwrap_or(false),
         };
         self.node_search_previews = value["node_search_previews"].as_bool().unwrap_or(false);
+        self.recent_comment_colors.clear();
+        if let Some(colors) = value["recent_comment_colors"].as_array() {
+            for color in colors.iter().filter_map(serde_json::Value::as_str) {
+                if orange_host::parse_rgba_hex(color).is_some()
+                    && !self
+                        .recent_comment_colors
+                        .iter()
+                        .any(|recent| recent.eq_ignore_ascii_case(color))
+                {
+                    self.recent_comment_colors.push(color.to_owned());
+                    if self.recent_comment_colors.len() == 10 {
+                        break;
+                    }
+                }
+            }
+        }
         self.canvas.wireless_opacity = value["wireless_opacity"]
             .as_u64()
             .and_then(|percent| u8::try_from(percent.min(100)).ok())
@@ -654,7 +650,7 @@ impl crate::Editor {
                         Surface::Dialog,
                         t("restore-default-shortcuts"),
                         t("cancel"),
-                        controls::ButtonTone::Neutral,
+                        controls::ButtonTone::Danger,
                         true,
                     );
                     reset_requested = confirm.clicked();
@@ -853,42 +849,22 @@ impl crate::Editor {
         let Some(mut edit) = self.shortcut_edit.take() else {
             return;
         };
+        let mut accept = false;
         if edit.recording {
-            let captured = ui.input_mut(|input| {
-                if !input.focused {
-                    return None;
+            use orange_ui_controls::shortcut_capture::Capture;
+            match orange_ui_controls::shortcut_capture::capture(ui) {
+                Capture::Waiting => {}
+                Capture::Cancel => return,
+                Capture::Accept => {
+                    accept = true;
+                    edit.recording = false;
+                    edit.focus = true;
                 }
-                let captured = input.events.iter().find_map(|event| match *event {
-                    egui::Event::Key {
-                        key,
-                        modifiers,
-                        pressed: true,
-                        repeat: false,
-                        ..
-                    } if !is_modifier_key(key) => Some((key, modifiers)),
-                    _ => None,
-                });
-
-                input.events.retain(|event| {
-                    !matches!(
-                        event,
-                        egui::Event::Key { pressed: true, .. }
-                            | egui::Event::Text(_)
-                            | egui::Event::Copy
-                            | egui::Event::Cut
-                            | egui::Event::Paste(_)
-                            | egui::Event::PasteImage(_)
-                    )
-                });
-                captured
-            });
-            if let Some((key, modifiers)) = captured {
-                edit.recording = false;
-                if key == Key::Escape && modifiers.is_none() {
-                    return;
+                Capture::Chord(chord) => {
+                    edit.text = format_shortcut(normalized(chord.modifiers, chord.logical_key));
+                    edit.recording = false;
+                    edit.focus = true;
                 }
-                edit.text = format_shortcut(normalized(modifiers, key));
-                edit.focus = true;
             }
         } else if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
             return;
@@ -943,7 +919,9 @@ impl crate::Editor {
                 )));
                 field.state.store(ui.ctx(), response.id);
             }
-            let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            let enter = accept
+                || (response.lost_focus()
+                    && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)));
             let binding = parse_shortcut(&edit.text);
             let can_apply = !edit.recording
                 && binding.is_some_and(|binding| {

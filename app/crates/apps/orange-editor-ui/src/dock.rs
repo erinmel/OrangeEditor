@@ -105,22 +105,20 @@ const AREA_LABELS: [&str; 4] = [
 const RAIL: f32 = 30.0;
 pub(super) type DockSplitter = (usize, egui::Rect, f32, f32);
 
-pub(super) fn workspace_scroll() -> egui::style::ScrollStyle {
-    egui::style::ScrollStyle {
-        bar_width: 8.0,
-        floating_width: 4.0,
-        floating_allocated_width: 13.0,
-        bar_inner_margin: 3.0,
-        bar_outer_margin: 2.0,
-        dormant_handle_opacity: 0.42,
-        active_handle_opacity: 0.65,
-        interact_handle_opacity: 0.9,
-        dormant_background_opacity: 0.0,
-        active_background_opacity: 0.0,
-        interact_background_opacity: 0.0,
-        ..egui::style::ScrollStyle::floating()
-    }
+fn dock_insertion_before(
+    area: usize,
+    pointer: egui::Pos2,
+    slots: &[(DockItem, egui::Rect)],
+    dock: &Dock,
+) -> Option<DockItem> {
+    slots
+        .iter()
+        .filter(|(item, rect)| dock.item_area(*item) == Some(area) && pointer.y < rect.center().y)
+        .min_by(|(_, left), (_, right)| left.center().y.total_cmp(&right.center().y))
+        .map(|(item, _)| *item)
 }
+
+pub(super) use orange_ui_controls::navigation::inset_scrollbar as workspace_scroll;
 
 #[derive(Clone, Debug)]
 pub(super) struct Dock {
@@ -720,7 +718,7 @@ impl Editor {
 
     fn dock_drop(
         &mut self,
-        ui: &egui::Ui,
+        ui: &mut egui::Ui,
         targets: [egui::Rect; 4],
         rails: [egui::Rect; 4],
         slots: &[(DockItem, egui::Rect)],
@@ -731,6 +729,7 @@ impl Editor {
         let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
             return;
         };
+        self.dock_drag_preview(ui, *item, pointer);
         let Some((area, target)) = rails
             .iter()
             .enumerate()
@@ -739,21 +738,48 @@ impl Editor {
         else {
             return;
         };
-        let before = slots
-            .iter()
-            .find(|(slot, rect)| self.dock.item_area(*slot) == Some(area) && rect.contains(pointer))
-            .map(|(item, _)| *item);
-        ui.ctx()
-            .layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::unique("dock-drop"),
-            ))
-            .rect_stroke(
+        let over_rail = rails[area].contains(pointer);
+        let before = over_rail
+            .then(|| dock_insertion_before(area, pointer, slots, &self.dock))
+            .flatten();
+        let marker = ui.scope_id().with(("dock-drop", area));
+        if !over_rail {
+            orange_ui_controls::drag_feedback::Marker::Outline.paint(
+                ui,
+                marker,
+                ui.clip_rect(),
                 target.shrink(1.0),
-                4,
-                ui.visuals().selection.stroke,
-                egui::StrokeKind::Inside,
             );
+        } else {
+            let area_slots = slots
+                .iter()
+                .filter(|(slot, _)| self.dock.item_area(*slot) == Some(area))
+                .collect::<Vec<_>>();
+            let y = before
+                .and_then(|item| {
+                    area_slots
+                        .iter()
+                        .find(|(slot, _)| *slot == item)
+                        .map(|(_, rect)| rect.top())
+                })
+                .or_else(|| {
+                    area_slots
+                        .iter()
+                        .map(|(_, rect)| rect.bottom())
+                        .max_by(f32::total_cmp)
+                })
+                .unwrap_or(pointer.y)
+                .clamp(rails[area].top() + 2.0, rails[area].bottom() - 2.0);
+            orange_ui_controls::drag_feedback::Marker::Line.paint(
+                ui,
+                marker,
+                rails[area],
+                egui::Rect::from_min_max(
+                    egui::pos2(rails[area].left() + 5.0, y),
+                    egui::pos2(rails[area].right() - 5.0, y),
+                ),
+            );
+        }
         if ui.input(|input| input.pointer.primary_released()) {
             let _ = egui::DragAndDrop::take_payload::<DockItem>(ui.ctx());
             self.dock.move_item(*item, area, before);
@@ -763,6 +789,28 @@ impl Editor {
             }
             ui.ctx().request_repaint();
         }
+    }
+
+    fn dock_drag_preview(&self, ui: &mut egui::Ui, item: DockItem, pointer: egui::Pos2) {
+        let (label, icon, spacing) = match item {
+            DockItem::Tool(tool) => (t(tool.key()), Some(tool.icon()), None),
+            DockItem::Spacing { kind, .. } => (t(kind.key()), None, Some(kind)),
+        };
+        orange_ui_controls::drag_feedback::preview(
+            ui,
+            ui.scope_id().with("dock-drag-preview"),
+            pointer,
+            self.corners.docks,
+            label,
+            |ui, rect, ink| {
+                if let Some(kind) = spacing {
+                    kind.paint(ui, rect, false);
+                }
+                if let Some(icon) = icon {
+                    icons::paint_command(ui, rect, icon, ink);
+                }
+            },
+        );
     }
 
     fn dock_surface(&mut self, ui: &mut egui::Ui, host: &mut Host, tool: Tool) {
@@ -827,6 +875,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dock_drop_inserts_before_the_next_visible_slot_between_items() {
+        let mut dock = Dock::default();
+        let divider = DockItem::Spacing {
+            kind: Spacing::Divider,
+            id: 8,
+        };
+        let tool = DockItem::Tool(Tool::Variables);
+        dock.items[0] = vec![DockItem::Tool(Tool::Nodes), divider, tool];
+        let slots = [
+            (
+                DockItem::Tool(Tool::Nodes),
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(30.0, 26.0)),
+            ),
+            (
+                divider,
+                egui::Rect::from_min_size(egui::pos2(0.0, 30.0), egui::vec2(30.0, 8.0)),
+            ),
+            (
+                tool,
+                egui::Rect::from_min_size(egui::pos2(0.0, 44.0), egui::vec2(30.0, 26.0)),
+            ),
+        ];
+
+        assert_eq!(
+            dock_insertion_before(0, egui::pos2(15.0, 43.0), &slots, &dock),
+            Some(tool)
+        );
+        assert_eq!(
+            dock_insertion_before(0, egui::pos2(15.0, 80.0), &slots, &dock),
+            None
+        );
+    }
+
+    #[test]
     fn dragging_an_icon_moves_it_to_an_empty_area_and_persists() {
         let mut editor = Editor::new();
         let ctx = egui::Context::default();
@@ -848,7 +930,7 @@ mod tests {
         );
         let mut frame = |editor: &mut Editor, events| {
             positions.lock().unwrap().clear();
-            ctx.run_ui(
+            let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(screen),
                     events,
@@ -857,10 +939,12 @@ mod tests {
                 |ui| {
                     editor.dock_layout(ui, &mut host);
                 },
-            )
-            .drop_without_applying_deltas();
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            shapes
         };
-        frame(&mut editor, vec![]);
+        let _ = frame(&mut editor, vec![]);
         let start = {
             let positions = positions.lock().unwrap();
             let at = |tool: Tool| {
@@ -884,14 +968,28 @@ mod tests {
             button: egui::PointerButton::Primary,
             modifiers: egui::Modifiers::NONE,
         };
-        for events in [
-            vec![egui::Event::PointerMoved(start)],
-            vec![button(start, true)],
-            vec![egui::Event::PointerMoved(destination)],
-            vec![button(destination, false)],
-        ] {
-            frame(&mut editor, events);
-        }
+        let _ = frame(&mut editor, vec![egui::Event::PointerMoved(start)]);
+        let _ = frame(&mut editor, vec![button(start, true)]);
+        let _ = frame(
+            &mut editor,
+            vec![egui::Event::PointerMoved(start + egui::vec2(12.0, 0.0))],
+        );
+        let shapes = frame(&mut editor, vec![egui::Event::PointerMoved(destination)]);
+        assert!(
+            positions.lock().unwrap().iter().any(|(icon, center)| {
+                *icon == Tool::Nodes.icon() && center.x > screen.center().x
+            }),
+            "the dragged tool icon follows the pointer"
+        );
+        assert!(
+            shapes.iter().any(|shape| matches!(
+                &shape.shape,
+                egui::Shape::LineSegment { points: [a,b], stroke }
+                    if (16.0..=RAIL).contains(&(b.x-a.x)) && a.y == b.y && stroke.width == 1.0
+            )),
+            "the insertion marker is visible between dock slots"
+        );
+        let _ = frame(&mut editor, vec![button(destination, false)]);
         assert_eq!(editor.dock.area(Tool::Nodes), Some(3));
         assert_eq!(editor.dock.active[3], Some(Tool::Nodes));
         let mut restored = Editor::new();

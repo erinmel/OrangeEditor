@@ -1385,6 +1385,19 @@ impl Editor {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
         let visuals = ui.visuals_mut();
         visuals.widgets.inactive.weak_bg_fill = visuals.extreme_bg_color;
+        if let Some(id) = self.canvas.selected_comment()
+            && let Some(comment) = self
+                .document
+                .as_ref()
+                .and_then(|document| document.draft.comments().find(|comment| comment.id == id))
+        {
+            ui.strong(comment.title.as_deref().unwrap_or(t("canvas-comment")));
+            ui.add(egui::Label::new(&comment.text).wrap().selectable(true));
+            if ui.button(t("canvas-comment-edit")).clicked() {
+                self.apply_comment_action(crate::comments::Action::Edit(comment));
+            }
+            return;
+        }
         let selected = self.canvas.selected().and_then(|id| {
             self.graph()?
                 .nodes

@@ -280,6 +280,8 @@ pub struct CanvasResponse {
     pub quick_add: Option<([f32; 2], Pos2)>,
     /// A group was changed or taken away on the canvas.
     pub group: Option<GroupEdit>,
+    /// Comments moved with a group frame.
+    pub(crate) comment_moves: Vec<orange_host::CanvasComment>,
     /// Ctrl+G was pressed: the selected nodes are to be grouped.
     pub group_selection: bool,
     /// The second mouse button was clicked: on what, and where in graph units and on
@@ -494,6 +496,9 @@ pub struct Canvas {
     groups: Vec<orange_host::Group>,
     selected_group_frame: Option<String>,
     hidden: HashSet<NodeId>,
+    hidden_comments: HashSet<String>,
+    comments: Vec<orange_host::CanvasComment>,
+    selected_comment: Option<String>,
     /// A node just spawned from an emitter that follows the pointer until a click
     /// places it (+ Add Subscriber).
     follow: Option<NodeId>,
@@ -572,6 +577,9 @@ impl Default for Canvas {
             groups: Vec::new(),
             selected_group_frame: None,
             hidden: HashSet::new(),
+            hidden_comments: HashSet::new(),
+            comments: Vec::new(),
+            selected_comment: None,
             follow: None,
             wireless_opacity: DEFAULT_WIRELESS_OPACITY,
             wireless_rest: None,
@@ -687,6 +695,7 @@ pub(crate) struct CanvasCommentState<'a> {
     pub items: &'a [orange_host::CanvasComment],
     pub editing: Option<&'a mut orange_host::CanvasComment>,
     pub focus: bool,
+    pub recent_colors: &'a [String],
 }
 
 impl Canvas {
@@ -794,6 +803,9 @@ impl Canvas {
         self.text_heights.clear();
         self.selected_group_frame = None;
         self.collapsed_spectra.clear();
+        self.comments.clear();
+        self.selected_comment = None;
+        self.hidden_comments.clear();
         self.titles = titles(graph);
         self.places = self.auto_layout(graph);
         self.forget_missing();
@@ -950,7 +962,18 @@ impl Canvas {
     }
 
     /// Selects these nodes. With exactly one, it is also the one whose properties show.
+    pub(super) fn select_comment(&mut self, id: String) {
+        self.select(None);
+        self.selected_wire = None;
+        self.selected_comment = Some(id);
+    }
+
+    pub(super) fn selected_comment(&self) -> Option<&str> {
+        self.selected_comment.as_deref()
+    }
+
     pub fn select_many(&mut self, nodes: &[NodeId]) {
+        self.selected_comment = None;
         self.selected_group_frame = None;
         self.selection = nodes
             .iter()
@@ -1659,6 +1682,7 @@ impl Canvas {
                 items: &[],
                 editing: None,
                 focus: false,
+                recent_colors: &[],
             },
         )
     }
@@ -1678,6 +1702,9 @@ impl Canvas {
     ) -> CanvasResponse {
         crate::icons::install(ui.ctx());
         let mut done = CanvasResponse::default();
+        if !self.moving {
+            self.comments = comments.items.to_vec();
+        }
         // A Bridge In's picker lists the Bridge Outs; a bound one shows its Bridge Out's
         // current channel name.
         self.bridges = graph
@@ -2219,7 +2246,9 @@ impl Canvas {
                 let at = graph_point(screen, self.origin, self.zoom);
                 done.quick_add = Some(([at.x, at.y], screen));
             }
-            if delete && let Some(wire) = self.selected_wire.take() {
+            if delete && let Some(id) = self.selected_comment.take() {
+                done.comment = Some(crate::comments::Action::Delete(id));
+            } else if delete && let Some(wire) = self.selected_wire.take() {
                 done.remove_wire = Some(wire);
             } else if delete && !self.selection.is_empty() {
                 done.remove = self.selection();
@@ -3296,6 +3325,12 @@ impl Canvas {
                         }
                     });
                 }
+            } else if drag.item.id == crate::comments::DEFINITION {
+                let rect = Rect::from_min_size(
+                    at,
+                    Vec2::from(orange_host::CanvasComment::DEFAULT_SIZE) * zoom,
+                );
+                crate::comments::preview(ui, &painter, rect);
             } else {
                 let rect = Rect::from_min_size(at, Vec2::new(NODE_WIDTH, HEADER_HEIGHT) * zoom);
                 painter.rect_filled(rect, CARD_RADIUS * zoom, colors.header);
@@ -3325,7 +3360,10 @@ impl Canvas {
             }
         }
         let mut editing_comment = comments.editing;
-        for comment in comments.items {
+        for comment in &self.comments {
+            if self.hidden_comments.contains(&comment.id) {
+                continue;
+            }
             let rect = Rect::from_min_size(
                 area.min + (Pos2::from(comment.at) - self.origin) * self.zoom,
                 Vec2::from(comment.size) * self.zoom,
@@ -3337,8 +3375,13 @@ impl Canvas {
                     comment,
                     rect,
                     self.zoom,
-                    editing_comment.as_deref_mut(),
-                    comments.focus,
+                    crate::comments::CardContext {
+                        editing: editing_comment.as_deref_mut(),
+                        focus: comments.focus,
+                        selected: self.selected_comment.as_deref() == Some(comment.id.as_str()),
+                        groups: &self.groups,
+                        recent_colors: comments.recent_colors,
+                    },
                 )
             {
                 done.comment = Some(action);

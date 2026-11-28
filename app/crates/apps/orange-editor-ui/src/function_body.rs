@@ -215,6 +215,7 @@ impl Editor {
                         items: &[],
                         editing: None,
                         focus: false,
+                        recent_colors: &[],
                     },
                 )
             })

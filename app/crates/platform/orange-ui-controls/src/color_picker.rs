@@ -99,6 +99,8 @@ fn checkers(ui: &Ui, rect: Rect, theme: super::Theme) {
     ui.painter().add(mesh);
 }
 
+const DEFAULT_FORMATS: &[Format] = &[Format::Hex, Format::Rgb, Format::Hsl, Format::Cmyk];
+
 /// Attach a picker to any clickable response. Returns a color when Apply is clicked.
 /// Recent colors are shared by all pickers in this egui context for its lifetime.
 pub fn popup(
@@ -107,6 +109,18 @@ pub fn popup(
     current: [u8; 4],
     show_alpha: bool,
     labels: Labels<'_>,
+) -> Option<[u8; 4]> {
+    popup_with_formats(parent, anchor, current, show_alpha, labels, DEFAULT_FORMATS)
+}
+
+/// Opens a popup with the requested set of display formats.
+pub fn popup_with_formats(
+    parent: &Ui,
+    anchor: &Response,
+    current: [u8; 4],
+    show_alpha: bool,
+    labels: Labels<'_>,
+    formats: &[Format],
 ) -> Option<[u8; 4]> {
     let id = anchor.id.with("orange-color-picker");
     if !anchor.clicked() && !Popup::is_id_open(&anchor.ctx, id) {
@@ -123,12 +137,12 @@ pub fn popup(
             .data_mut(|data| data.insert_temp(id, Some(Draft::new(current, show_alpha))));
     }
     let mut applied = None;
-    Popup::menu(anchor)
+    Popup::from_toggle_button_response(anchor)
         .id(id)
         .frame(super::popup_frame(parent))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            applied = inline(ui, id, current, show_alpha, labels);
+            applied = inline_with_formats(ui, id, current, show_alpha, labels, formats);
         });
     applied
 }
@@ -146,12 +160,43 @@ pub fn inline(
     show_alpha: bool,
     labels: Labels<'_>,
 ) -> Option<[u8; 4]> {
+    inline_with_formats(ui, id, current, show_alpha, labels, DEFAULT_FORMATS)
+}
+
+/// Draws the picker with the given display choices. An empty list uses Hex.
+pub fn inline_with_formats(
+    ui: &mut Ui,
+    id: Id,
+    current: [u8; 4],
+    show_alpha: bool,
+    labels: Labels<'_>,
+    formats: &[Format],
+) -> Option<[u8; 4]> {
     let recent_id = Id::unique("orange-recent-colors");
     let theme = super::Theme::of(ui);
     let mut applied = None;
     let mut draft = ui
         .data_mut(|data| data.get_temp_mut_or_default::<Option<Draft>>(id).take())
         .unwrap_or_else(|| Draft::new(current, show_alpha));
+    let wanted = if formats.is_empty() {
+        &[Format::Hex][..]
+    } else {
+        formats
+    };
+    let choices: Vec<_> = DEFAULT_FORMATS
+        .iter()
+        .copied()
+        .filter(|mode| wanted.contains(mode))
+        .map(|mode| (mode, mode.label(show_alpha)))
+        .collect();
+    if !wanted.contains(&draft.format) {
+        draft.format = wanted[0];
+        draft.refresh_text(show_alpha);
+    }
+    if !show_alpha && draft.color[3] != 255 {
+        draft.color[3] = 255;
+        draft.refresh_text(false);
+    }
     let width = (ui.ctx().content_rect().width() - 28.0).clamp(176.0, 280.0);
     let track = 18.0;
     let gap = super::SPACE_MEDIUM;
@@ -214,42 +259,10 @@ pub fn inline(
             bar_mark(ui, alpha.rect, 1.0 - f32::from(draft.color[3]) / 255.0);
         }
     });
-    ui.horizontal_top(|ui| {
-        let mut edited = false;
-        let count = if show_alpha { 4 } else { 3 };
-        let columns = if show_alpha { 4.0 } else { 3.0 };
-        let cell_width = (width + gap) / columns - gap;
-        for (&name, channel) in labels.channels.iter().zip(&mut draft.color).take(count) {
-            edited |= ui
-                .allocate_ui_with_layout(
-                    vec2(
-                        cell_width,
-                        16.0 + ui.spacing().item_spacing.y + ui.spacing().interact_size.y,
-                    ),
-                    egui::Layout::top_down(egui::Align::Center),
-                    |ui| {
-                        let label = ui.add_sized(
-                            [cell_width, 16.0],
-                            egui::Label::new(egui::RichText::new(name).weak()).truncate(),
-                        );
-                        ui.add_sized(
-                            [cell_width, ui.spacing().interact_size.y],
-                            egui::DragValue::new(channel).range(0..=255),
-                        )
-                        .labelled_by(label.id)
-                        .changed()
-                    },
-                )
-                .inner;
-        }
-        if edited {
-            draft.hsv = opaque_hsv(draft.color);
-        }
-    });
     if draft.color != old {
         draft.refresh_text(show_alpha);
     }
-    ui.separator();
+    ui.add_space(super::SPACE_SMALL);
     let format = draft.format;
     let label = ui
         .horizontal_wrapped(|ui| {
@@ -260,10 +273,7 @@ pub fn inline(
                 super::Surface::Dialog,
                 &label,
                 &mut draft.format,
-                &[
-                    (Format::Hex, "Hex"),
-                    (Format::Rgb, if show_alpha { "RGBA" } else { "RGB" }),
-                ],
+                &choices,
             );
             label
         })
@@ -271,7 +281,45 @@ pub fn inline(
     if draft.format != format {
         draft.refresh_text(show_alpha);
     }
-    let field = super::input_frame(ui, super::Surface::Dialog, super::CONTROL_RADIUS);
+    if draft.format == Format::Rgb {
+        ui.horizontal_top(|ui| {
+            let mut edited = false;
+            let count = if show_alpha { 4 } else { 3 };
+            let columns = if show_alpha { 4.0 } else { 3.0 };
+            let cell_width = (width + gap) / columns - gap;
+            for (&name, channel) in labels.channels.iter().zip(&mut draft.color).take(count) {
+                edited |= ui
+                    .allocate_ui_with_layout(
+                        vec2(
+                            cell_width,
+                            16.0 + ui.spacing().item_spacing.y + ui.spacing().interact_size.y,
+                        ),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            let label = ui.add_sized(
+                                [cell_width, 16.0],
+                                egui::Label::new(egui::RichText::new(name).weak()).truncate(),
+                            );
+                            ui.add_sized(
+                                [cell_width, ui.spacing().interact_size.y],
+                                egui::DragValue::new(channel).range(0..=255),
+                            )
+                            .labelled_by(label.id)
+                            .changed()
+                        },
+                    )
+                    .inner;
+            }
+            if edited {
+                draft.hsv = opaque_hsv(draft.color);
+            }
+        });
+        if draft.color != old {
+            draft.refresh_text(show_alpha);
+        }
+    }
+    let radius = super::control_radius(ui.ctx());
+    let field = super::input_frame(ui, super::Surface::Dialog, radius);
     let response = ui
         .add(
             egui::TextEdit::singleline(&mut draft.text)
@@ -283,7 +331,7 @@ pub fn inline(
                 .font(egui::TextStyle::Monospace),
         )
         .labelled_by(label.id);
-    super::paint_input_focus(ui, &response, super::CONTROL_RADIUS);
+    super::paint_input_focus(ui, &response, radius);
     if response.changed() {
         let color = parse(&draft.text);
         draft.invalid = color.is_none();
@@ -293,6 +341,9 @@ pub fn inline(
             }
             draft.set_color(color);
         }
+    }
+    if response.lost_focus() && !draft.invalid {
+        draft.refresh_text(show_alpha);
     }
     if draft.invalid {
         ui.colored_label(theme.danger, labels.invalid_value);
@@ -320,7 +371,7 @@ pub fn inline(
             }
         });
     }
-    ui.separator();
+    ui.add_space(super::SPACE_SMALL);
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
@@ -330,7 +381,7 @@ pub fn inline(
                 super::Surface::Dialog,
                 super::Action::Primary,
                 !draft.invalid,
-                egui::Button::new(labels.apply).min_size(vec2(76.0, 0.0)),
+                egui::Button::new(labels.apply),
             )
             .clicked()
             {
@@ -347,7 +398,7 @@ pub fn inline(
             if super::button(
                 ui,
                 super::Surface::Dialog,
-                super::Action::Outline,
+                super::Action::Tertiary,
                 true,
                 egui::Button::new(labels.cancel).min_size(vec2(76.0, 0.0)),
             )
@@ -369,13 +420,26 @@ fn hex([r, g, b, a]: [u8; 4], alpha: bool) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Format {
+/// Text representations of the same sRGB sample. CMYK is an unprofiled conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
     Hex,
     Rgb,
+    Hsl,
+    Cmyk,
 }
 
 impl Format {
+    fn label(self, alpha: bool) -> &'static str {
+        match self {
+            Self::Hex => "Hex",
+            Self::Rgb if alpha => "RGBA",
+            Self::Rgb => "RGB",
+            Self::Hsl => "HSL",
+            Self::Cmyk => "CMYK",
+        }
+    }
+
     fn encode(self, color: [u8; 4], alpha: bool) -> String {
         let [r, g, b, a] = color;
         match (self, alpha) {
@@ -386,6 +450,8 @@ impl Format {
                 let alpha = alpha.trim_end_matches('0').trim_end_matches('.');
                 format!("rgba({r}, {g}, {b}, {alpha})")
             }
+            (Self::Hsl, _) => hsl_text(color, alpha),
+            (Self::Cmyk, _) => cmyk_text(color, alpha),
         }
     }
 }
@@ -393,10 +459,28 @@ impl Format {
 fn parse(text: &str) -> Option<[u8; 4]> {
     let text = text.trim();
     if let Some((name, body)) = text.split_once('(') {
-        if !name.eq_ignore_ascii_case("rgb") && !name.eq_ignore_ascii_case("rgba") {
-            return None;
-        }
-        return parse_rgb(body.strip_suffix(')')?);
+        let body = body.strip_suffix(')')?;
+        return match name.to_ascii_lowercase().as_str() {
+            "rgb" | "rgba" => parse_rgb(body),
+            "hsl" | "hsla" => parse_model::<3>(body, |[h, s, l]| {
+                let [h, s, l] = [h.parse::<f32>().ok()?, percent(s)?, percent(l)?];
+                if !h.is_finite() {
+                    return None;
+                }
+                let h = h.rem_euclid(360.0) / 30.0;
+                let chroma = s * l.min(1.0 - l);
+                Some([0.0, 8.0, 4.0].map(|offset| {
+                    let k = (offset + h) % 12.0;
+                    l - chroma * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+                }))
+            }),
+            "cmyk" => parse_model::<4>(body, |channels| {
+                let [c, m, y, k] = channels.map(percent);
+                let black = 1.0 - k?;
+                Some([1.0 - c?, 1.0 - m?, 1.0 - y?].map(|channel| channel * black))
+            }),
+            _ => None,
+        };
     }
     let text = text.strip_prefix('#').unwrap_or(text);
     if !matches!(text.len(), 3 | 4 | 6 | 8) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -410,6 +494,89 @@ fn parse(text: &str) -> Option<[u8; 4]> {
         *channel = if width == 1 { byte * 17 } else { byte };
     }
     Some(color)
+}
+
+fn alpha_suffix(alpha: bool, a: u8) -> String {
+    if alpha {
+        format!(" / {:.3}", f32::from(a) / 255.0)
+    } else {
+        String::new()
+    }
+}
+
+fn hsl_text([r, g, b, a]: [u8; 4], alpha: bool) -> String {
+    let [r, g, b] = [r, g, b].map(|channel| f32::from(channel) / 255.0);
+    let high = r.max(g).max(b);
+    let low = r.min(g).min(b);
+    let delta = high - low;
+    let lightness = (high + low) * 0.5;
+    let (hue, saturation) = if delta == 0.0 {
+        (0.0, 0.0)
+    } else {
+        let sector = if high == r {
+            (g - b) / delta
+        } else if high == g {
+            (b - r) / delta + 2.0
+        } else {
+            (r - g) / delta + 4.0
+        };
+        (
+            60.0 * sector.rem_euclid(6.0),
+            (delta / (2.0 * lightness.min(1.0 - lightness))).min(1.0),
+        )
+    };
+    format!(
+        "hsl({hue:.3} {:.3}% {:.3}%{})",
+        saturation * 100.0,
+        lightness * 100.0,
+        alpha_suffix(alpha, a)
+    )
+}
+
+fn cmyk_text([r, g, b, a]: [u8; 4], alpha: bool) -> String {
+    let rgb = [r, g, b].map(|value| f32::from(value) / 255.0);
+    let maximum = rgb[0].max(rgb[1]).max(rgb[2]);
+    let [c, m, y] = rgb.map(|value| {
+        if maximum > 0.0 {
+            100.0 * (1.0 - value / maximum)
+        } else {
+            0.0
+        }
+    });
+    format!(
+        "cmyk({c:.3}% {m:.3}% {y:.3}% {:.3}%{})",
+        100.0 * (1.0 - maximum),
+        alpha_suffix(alpha, a)
+    )
+}
+
+fn percent(text: &str) -> Option<f32> {
+    let value = text.strip_suffix('%')?.parse::<f32>().ok()?;
+    (0.0..=100.0).contains(&value).then_some(value / 100.0)
+}
+
+fn parse_model<const N: usize>(
+    body: &str,
+    rgb: impl FnOnce([&str; N]) -> Option<[f32; 3]>,
+) -> Option<[u8; 4]> {
+    let (body, alpha) = body
+        .split_once('/')
+        .map_or((body, None), |(body, alpha)| (body, Some(alpha.trim())));
+    let mut components = body.split_ascii_whitespace();
+    let values = std::array::from_fn(|_| components.next().unwrap_or_default());
+    if components.next().is_some() {
+        return None;
+    }
+    let alpha = match alpha {
+        Some(text) if text.ends_with('%') => percent(text)?,
+        Some(text) => text.parse::<f32>().ok()?,
+        None => 1.0,
+    };
+    if !(0.0..=1.0).contains(&alpha) {
+        return None;
+    }
+    let [r, g, b] = rgb(values)?;
+    Some([r, g, b, alpha].map(linear_u8_from_linear_f32))
 }
 
 fn parse_rgb(body: &str) -> Option<[u8; 4]> {
@@ -515,6 +682,27 @@ mod tests {
         ] {
             assert_eq!(parse(invalid), None, "{invalid}");
         }
+    }
+
+    #[test]
+    fn additional_display_formats_preserve_srgb_and_alpha() {
+        for color in [
+            [0, 0, 0, 0],
+            [255, 255, 255, 255],
+            [24, 167, 233, 21],
+            [255, 0, 128, 128],
+        ] {
+            for format in [Format::Hex, Format::Rgb, Format::Hsl, Format::Cmyk] {
+                assert_eq!(
+                    parse(&format.encode(color, true)),
+                    Some(color),
+                    "{format:?}"
+                );
+            }
+        }
+        assert_eq!(parse("hsl(120 100% 50%)"), Some([0, 255, 0, 255]));
+        assert_eq!(parse("cmyk(0% 100% 100% 0% / 50%)"), Some([255, 0, 0, 128]));
+        assert_eq!(parse("cmyk(0% 101% 100% 0%)"), None);
     }
 
     #[test]

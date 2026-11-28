@@ -193,6 +193,46 @@ fn old_comments_get_default_size_and_resized_comments_round_trip() {
 }
 
 #[test]
+fn grouped_comments_move_and_undo_with_their_nodes() {
+    let (host, _events) = Host::new(HostOptions::default()).unwrap();
+    let Built {
+        mut draft, a, b, ..
+    } = built(&host);
+    let comment_id = draft
+        .add_comment([48.0, 96.0], "Keep with this section")
+        .unwrap();
+    let group_id = draft.group(&[a, b], "Annotated").unwrap();
+    let mut group = draft.groups().remove(0);
+    group.comments.push(comment_id.clone());
+    assert!(draft.set_group(&group).unwrap());
+    assert_eq!(
+        draft.groups()[0].comments,
+        std::slice::from_ref(&comment_id)
+    );
+
+    let before = content(&draft);
+    let mut comment = draft.comments().next().unwrap();
+    comment.at = [240.0, 360.0];
+    assert!(
+        draft
+            .place_with_comments(&[(a, [480.0, 600.0])], &[comment])
+            .unwrap()
+    );
+    let moved = saved(&draft);
+    assert_eq!(
+        moved["editor"]["comments"][&comment_id]["at"],
+        json!([240.0, 360.0])
+    );
+    assert_eq!(moved["editor"]["nodes"][a.to_string()]["x"], json!(480.0));
+    assert_eq!(moved["editor"]["nodes"][a.to_string()]["y"], json!(600.0));
+    assert_eq!(draft.groups()[0].id, group_id);
+
+    assert!(draft.undo());
+    assert_eq!(content(&draft), before);
+    assert_eq!(draft.groups()[0].comments, [comment_id]);
+}
+
+#[test]
 fn pure_nodes_become_a_function_with_their_inputs_and_outputs_and_still_run() {
     let (mut host, _events) = Host::new(HostOptions::default()).unwrap();
     let Built {

@@ -11,6 +11,34 @@ pub fn sidebar_row(
     expanded: Option<bool>,
     icon: impl FnOnce(&Ui, egui::Rect, egui::Color32),
 ) -> Response {
+    sidebar_row_styled(ui, label, selected, expanded, TreeRowStyle::default(), icon)
+}
+
+/// Position of the disclosure indicator in a tree row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DisclosureArrow {
+    Leading,
+    #[default]
+    Trailing,
+    Hidden,
+}
+
+/// Presentation of a compact tree row.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TreeRowStyle {
+    pub arrow: DisclosureArrow,
+    pub background: Option<egui::Color32>,
+    pub pill: bool,
+}
+
+pub fn sidebar_row_styled(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    expanded: Option<bool>,
+    style: TreeRowStyle,
+    icon: impl FnOnce(&Ui, egui::Rect, egui::Color32),
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y.max(28.0)),
         egui::Sense::click(),
@@ -24,35 +52,53 @@ pub fn sidebar_row(
     }
     if ui.is_rect_visible(rect) {
         let palette = crate::Theme::of(ui);
+        let base = style.background.unwrap_or(palette.panel);
         let fill = if selected {
-            palette.panel.lerp_to_gamma(palette.primary, 0.18)
+            base.lerp_to_gamma(palette.primary, 0.18)
         } else if response.hovered() {
-            palette.panel.lerp_to_gamma(palette.text, 0.09)
+            base.lerp_to_gamma(palette.text, 0.09)
         } else {
-            palette.panel
+            base
         };
         let ink = crate::theme::ensure_contrast(palette.text, fill, crate::theme::TEXT_CONTRAST);
         let painter = ui.painter_at(rect);
-        if selected || response.hovered() {
-            painter.rect_filled(rect, super::control_radius(ui.ctx()), fill);
+        let radius = if style.pill {
+            u8::MAX
+        } else {
+            super::control_radius(ui.ctx())
+        };
+        if selected || response.hovered() || style.background.is_some() {
+            painter.rect_filled(rect, radius, fill);
         }
         if selected {
-            painter.rect_filled(
-                egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())),
-                0,
-                palette.primary,
-            );
+            painter
+                .with_clip_rect(egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.left() + 3.0, rect.bottom()),
+                ))
+                .rect_filled(rect, radius, palette.primary);
         }
-        let center = egui::pos2(rect.left() + 15.0, rect.center().y);
+        let leading = expanded.is_some() && style.arrow == DisclosureArrow::Leading;
+        let inset = if leading { 16.0 } else { 0.0 };
+        let center = egui::pos2(rect.left() + 15.0 + inset, rect.center().y);
         icon(
             ui,
             egui::Rect::from_center_size(center, egui::Vec2::splat(18.0)),
             ink,
         );
-        let end = if let Some(open) = expanded {
+        if let Some(open) = expanded
+            && style.arrow != DisclosureArrow::Hidden
+        {
             crate::paint_chevron(
                 ui,
-                egui::pos2(rect.right() - 10.0, center.y),
+                egui::pos2(
+                    if leading {
+                        rect.left() + 10.0
+                    } else {
+                        rect.right() - 10.0
+                    },
+                    center.y,
+                ),
                 if open {
                     0.0
                 } else {
@@ -60,11 +106,10 @@ pub fn sidebar_row(
                 },
                 ink,
             );
-            rect.right() - 21.0
-        } else {
-            rect.right() - 4.0
-        };
-        let left = rect.left() + 30.0;
+        }
+        let trailing = expanded.is_some() && style.arrow == DisclosureArrow::Trailing;
+        let end = rect.right() - if trailing { 21.0 } else { 4.0 };
+        let left = rect.left() + 30.0 + inset;
         if end > left {
             painter
                 .with_clip_rect(egui::Rect::from_min_max(
@@ -206,6 +251,43 @@ pub fn settings_toggle(ui: &mut Ui, value: &mut bool, label: &str) {
                 .accessible_name(label);
         },
     );
+}
+
+/// Pointer activation for a tree branch. Keyboard activation always toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeActivation {
+    Click,
+    DoubleClick,
+}
+
+impl TreeActivation {
+    pub fn toggled(self, row: &Response) -> bool {
+        match self {
+            Self::Click => row.clicked(),
+            Self::DoubleClick => {
+                row.double_clicked()
+                    || (row.clicked() && !row.clicked_by(egui::PointerButton::Primary))
+            }
+        }
+    }
+}
+
+/// Draws a caller-owned branch and evaluates its children only while it is open.
+/// Nest calls in the child closure to render deeper branches.
+pub fn tree_branch<R>(
+    ui: &mut Ui,
+    label: &str,
+    open: &mut bool,
+    style: TreeRowStyle,
+    activation: TreeActivation,
+    icon: impl FnOnce(&Ui, egui::Rect, egui::Color32),
+    children: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let row = sidebar_row_styled(ui, label, false, Some(*open), style, icon);
+    if activation.toggled(&row) {
+        *open = !*open;
+    }
+    open.then(|| ui.indent(row.id, children).inner)
 }
 
 pub fn breadcrumbs(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
@@ -1006,4 +1088,58 @@ fn sidebar_rows_share_width_and_keep_icons_in_one_column() {
         assert!(slots[0].bottom() < slots[1].top());
     })
     .drop_without_applying_deltas();
+}
+
+/// A narrow scrollbar with reserved room for its expanded thumb.
+pub fn inset_scrollbar() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 8.0,
+        floating_width: 4.0,
+        floating_allocated_width: 13.0,
+        bar_inner_margin: 3.0,
+        bar_outer_margin: 2.0,
+        dormant_handle_opacity: 0.42,
+        active_handle_opacity: 0.65,
+        interact_handle_opacity: 0.9,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        ..egui::style::ScrollStyle::floating()
+    }
+}
+
+/// Markings for a resize handle. The host chooses the position, ink and hit area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grip {
+    Horizontal,
+    Vertical,
+    Corner { lines: u8 },
+}
+
+impl Grip {
+    /// Paints markings within the supplied bounds.
+    pub fn paint(self, painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+        match self {
+            Self::Horizontal => {
+                painter.hline(rect.x_range(), rect.center().y, stroke);
+            }
+            Self::Vertical => {
+                painter.vline(rect.center().x, rect.y_range(), stroke);
+            }
+            Self::Corner { lines } => {
+                let count = lines.clamp(1, 6);
+                let step = 1.0 / f32::from(count + 1);
+                for index in 1..=count {
+                    let part = f32::from(index) * step;
+                    painter.line_segment(
+                        [
+                            rect.right_bottom() - egui::vec2(rect.width() * part, 0.0),
+                            rect.right_bottom() - egui::vec2(0.0, rect.height() * part),
+                        ],
+                        stroke,
+                    );
+                }
+            }
+        }
+    }
 }

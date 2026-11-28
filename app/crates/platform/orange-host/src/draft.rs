@@ -6,6 +6,7 @@
 //! only when it is needed ([`Draft::text`]: saving, copying, handing the graph to a flow).
 //! [`Host::problems`] keeps an [`AnalysisSession`] beside the draft and gives it every
 //! committed change, so a small edit of a large graph re-checks what the edit touched.
+use super::organise::{comment_command, valid_comment_size};
 use super::*;
 use crate::view::ViewCache;
 use orange_model::validation::{AnalysisOptions, AnalysisSession};
@@ -186,8 +187,17 @@ impl Draft {
     /// which the compiler never reads. Only places that changed are written, as one
     /// edit that can be undone. Returns whether anything moved.
     pub fn place(&mut self, places: &[(NodeId, [f32; 2])]) -> Result<bool, HostError> {
+        self.place_with_comments(places, &[])
+    }
+
+    /// Moves nodes and their grouped canvas comments in one undoable layout edit.
+    pub fn place_with_comments(
+        &mut self,
+        places: &[(NodeId, [f32; 2])],
+        comments: &[CanvasComment],
+    ) -> Result<bool, HostError> {
         let kept = self.document.editor().get("nodes");
-        let moved: Vec<DocCommand> = places
+        let mut moved: Vec<DocCommand> = places
             .iter()
             .filter(|(node, [x, y])| {
                 let here = kept.and_then(|places| places.get(node.to_string()));
@@ -196,8 +206,25 @@ impl Draft {
             })
             .map(|(node, at)| edit::place_command(*node, Some(*at)))
             .collect();
-        if moved.is_empty() {
-            return Ok(false);
+        for comment in comments {
+            if self
+                .document()
+                .editor()
+                .get("comments")
+                .and_then(|saved| saved.get(&comment.id))
+                .is_none()
+            {
+                continue;
+            }
+            if !valid_comment_size(comment.size)
+                || !comment.at.iter().all(|value| value.is_finite())
+            {
+                return Err(HostError::Document("invalid comment geometry".into()));
+            }
+            moved.push(comment_command(
+                &comment.id,
+                Some(Self::comment_layout(comment)),
+            ));
         }
         self.layout(moved)
     }

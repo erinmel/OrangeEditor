@@ -12,6 +12,12 @@ pub(crate) struct PaletteDrag {
     pub card: Option<NodeView>,
 }
 
+pub(crate) enum ResultPreview<'a> {
+    None,
+    Node(&'a NodeView),
+    Comment,
+}
+
 /// A draggable name or an inline canvas card in a search result.
 pub(crate) fn result_row(
     ui: &mut egui::Ui,
@@ -19,16 +25,21 @@ pub(crate) fn result_row(
     detail: &str,
     target: Option<&str>,
     highlighted: bool,
-    card: Option<&NodeView>,
+    content: ResultPreview<'_>,
     definition: Option<&str>,
 ) -> egui::Response {
     let width = ui.available_width();
-    let preview = card.map(|node| {
+    let comment_preview = matches!(content, ResultPreview::Comment);
+    let preview = if let ResultPreview::Node(node) = content {
         let size = crate::canvas::node_size(node);
         let zoom = ((width - 12.0).max(1.0) / size.x).min(0.90);
-        (node, size * zoom, zoom)
+        Some((node, size * zoom, zoom))
+    } else {
+        None
+    };
+    let height = preview.map_or(if comment_preview { 84.0 } else { 28.0 }, |(_, size, _)| {
+        size.y + 12.0
     });
-    let height = preview.map_or(28.0, |(_, size, _)| size.y + 12.0);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
     let response = response.on_hover_ui(|ui| {
@@ -50,7 +61,6 @@ pub(crate) fn result_row(
         return response;
     }
     let visuals = ui.style().interact_selectable(&response, highlighted);
-    orange_ui_controls::list_row(ui, crate::controls::Surface::Panel, &response, highlighted);
     if let Some((node, size, zoom)) = preview {
         let preview_rect = egui::Rect::from_center_size(rect.center(), size);
         let mut preview_ui = ui.new_child(
@@ -61,6 +71,12 @@ pub(crate) fn result_row(
         crate::canvas::preview_card(&mut preview_ui, node, name, preview_rect, zoom);
         return response;
     }
+    if comment_preview {
+        let card = rect.shrink(6.0);
+        crate::comments::preview(ui, &ui.painter_at(card), card);
+        return response;
+    }
+    orange_ui_controls::list_row(ui, crate::controls::Surface::Panel, &response, highlighted);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = visuals.text_color();
     let mut job = egui::text::LayoutJob::default();
@@ -1499,7 +1515,7 @@ mod tests {
                 "",
                 None,
                 false,
-                Some(card),
+                ResultPreview::Node(card),
                 Some(&id),
             );
         });
@@ -2213,7 +2229,15 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let row = result_row(ui, "And", "Both inputs", None, false, None, None);
+                let row = result_row(
+                    ui,
+                    "And",
+                    "Both inputs",
+                    None,
+                    false,
+                    ResultPreview::None,
+                    None,
+                );
                 height = row.rect.height();
                 row_layer = Some((row.rect, orange_ui_controls::Theme::of(ui).secondary));
             },
@@ -2241,7 +2265,15 @@ mod tests {
         let ctx = egui::Context::default();
         crate::icons::install(&ctx);
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            result_row(ui, "Absolute", "", Some("value"), true, None, None);
+            result_row(
+                ui,
+                "Absolute",
+                "",
+                Some("value"),
+                true,
+                ResultPreview::None,
+                None,
+            );
         });
         assert!(output.shapes.iter().any(|shape| match &shape.shape {
             egui::Shape::Text(text) => {
@@ -2270,7 +2302,15 @@ mod tests {
         crate::icons::install(&ctx);
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(300.0);
-            result_row(ui, "Frequency Splitter", "", None, false, Some(card), None);
+            result_row(
+                ui,
+                "Frequency Splitter",
+                "",
+                None,
+                false,
+                ResultPreview::Node(card),
+                None,
+            );
         });
         for expected in [t("spectrum-live-trace"), t("spectrum-connect"), "Hz"] {
             assert!(
@@ -2304,7 +2344,7 @@ mod tests {
                     "Both values must be true",
                     None,
                     false,
-                    None,
+                    ResultPreview::None,
                     None,
                 );
                 rect = row.rect;

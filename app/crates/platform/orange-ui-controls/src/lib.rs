@@ -5,10 +5,12 @@ pub mod audio_meter;
 pub mod color_picker;
 pub mod components;
 mod desktop_style;
+pub mod drag_feedback;
 pub mod eq_plot;
 pub mod frequency;
 #[cfg(feature = "icons")]
 pub mod icons;
+pub mod shortcut_capture;
 pub use desktop_style::apply_desktop_style;
 pub mod navigation;
 pub mod note;
@@ -1322,6 +1324,65 @@ pub fn resizable_text_area(
     hint: &str,
     axes: egui::Vec2b,
 ) -> Response {
+    text_area_with_options(
+        ui,
+        surface,
+        id,
+        text,
+        hint,
+        TextAreaOptions {
+            resize: axes,
+            ..TextAreaOptions::default()
+        },
+    )
+}
+
+/// A counter caption supplied by the caller's locale.
+#[derive(Debug, Clone, Copy)]
+pub enum TextAreaCounter<'a> {
+    Characters(&'a str),
+    Words(&'a str),
+}
+
+/// Multiline field appearance and input limits.
+#[derive(Debug, Clone, Copy)]
+pub struct TextAreaOptions<'a> {
+    pub resize: egui::Vec2b,
+    pub background: Option<egui::Color32>,
+    pub padding: Option<egui::Margin>,
+    pub align: egui::Align2,
+    pub wrap: bool,
+    pub max_characters: Option<usize>,
+    pub max_words: Option<usize>,
+    pub counter: Option<TextAreaCounter<'a>>,
+}
+
+impl Default for TextAreaOptions<'_> {
+    fn default() -> Self {
+        Self {
+            resize: egui::Vec2b::new(false, false),
+            background: None,
+            padding: None,
+            align: egui::Align2::LEFT_TOP,
+            wrap: true,
+            max_characters: None,
+            max_words: None,
+            counter: None,
+        }
+    }
+}
+
+/// Draws an editable multiline field with optional resize handles and a live count.
+/// Word limits count whitespace-separated sequences.
+pub fn text_area_with_options(
+    ui: &mut Ui,
+    surface: Surface,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+    options: TextAreaOptions<'_>,
+) -> Response {
+    let axes = options.resize;
     let width = ui.available_width().max(1.0);
     let key = id.with("area-size");
     let stored = ui
@@ -1343,17 +1404,42 @@ pub fn resizable_text_area(
     let theme = Theme::of(ui);
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
-    let frame = input_frame(ui, surface, control_radius(ui.ctx()));
+    let radius = control_radius(ui.ctx());
+    let mut frame = input_frame(ui, surface, radius);
+    if let Some(fill) = options.background {
+        frame = frame.fill(fill);
+    }
+    if let Some(padding) = options.padding {
+        frame = frame.inner_margin(padding);
+    }
+    let before = options.max_words.map(|_| text.clone());
     let response = frame
         .show(&mut child, |ui| {
-            let inner = ui.available_size();
-            egui::ScrollArea::vertical()
+            let mut inner = ui.available_size();
+            if options.counter.is_some() {
+                let counter_height = ui.text_style_height(&egui::TextStyle::Body);
+                inner.y = (inner.y - counter_height - ui.spacing().item_spacing.y).max(1.0);
+            }
+            let response = egui::ScrollArea::new([!options.wrap, true])
                 .id_salt(id.with("scroll"))
                 .auto_shrink([false, false])
                 .max_height(inner.y)
                 .show(ui, |ui| {
+                    let mut no_wrap = |ui: &Ui, buffer: &dyn egui::TextBuffer, _: f32| {
+                        ui.painter().layout_no_wrap(
+                            buffer.as_str().to_owned(),
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            theme.text,
+                        )
+                    };
+                    let mut field = egui::TextEdit::multiline(text)
+                        .align(options.align)
+                        .char_limit(options.max_characters.unwrap_or(usize::MAX));
+                    if !options.wrap {
+                        field = field.layouter(&mut no_wrap);
+                    }
                     ui.add(
-                        egui::TextEdit::multiline(text)
+                        field
                             .id(id)
                             .frame(egui::Frame::NONE)
                             .desired_width(ui.available_width())
@@ -1362,13 +1448,29 @@ pub fn resizable_text_area(
                             .text_color(theme.text),
                     )
                 })
-                .inner
+                .inner;
+            if let (Some(limit), Some(before)) = (options.max_words, before)
+                && response.changed()
+                && text.split_whitespace().count() > limit.max(before.split_whitespace().count())
+            {
+                *text = before;
+            }
+            if let Some(counter) = options.counter {
+                let (count, label) = match counter {
+                    TextAreaCounter::Characters(label) => (text.chars().count(), label),
+                    TextAreaCounter::Words(label) => (text.split_whitespace().count(), label),
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(format!("{count} {label}"));
+                });
+            }
+            response
         })
         .inner;
     if response.has_focus() {
         ui.painter_at(rect).rect_stroke(
             rect,
-            CONTROL_RADIUS,
+            radius,
             Stroke::new(2.0, theme.focus),
             egui::StrokeKind::Inside,
         );
@@ -1413,13 +1515,17 @@ pub fn resizable_text_area(
         );
         ui.data_mut(|data| data.insert_temp(key, next));
     }
-    let direction = match (axes.x, axes.y) {
-        (true, true) => egui::vec2(3.5, -3.5),
-        (true, false) => egui::vec2(0.0, 16.0),
-        _ => egui::vec2(16.0, 0.0),
+    let (mark, size) = match (axes.x, axes.y) {
+        (true, true) => (
+            navigation::Grip::Corner { lines: 3 },
+            egui::Vec2::splat(12.0),
+        ),
+        (true, false) => (navigation::Grip::Vertical, egui::vec2(1.0, 32.0)),
+        _ => (navigation::Grip::Horizontal, egui::vec2(32.0, 1.0)),
     };
-    ui.painter().line_segment(
-        [center - direction, center + direction],
+    mark.paint(
+        ui.painter(),
+        egui::Rect::from_center_size(center, size),
         Stroke::new(2.0, theme.muted_text),
     );
     response

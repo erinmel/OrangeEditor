@@ -334,6 +334,13 @@ impl Editor {
         let _ = match edit {
             GroupEdit::Change(group) => self.change_group(host, &group),
             GroupEdit::Ungroup(id) => self.ungroup(host, &id),
+            GroupEdit::Arrange(id) => {
+                let Some(group) = self.groups().into_iter().find(|group| group.id == id) else {
+                    return;
+                };
+                self.canvas.select_many(&group.nodes);
+                self.arrange_selection()
+            }
         };
     }
 

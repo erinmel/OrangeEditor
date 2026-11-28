@@ -280,6 +280,26 @@ fn grid_preferences_round_trip_and_keep_defaults_for_old_settings() {
 }
 
 #[test]
+fn recent_comment_colors_round_trip_with_a_ten_color_cap() {
+    let colors: Vec<_> = (0..12).map(|index| format!("#{index:02x}0000")).collect();
+    let mut editor = Editor::new();
+    editor.restore_preferences(&serde_json::json!({
+        "version": 1,
+        "recent_comment_colors": [
+            colors[0].as_str(), colors[1].as_str(), colors[0].as_str(), "not-a-color",
+            colors[2].as_str(), colors[3].as_str(), colors[4].as_str(), colors[5].as_str(),
+            colors[6].as_str(), colors[7].as_str(), colors[8].as_str(), colors[9].as_str(),
+            colors[10].as_str()
+        ]
+    }));
+    assert_eq!(editor.recent_comment_colors, colors[..10]);
+
+    let mut restored = Editor::new();
+    restored.restore_preferences(&editor.preferences());
+    assert_eq!(restored.recent_comment_colors, editor.recent_comment_colors);
+}
+
+#[test]
 fn launch_restores_the_last_selected_tab_or_defaults_to_nodes() {
     use crate::Tab;
     let (mut host, _) = Host::new(HostOptions::default()).unwrap();

@@ -646,7 +646,16 @@ impl Editor {
                                 &detail,
                                 target.as_deref(),
                                 on,
-                                card,
+                                if self.node_search_previews
+                                    && choice.definition == comments::DEFINITION
+                                {
+                                    palette::ResultPreview::Comment
+                                } else {
+                                    card.map_or(
+                                        palette::ResultPreview::None,
+                                        palette::ResultPreview::Node,
+                                    )
+                                },
                                 Some(&choice.definition),
                             );
                             if !wired && row.drag_started() {

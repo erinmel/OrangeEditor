@@ -390,8 +390,17 @@ pub struct ActivationPolicy {
 in canvas graph units, `text`, and optional `size: [width, height]` in graph units.
 Missing `size` reads as `[244, 116]` for documents saved before resizable comments.
 Writers persist size; accepted dimensions are finite and bounded to
-`[120, 72]`–`[2000, 1200]`. Comments are editor-only layout: they add no graph node,
-port, or execution behavior.
+`[120, 72]`–`[2000, 1200]`. Optional `title` names the note, `icon` is one of the
+editor's note glyph keys. The `color` field accepts `theme-0` through `theme-9`,
+`note-info`, `note-success`, `note-warning`, `note-important`, `note-neutral`, and
+custom `#RRGGBB` values. Theme and note keys resolve against the active UI theme.
+Comments are editor-only layout: they add no graph node, port,
+or execution behavior.
+
+`editor.groups.<id>` stores a named, colored frame's `nodes` and `comments` member
+IDs plus its `collapsed` state. Older groups without `comments` read as having no
+comment members. A node or comment can belong to at most one group. Collapsing a
+group hides all its members; moving its frame moves nodes and comments together.
 
 `SignatureKey` is a document-local key. The implementation uses `sha256:` over the canonical JSON of the snapshot, so identical signatures share one entry; examples use short keys. Host-owned language intrinsics are identified by the host's intrinsic definitions and use their `format_version` and config to derive signatures, so they do not store snapshots, provider bindings or package locks. A `core/` namespace alone does not make an ordinary definition intrinsic or compile-ready without a provider binding and exact package lock.
 
@@ -432,11 +441,11 @@ At registry publication, the same kind/value matrix is enforced on definition me
 
 Function declarations remain graph-local. `core/call.config.function` contains a canonical `FunctionId`; variable intrinsics use `config.variable` with a canonical `VariableId`, and update nodes use `config.operation` with a stable operation token. These are typed references, not names or arbitrary strings to search. Function summaries (inferred kind, suspension, transitive run-variable writes, and completeness) are derived validation/compile data, not persisted document fields. A host may provide explicit trusted native-leaf semantics; unresolved external bodies remain incomplete, never assumed effect-free. The call graph is analyzed iteratively with bounded explicit traversal state; recursive calls report `E-RECURSION` without relying on the Rust call stack.
 
-Root-canvas annotations use optional layout entries at
-`editor.comments.<id>` with shape `{at: [x, y], text}`. Coordinates are finite
-graph units and the text is display-only. Comment changes are undoable layout
-transactions. Comments travel with the graph JSON and bundles, and the graph
-compiler never reads them. Existing graphs need no migration.
+Root-canvas annotations use the optional `editor.comments.<id>` layout entries
+described above. Coordinates are finite graph units and the text is display-only.
+Comment and group changes are undoable layout transactions. Comments travel with
+the graph JSON and bundles, and the graph compiler never reads them. Existing
+graphs need no migration.
 
 ### 3.2 Derived indexes (not persisted)
 
