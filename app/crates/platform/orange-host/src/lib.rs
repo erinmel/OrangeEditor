@@ -984,25 +984,16 @@ impl Host {
                     .output("timestamp", "core/timestamp@1")
                     .build();
             packages.push(
-                ServicePackage::new(
-                    "org.orange.clock",
-                    orange_model::catalog::BUILT_IN_PACKAGE_VERSION,
-                )
-                .node(&definition, UtcTimestamp)
-                .map_err(|error| start(&error))?,
+                ServicePackage::new("org.orange.clock", BUILT_IN_PACKAGE_VERSION)
+                    .node(&definition, UtcTimestamp)
+                    .map_err(|error| start(&error))?,
             );
         }
-        let math = MathPackage::new(built_in_digest(
-            "orange-bundled",
-            orange_model::catalog::BUILT_IN_PACKAGE_VERSION,
-        ))
-        .map_err(|e| start(&e))?;
+        let math = MathPackage::new(built_in_digest("orange-bundled", BUILT_IN_PACKAGE_VERSION))
+            .map_err(|e| start(&e))?;
         let origin = HostOrigin::new(
             env!("CARGO_PKG_VERSION"),
-            built_in_digest(
-                "orange-host",
-                orange_model::catalog::BUILT_IN_PACKAGE_VERSION,
-            ),
+            built_in_digest("orange-host", BUILT_IN_PACKAGE_VERSION),
         )
         .map_err(|e| start(&e))?;
         let saved = match &options.package_dir {
@@ -1028,7 +1019,7 @@ impl Host {
         let mut services = Services::default();
         let mut built_in = vec![BuiltIn {
             id: BASE_PACKAGE.to_owned(),
-            version: orange_model::catalog::BUILT_IN_PACKAGE_VERSION.to_owned(),
+            version: BUILT_IN_PACKAGE_VERSION.to_owned(),
             kind: PackageKind::Base,
             active: base_nodes,
             name: Some("Base nodes".to_owned()),

@@ -190,7 +190,7 @@ fn inline_shortcut_edit_preserves_row_spacing() {
 
 #[test]
 fn recording_a_conflict_only_reassigns_after_explicit_confirmation() {
-    let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+    let (mut host, _) = Host::new(HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.settings_open = true;
     editor.settings_tab = crate::settings::Section::Shortcuts;
@@ -467,12 +467,10 @@ fn pure_values_remain_visible_when_the_graph_starts() {
 
 #[test]
 fn f1_opens_the_selected_first_party_node_in_the_configured_reference() {
-    let (mut host, _) = orange_host::Host::new(orange_host::HostOptions::default()).unwrap();
+    let (mut host, _) = Host::new(HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.open_untitled(&mut host, orange_host::new_document().unwrap());
-    let branch = editor
-        .add_node(&mut host, orange_host::intrinsic::BRANCH)
-        .unwrap();
+    let branch = editor.add_node(&mut host, intrinsic::BRANCH).unwrap();
     editor.canvas().select(Some(branch));
     // Without a reference to open, F1 does nothing.
     assert_eq!(editor.node_docs_url(&host), None);

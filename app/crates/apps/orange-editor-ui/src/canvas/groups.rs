@@ -157,7 +157,21 @@ impl Canvas {
         })
     }
 
-    /// Handles the title bars of groups: dragging one moves its nodes, clicking selects
+    fn translate_group(&mut self, group: &Group, delta: Vec2) {
+        for node in &group.nodes {
+            if let Some(position) = self.places.get_mut(node) {
+                *position += delta;
+            }
+        }
+        for comment in &mut self.comments {
+            if group.comments.contains(&comment.id) {
+                comment.at[0] += delta.x;
+                comment.at[1] += delta.y;
+            }
+        }
+    }
+
+    /// Handles the title bars of groups: dragging one moves its members, clicking selects
     /// the group, a double click collapses or opens it, and the second button offers
     /// renaming, colours and ungrouping.
     pub(super) fn group_input(
@@ -186,33 +200,13 @@ impl Canvas {
             );
             if touched.dragged() {
                 let by = touched.drag_delta() / zoom;
-                for node in &group.nodes {
-                    if let Some(place) = self.places.get_mut(node) {
-                        *place += by;
-                    }
-                }
-                for comment in &mut self.comments {
-                    if group.comments.contains(&comment.id) {
-                        comment.at[0] += by.x;
-                        comment.at[1] += by.y;
-                    }
-                }
+                self.translate_group(&group, by);
                 self.moving = true;
             }
             if touched.drag_stopped() && self.moving {
                 if self.snap && !ui.input(|input| input.modifiers.alt) {
                     let by = snapped(frame.min, self.grid_step) - frame.min;
-                    for node in &group.nodes {
-                        if let Some(place) = self.places.get_mut(node) {
-                            *place += by;
-                        }
-                    }
-                    for comment in &mut self.comments {
-                        if group.comments.contains(&comment.id) {
-                            comment.at[0] += by.x;
-                            comment.at[1] += by.y;
-                        }
-                    }
+                    self.translate_group(&group, by);
                 }
                 done.comment_moves.extend(
                     self.comments

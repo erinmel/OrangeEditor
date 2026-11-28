@@ -2471,7 +2471,7 @@ impl Editor {
                     );
                     if row.drag_started() {
                         row.dnd_set_drag_payload(palette::PaletteDrag {
-                            item: palette::PaletteItem {
+                            item: PaletteItem {
                                 id: comments::DEFINITION.to_owned(),
                                 label: t("canvas-comment").to_owned(),
                                 package: String::new(),
@@ -3061,6 +3061,22 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn remember_archive() -> Vec<u8> {
+        let manifest = include_bytes!("../../orange-cli/packages/remember/manifest.json");
+        let files = [
+            (
+                "nodes/remember.json".to_owned(),
+                include_bytes!("../../orange-cli/packages/remember/nodes/remember.json").to_vec(),
+            ),
+            (
+                "graphs/remember.json".to_owned(),
+                include_bytes!("../../orange-cli/packages/remember/graphs/remember.json").to_vec(),
+            ),
+        ];
+        orange_host::pack(manifest, &files).unwrap()
+    }
+
     use orange_host::HostOptions;
     use serde_json::json;
     use std::time::{Duration, Instant};

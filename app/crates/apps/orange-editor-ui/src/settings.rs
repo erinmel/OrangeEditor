@@ -87,6 +87,7 @@ mod tests;
 pub(crate) enum Section {
     #[default]
     Search,
+    NodeSearch,
     Display,
     Panels,
     Toolbar,
@@ -97,8 +98,9 @@ pub(crate) enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Search,
+        Self::NodeSearch,
         Self::Display,
         Self::Panels,
         Self::Toolbar,
@@ -110,7 +112,8 @@ impl Section {
 
     fn title_key(self) -> &'static str {
         match self {
-            Self::Search => "search-heading",
+            Self::Search => "settings-language",
+            Self::NodeSearch => "settings-node-search",
             Self::Display => "general-display",
             Self::Panels => "settings-panels",
             Self::Toolbar => "toolbar-visibility",
@@ -131,13 +134,12 @@ impl Section {
         }
         let mut labels = vec![self.title_key()];
         labels.extend_from_slice(match self {
-            Self::Search => &[
-                "search-section-words",
+            Self::Search => &["search-section-words", "settings-language-help"],
+            Self::NodeSearch => &[
                 "settings-node-search",
                 "preview-node-cards",
                 "preview-names-only",
-                "settings-language",
-                "settings-language-help",
+                "preview-node-cards-hint",
             ],
             Self::Display => &[
                 "display-heading",
@@ -373,7 +375,7 @@ impl Editor {
                 ),
             ),
         );
-        page.style_mut().spacing.scroll = super::dock::workspace_scroll();
+        page.style_mut().spacing.scroll = dock::workspace_scroll();
         if matches.iter().any(|&found| found) {
             if self.settings_tab != Section::Shortcuts {
                 page.label(
@@ -402,37 +404,20 @@ impl Editor {
                     },
                 ),
                 Section::Search
+                | Section::NodeSearch
                 | Section::Display
                 | Section::Panels
                 | Section::Toolbar
                 | Section::Canvas => {
                     egui::ScrollArea::vertical()
                         .id_salt("settings-fields")
-                        .show(&mut page, |ui| {
-                            if self.settings_tab == Section::Search {
-                                settings_group(ui, t("settings-language"), |ui| {
-                                    self.language_choice(ui);
-                                    ui.weak(t("settings-language-help"));
-                                });
-                                ui.add_space(SPACE_LARGE);
-                                let label = ui.strong(t("settings-node-search"));
-                                ui.scope(|ui| {
-                                    ui.set_max_width(ui.available_width().min(CHOICE_WIDTH));
-                                    let _ = orange_ui_controls::segmented(
-                                        ui,
-                                        Surface::Dialog,
-                                        &label,
-                                        &mut self.node_search_previews,
-                                        &[
-                                            (false, t("preview-names-only")),
-                                            (true, t("preview-node-cards")),
-                                        ],
-                                    )
-                                    .on_hover_text(t("preview-node-cards-hint"));
-                                });
-                            } else {
-                                self.display_settings(ui, ctx);
+                        .show(&mut page, |ui| match self.settings_tab {
+                            Section::Search => {
+                                self.language_choice(ui);
+                                ui.weak(t("settings-language-help"));
                             }
+                            Section::NodeSearch => self.node_search_settings(ui, host),
+                            _ => self.display_settings(ui, ctx),
                         });
                 }
             }
@@ -459,6 +444,54 @@ impl Editor {
         .clicked()
     }
 
+    fn node_search_settings(&mut self, ui: &mut egui::Ui, host: &Host) {
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(CHOICE_WIDTH));
+            let label = ui.label(t("preview-node-cards-hint"));
+            orange_ui_controls::segmented(
+                ui,
+                Surface::Dialog,
+                &label,
+                &mut self.node_search_previews,
+                &[
+                    (false, t("preview-names-only")),
+                    (true, t("preview-node-cards")),
+                ],
+            );
+            ui.add_space(SPACE_MEDIUM);
+            let preview = if self.node_search_previews {
+                palette::ResultPreview::Comment
+            } else {
+                palette::ResultPreview::None
+            };
+            palette::result_row(
+                ui,
+                t("canvas-comment"),
+                "",
+                None,
+                false,
+                preview,
+                Some(comments::DEFINITION),
+            );
+            let definition = orange_host::intrinsic::BRANCH;
+            if let Some(card) = self.previews.card(host, None, definition) {
+                let preview = if self.node_search_previews {
+                    palette::ResultPreview::Node(card)
+                } else {
+                    palette::ResultPreview::None
+                };
+                let name = host
+                    .nodes()
+                    .find(|node| node.definition.definition.id.as_str() == definition)
+                    .map_or_else(
+                        || card.name.clone(),
+                        |node| host.label_in(&node, &self.language),
+                    );
+                palette::result_row(ui, &name, "", None, false, preview, Some(definition));
+            }
+        });
+    }
+
     fn settings_search_ui(&mut self, header: &mut egui::Ui) -> bool {
         let search_id = header.make_persistent_id("field");
         if self.shortcut_edit.is_none()
@@ -479,7 +512,7 @@ impl Editor {
     fn settings_navigation(
         &mut self,
         nav: &mut egui::Ui,
-        matches: [bool; 8],
+        matches: [bool; Section::ALL.len()],
         compact: bool,
         searching: bool,
     ) {
@@ -509,19 +542,27 @@ impl Editor {
         egui::ScrollArea::vertical()
             .id_salt("settings-tree")
             .show(nav, |ui| {
-                if found(Section::Search) {
-                    self.settings_tree_row(ui, Section::Search, icons::SEARCH);
-                }
                 let display = [
                     Section::Display,
                     Section::Panels,
                     Section::Toolbar,
                     Section::Canvas,
                 ];
-                for (title, pages) in [
-                    ("display-heading", display.as_slice()),
+                for (title, glyph, pages) in [
+                    (
+                        "search-heading",
+                        icons::SETTINGS,
+                        [Section::Search, Section::NodeSearch].as_slice(),
+                    ),
+                    ("display-heading", icons::DISPLAY, display.as_slice()),
+                    (
+                        "shortcuts-heading",
+                        icons::KEYBOARD,
+                        [Section::Shortcuts].as_slice(),
+                    ),
                     (
                         "settings-extensions",
+                        icons::PACKAGES,
                         [Section::Extensions, Section::Plugins].as_slice(),
                     ),
                 ] {
@@ -537,11 +578,10 @@ impl Editor {
                         || searching
                         || (pages.contains(&self.settings_tab)
                             && self.settings_tab != self.last_settings_tab);
-                    let glyph = if title == "display-heading" {
-                        icons::DISPLAY
-                    } else {
-                        icons::PACKAGES
-                    };
+                    if title == "shortcuts-heading" {
+                        self.settings_tree_row(ui, Section::Shortcuts, glyph);
+                        continue;
+                    }
                     if orange_ui_controls::navigation::sidebar_row(
                         ui,
                         t(title),
@@ -570,6 +610,8 @@ impl Editor {
                                 for &section in pages {
                                     if found(section) {
                                         let icon = match section {
+                                            Section::Search => icons::SETTINGS,
+                                            Section::NodeSearch => icons::SEARCH,
                                             Section::Display => icons::DISPLAY,
                                             Section::Panels => icons::PROPERTIES,
                                             Section::Toolbar => icons::SETTINGS,
@@ -583,12 +625,6 @@ impl Editor {
                             });
                         });
                     }
-                    if title == "display-heading" && found(Section::Shortcuts) {
-                        self.settings_tree_row(ui, Section::Shortcuts, icons::KEYBOARD);
-                    }
-                }
-                if !display.into_iter().any(found) && found(Section::Shortcuts) {
-                    self.settings_tree_row(ui, Section::Shortcuts, icons::KEYBOARD);
                 }
             });
         if self.settings_tab == section_before_navigation {
@@ -754,7 +790,7 @@ impl Editor {
     fn corner_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let visuals = &ctx.style_of(ctx.theme()).visuals;
         settings_group(ui, t("corner-radius"), |ui| {
-            ui.add(egui::Slider::new(&mut self.corners.docks, 0..=16).text(t("radius-docks")));
+            radius_slider(ui, t("radius-docks"), &mut self.corners.docks);
             for (radius, default, label) in [
                 (
                     &mut self.corners.windows,
@@ -773,10 +809,7 @@ impl Editor {
                 ),
             ] {
                 let mut value = radius.unwrap_or(default);
-                if ui
-                    .add(egui::Slider::new(&mut value, 0..=16).text(t(label)))
-                    .changed()
-                {
+                if radius_slider(ui, t(label), &mut value) {
                     *radius = Some(value);
                 }
             }
@@ -925,6 +958,31 @@ impl Editor {
         )
         .labelled_by(label.id)
     }
+}
+
+fn radius_slider(ui: &mut egui::Ui, title: &str, value: &mut u8) -> bool {
+    let mut radius = u16::from(*value);
+    setting_row(ui, title, |ui, label| {
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 32.0).max(1.0);
+            ui.allocate_ui(egui::vec2(width, CONTROL_HEIGHT), |ui| {
+                orange_ui_controls::stepped_slider(
+                    ui,
+                    Surface::Dialog,
+                    &mut radius,
+                    0..=16,
+                    std::num::NonZeroU16::MIN,
+                    orange_ui_controls::StepLabels::Hidden,
+                )
+                .labelled_by(label.id);
+            });
+            ui.monospace(radius.to_string());
+        });
+    });
+    let updated = u8::try_from(radius).unwrap_or(16);
+    let changed = updated != *value;
+    *value = updated;
+    changed
 }
 
 fn settings_pane(ui: &mut egui::Ui, id: &str, rect: egui::Rect) -> egui::Ui {

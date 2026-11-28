@@ -724,10 +724,10 @@ impl crate::Editor {
                                 false,
                                 Some(group_open),
                                 |ui, rect, ink| {
-                                    crate::icons::paint_centered(
+                                    icons::paint_centered(
                                         ui.painter(),
                                         rect.center(),
-                                        crate::icons::KEYBOARD,
+                                        icons::KEYBOARD,
                                         14.0,
                                         ink,
                                     )

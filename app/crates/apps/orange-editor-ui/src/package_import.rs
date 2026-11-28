@@ -230,21 +230,7 @@ pub(super) fn grant_choices(ui: &mut egui::Ui, requested: Grants, approved: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn remember_archive() -> Vec<u8> {
-        let manifest = include_bytes!("../../orange-cli/packages/remember/manifest.json");
-        let files = [
-            (
-                "nodes/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/nodes/remember.json").to_vec(),
-            ),
-            (
-                "graphs/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/graphs/remember.json").to_vec(),
-            ),
-        ];
-        orange_host::pack(manifest, &files).unwrap()
-    }
+    use crate::tests::remember_archive;
 
     #[test]
     fn package_manager_keeps_import_and_search_inline_and_filters_by_id() {

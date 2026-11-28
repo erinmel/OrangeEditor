@@ -52,6 +52,7 @@ if (hasDemo) {
 for (const [file, slug] of references) {
   const html = await read('reference/' + slug + '/index.html');
   assert.ok(html.includes('/docs/' + file + '">View Markdown source'));
+  assert.doesNotMatch(html, /<(?:T|Cell|PlanType|Volatility|NodeId|VariableId)>/, file);
 }
 
 for (const path of paths) {

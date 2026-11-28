@@ -175,10 +175,9 @@ enum View {
     /// The canvas alone, fitted to the graph.
     Canvas,
     /// The whole editor, as a person sees it: optionally with a node selected so its
-    /// properties show, buttons fired while the graph runs, and then labels pressed in
-    /// order, named by their catalogue message (a tab, or Advanced).
+    /// properties show, with a selected catalogue panel or buttons fired while running.
     Editor {
-        press: &'static [&'static str],
+        panel: Option<&'static str>,
         select: Option<&'static str>,
         fire: &'static [(&'static str, usize)],
     },
@@ -270,7 +269,7 @@ const SHOTS: &[Shot] = &[
         graph: COUNTER,
         keep: &[],
         view: View::Editor {
-            press: &[],
+            panel: None,
             select: Some("Add one"),
             fire: &[],
         },
@@ -281,7 +280,7 @@ const SHOTS: &[Shot] = &[
         graph: COUNTER,
         keep: &[],
         view: View::Editor {
-            press: &["variables"],
+            panel: Some("variables"),
             select: None,
             fire: &[("Increment", 3)],
         },
@@ -292,7 +291,7 @@ const SHOTS: &[Shot] = &[
         graph: HTTP,
         keep: &[],
         view: View::Editor {
-            press: &["connections"],
+            panel: Some("connections"),
             select: None,
             fire: &[],
         },
@@ -303,7 +302,7 @@ const SHOTS: &[Shot] = &[
         graph: FILES,
         keep: &[],
         view: View::Editor {
-            press: &["connections"],
+            panel: Some("connections"),
             select: Some("On file change"),
             fire: &[],
         },
@@ -344,31 +343,6 @@ fn node_named(graph: &str, name: &str) -> Result<orange_host::NodeId, Box<dyn Er
     Ok(id.parse()?)
 }
 
-/// Where a label is drawn, to press it like a person would.
-fn label_at(output: &egui::FullOutput, label: &str) -> Option<Pos2> {
-    output
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) if text.galley.job.text == label => {
-                Some(text.pos + text.galley.rect.center().to_vec2())
-            }
-            _ => None,
-        })
-}
-
-/// Every label a frame drew, to explain a missing one.
-fn all_labels(output: &egui::FullOutput) -> Vec<String> {
-    output
-        .shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 fn render_tutorial_graphs(
     host: &mut Host,
     events: &orange_host::Events,
@@ -386,11 +360,10 @@ fn render_tutorial_graphs(
         let [width, height] = shot.size;
         #[expect(clippy::cast_precision_loss, reason = "fixed small preview dimensions")]
         let bounds = Rect::from_min_size(Pos2::ZERO, egui::vec2(width as f32, height as f32));
-        let frame = |editor: &mut Editor, host: &mut Host, input: Vec<egui::Event>| {
+        let frame = |editor: &mut Editor, host: &mut Host| {
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(bounds),
-                    events: input,
                     ..Default::default()
                 },
                 |ui| match shot.view {
@@ -400,7 +373,7 @@ fn render_tutorial_graphs(
             )
         };
         if let View::Editor {
-            press,
+            panel,
             select,
             fire,
         } = shot.view
@@ -421,55 +394,20 @@ fn render_tutorial_graphs(
                     editor.poll_events(events);
                 }
             }
-            // Lay the panels out, then press the tab where the editor drew it.
-            let output = frame(&mut editor, host, Vec::new());
-            gpu.render(ctx, output, shot.size)?;
-            for &label in press {
-                // A narrow panel keeps some tabs behind its "…" menu: open it first.
-                let mut targets = vec![i18n::t(label)];
-                for _ in 0..2 {
-                    let output = frame(&mut editor, host, Vec::new());
-                    let found = label_at(&output, targets[targets.len() - 1]);
-                    let more = label_at(&output, "…");
-                    let texts = all_labels(&output);
-                    gpu.render(ctx, output, shot.size)?;
-                    let at = match (found, more) {
-                        (Some(at), _) => at,
-                        (None, Some(more)) if targets.len() == 1 => {
-                            targets.insert(0, "…");
-                            more
-                        }
-                        _ => return Err(format!("no {label} among {texts:?}").into()),
-                    };
-                    for pressed in [true, false] {
-                        let click = egui::Event::PointerButton {
-                            pos: at,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        };
-                        let output = frame(
-                            &mut editor,
-                            host,
-                            vec![egui::Event::PointerMoved(at), click],
-                        );
-                        gpu.render(ctx, output, shot.size)?;
-                    }
-                    if found.is_some() {
-                        break;
-                    }
-                }
+            if let Some(panel) = panel {
+                let mut layout = editor.preferences();
+                layout["tab"] = panel.into();
+                layout["dock"]["active"][0] = panel.into();
+                editor.restore_preferences(&layout);
             }
-            editor.canvas().fit();
-        } else {
-            editor.canvas().fit();
         }
+        editor.canvas().fit();
         for (mode, theme) in SCHEMES {
             ctx.set_theme(theme);
             // A frame to settle the layout and theme, then the picture.
-            let output = frame(&mut editor, host, Vec::new());
+            let output = frame(&mut editor, host);
             gpu.render(ctx, output, shot.size)?;
-            let output = frame(&mut editor, host, Vec::new());
+            let output = frame(&mut editor, host);
             let rgba = gpu.render(ctx, output, shot.size)?;
             save_png(directory.join(format!("{mode}.png")), shot.size, &rgba)?;
             if shot.slug == "counter-with-reset" {

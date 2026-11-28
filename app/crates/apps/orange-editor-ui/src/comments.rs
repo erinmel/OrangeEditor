@@ -5,10 +5,16 @@ use orange_host::CanvasComment;
 pub(super) const DEFINITION: &str = "editor/comment";
 
 pub(super) fn matches(search: &str) -> bool {
-    orange_host::SearchQuery::new(search).matches([
-        t("canvas-comment"), t("canvas-comment-aliases"), t("canvas-comment-help"),
-        "comment documentation note notes annotation annotations remark comentario comentarios nota notas anotación メモ 注釈",
-    ])
+    i18n::message_relevance(
+        &orange_host::SearchQuery::new(search),
+        &[
+            "canvas-comment",
+            "canvas-comment-aliases",
+            "canvas-comment-help",
+        ],
+        &[DEFINITION],
+    )
+    .is_some()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -462,7 +468,7 @@ pub(super) fn card(
                         id,
                         rgba,
                         false,
-                        crate::properties::color_picker_labels(),
+                        properties::color_picker_labels(),
                     ) {
                         result = Some(Action::SetColor(current.id.clone(), color_token(color)));
                     }
@@ -534,13 +540,15 @@ pub(super) fn preview(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) 
         egui::TextStyle::Button.resolve(ui.style()),
         color,
     );
-    painter.text(
-        inset.min + egui::vec2(0.0, 24.0),
-        egui::Align2::LEFT_TOP,
-        t("canvas-comment-help"),
+    let help = painter.layout(
+        t("canvas-comment-help").to_owned(),
         egui::TextStyle::Body.resolve(ui.style()),
         ink,
+        inset.width().max(1.0),
     );
+    painter
+        .with_clip_rect(inset)
+        .galley(inset.min + egui::vec2(0.0, 24.0), help, ink);
 }
 
 impl Editor {
@@ -690,6 +698,27 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_aliases_work_across_languages_with_the_shared_search_rules() {
+        let previous = i18n::language();
+        for locale in ["en-US", "es-MX", "ja-JP"] {
+            i18n::set_language(locale);
+            for query in [
+                "STICKY-note",
+                "stikcy_note",
+                "nota–adhesiva",
+                "anotacion",
+                "付箋",
+                "ﾒﾓ",
+            ] {
+                assert!(matches(query), "{locale}: {query}");
+            }
+            assert!(!matches("sticky\u{0}note"));
+            assert!(!matches("unrelated microphone"));
+        }
+        i18n::set_language(&previous);
+    }
 
     #[test]
     fn note_presets_follow_the_active_palette_and_keep_legacy_swatches() {

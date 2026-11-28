@@ -501,8 +501,11 @@ Palette and canvas search use the same full-width name rows. Purpose and categor
 appear together on hover. Up and Down move the highlight, and Enter adds the
 highlighted result. Dragging a result shows a placement preview under the pointer.
 The palette uses the shared search field with a clear action and compact category
-rows with disclosure chevrons. Node search settings use a segmented control with
-Names only on the left and Node cards on the right.
+rows with disclosure chevrons. In Settings, expand General and open Node search
+to switch between Names only and Node cards. The sample uses the same rows and
+cards as the palette. Comment aliases are in the editor catalogues for English,
+Spanish and Japanese. Both the Nodes panel and canvas search use the same
+normalization and typo matching for those aliases.
 
 * The Nodes tab groups related nodes by task, including Control flow, Triggers &
   signals, Variables, Text, JSON, Collections, Files and Network. The Conversions

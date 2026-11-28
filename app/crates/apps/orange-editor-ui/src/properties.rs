@@ -1394,7 +1394,7 @@ impl Editor {
             ui.strong(comment.title.as_deref().unwrap_or(t("canvas-comment")));
             ui.add(egui::Label::new(&comment.text).wrap().selectable(true));
             if ui.button(t("canvas-comment-edit")).clicked() {
-                self.apply_comment_action(crate::comments::Action::Edit(comment));
+                self.apply_comment_action(comments::Action::Edit(comment));
             }
             return;
         }

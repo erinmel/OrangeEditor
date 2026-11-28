@@ -397,6 +397,30 @@ fn interface_scale_changes_only_after_selecting_a_dropdown_option() {
 }
 
 #[test]
+fn node_search_settings_show_the_selected_result_style() {
+    let (host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new();
+    icons::install(&ctx);
+    for preview in [false, true] {
+        editor.node_search_previews = preview;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            editor.node_search_settings(ui, &host);
+        });
+        let visible = |label| {
+            output.shapes.iter().any(|shape| {
+                matches!(
+                    &shape.shape, egui::Shape::Text(text) if text.galley.text().contains(label)
+                )
+            })
+        };
+        assert!(visible(t("canvas-comment")));
+        assert_eq!(visible(t("canvas-comment-help")), preview);
+        output.drop_without_applying_deltas();
+    }
+}
+
+#[test]
 fn changing_settings_sections_preserves_window_width() {
     let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
     let mut editor = Editor::new();
@@ -407,6 +431,7 @@ fn changing_settings_sections_preserves_window_width() {
     let mut shortcut_is_readable = false;
     for section in [
         Section::Search,
+        Section::NodeSearch,
         Section::Shortcuts,
         Section::Display,
         Section::Extensions,
@@ -511,10 +536,11 @@ fn shortcut_columns_stay_aligned_and_the_binding_opens_the_editor() {
 }
 
 #[test]
-fn settings_title_uses_strong_text_and_general_exposes_the_preview_preference() {
+fn settings_search_opens_the_preview_preference_and_preserves_title_contrast() {
     let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.settings_open = true;
+    editor.settings_search = t("preview-node-cards").to_owned();
     let ctx = egui::Context::default();
     theme::apply(&ctx);
     let expected = ctx.style_of(ctx.theme()).visuals.strong_text_color();
@@ -543,5 +569,6 @@ fn settings_title_uses_strong_text_and_general_exposes_the_preview_preference() 
         }
         output.drop_without_applying_deltas();
     }
+    assert_eq!(editor.settings_tab, Section::NodeSearch);
     assert!(seen_title && seen_names && seen_preview);
 }

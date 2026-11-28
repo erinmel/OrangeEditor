@@ -56,6 +56,10 @@ workflow runs this build and publishes only `site/dist/`. The checkout's ignore
 rules cover that directory and Cargo's default `target/`. Keep generated
 Rustdoc, JavaScript bindings, and Wasm out of Git.
 
+Exclude `site/dist/` from IDE inspection scopes. The JavaScript and CSS to
+inspect live in `site/assets/` and the site generator modules. Run
+`node site/check.mjs` to validate the generated pages.
+
 ## Render editor node previews
 
 Use the desktop renderer to generate previews with its node palette geometry,
