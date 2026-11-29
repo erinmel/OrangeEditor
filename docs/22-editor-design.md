@@ -36,10 +36,12 @@ system-wide and sampled by the desktop.
 The status bar uses icons for execution and unsaved changes. Scrolling over the
 zoom percentage zooms the canvas around its center.
 
-The toolbar menu quickly shows or hides commands and adds fixed or flexible
-spacers and separators. In Customize toolbar, drag a command or spacing item to
-reorder it or move it between the left, center, and right groups. The drag preview
-shows the command or spacer and its name; a thin insertion marker tracks the target row. Fixed and flexible
+The toolbar menu shows or hides commands and adds fixed or flexible spacers and
+separators. At narrow widths labelled overflow actions remain executable. Run,
+Check and Save have priority over less frequent commands. In Customize toolbar,
+drag a command or spacing item, or use its Move controls, to reorder it or move
+it between the left, center, and right groups. Toolbar and dock reorder share
+typed drag targets, previews and insertion markers. Fixed and flexible
 spacers have a small muted mark. Flexible command gaps share the available room
 and are capped at 96 UI points per gap.
 Keyboard shortcuts has its own action and key search, collapsible groups, and
@@ -301,7 +303,7 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Notebooks support horizontal and vertical orientations with compact or
   comfortable padding. Editor dock tabs fill the available width and move to an
   overflow menu when the labels no longer fit. The tab row and search field use
-  the visible panel width during resizing. Buttons expose solid, outline, ghost and subtle visual
+  the visible panel width during resizing. Buttons expose solid, tonal, outline, ghost and link visual
   styles plus persistent toggle state, hover, pressed, focused and disabled states.
   The editor owns card layout, port geometry, wiring, document settings and commit rules.
   Both search and placement previews use the same card layout as the live canvas.
@@ -318,9 +320,25 @@ Click either connector, then click the opposite endpoint to wire without draggin
   The semantic
   palette exposes text, muted text, panel, dialog and inset layers, plus colors
   and foregrounds for primary, secondary and destructive actions. Apps can
-  override those tokens per egui context. Tertiary actions and quiet menu
-  buttons gain emphasis on hover. Hover and press transitions follow egui's
-  animation time, including immediate state changes when it is zero.
+  override those tokens per egui context. The desktop appearance adapter
+  derives native egui visuals and shared controls from the same palettes.
+  The Islands palette resolves the
+  base, raised, control and overlay roles through `SurfaceLayer`. `RadiusTokens`
+  supplies small, medium, large and pill geometry.
+  `BorderPolicy::TonalIslands` uses rounded surfaces for section boundaries.
+  High Contrast Light, High Contrast Dark and Midnight Contrast add 1.75-point
+  container and control strokes. A container outline override can change a
+  section's framing independently of input strokes or focus rings. The control
+  outline toggle affects ordinary controls. Explicit Outline buttons and the
+  High Contrast input strokes remain visible.
+
+  `AnimationConfig` exposes a context preset and independent micro-interaction,
+  selection and overlay durations. Switches, segmented controls, tab indicators
+  and shared button hover and press feedback use the configured curve.
+  Hosts can install a custom curve for shared transitions and disable motion
+  across the context. A host animation time of zero and the instant preset also
+  disable motion. Native disclosures use their egui layout easing with the
+  configured selection duration.
   Apps supply their own icons and labels. Connection form actions wrap as the
   panel narrows. Notebook tabs never change height: when a narrow dock cannot
   show every tab, overflow tabs move into a fixed-height dropdown while the
@@ -349,30 +367,65 @@ Click either connector, then click the opposite endpoint to wire without draggin
   borders and two-point focus rings. Notes and validation states pair color with
   a symbol or text. Hosts supply localized accessibility labels, and custom
   actionable shapes expose egui widget roles and state. The component defaults
-  are Compact at 24 points and Comfy at 40 points, with spacing multiples
+  are Compact at 24 points and Comfy at 36 points, with spacing multiples
   `[1, 2, 4, 6, 8]` of two and three points respectively. Editor desktop
   defaults use Compact. The shared modal opts into Comfy.
 
-  Run `cargo run -p orange-ui-controls --locked --example gallery` to see all
-  component examples on one scrollable canvas. Appearance tiles follow the
-  Settings layout, including the split System preview, and apply the palette
-  to the whole gallery. Compact and Comfy apply the density across the page.
-  Button roles, continuous and stepped sliders, disabled controls and
-  validation examples appear inline. Gallery rows measure their tallest card
-  from child content. Menu lists use full-width borderless rows, a dedicated
-  icon column and muted shortcut hints. Structured dialogs use a fullscreen
-  dim backdrop, separate header, scrollable body and footer, and Escape close.
-  The WAV preview decodes on a worker and optionally plays a bounded mono
-  preview on the default playback device after explicit activation.
-  Section links live in the header so the canvas uses the full window width.
-  File fixtures browse or accept file drops and list selected names. Clock
-  wheels support focused arrow keys, scrolling and vertical pointer drags. They wrap hours at 24 and minutes and seconds at 60, independently.
-  Search has a pill-shaped inset field and leading icon. Plain inputs use a
-  rectangular inset, dropdowns add a chevron, and text areas offer resize grips.
-  Input borders and active toggle text meet the gallery contrast checks.
+  Run `cargo run -p orange-ui-controls --locked --example gallery` to explore
+  Appearance and Layout, Buttons and Menus, Inputs and Pickers, Selection and
+  Navigation, Date and Data, Workspace, and Media. The sticky toolbar provides
+  live search across the catalogue, focused section views, and an appearance
+  menu for A-Z sorting, density, outlines and theme selection. The workspace
+  view exercises toolbar overflow, drag and drop, and tree search. The
+  System tile previews Light and Dark together. `ResponsiveGrid` reflows these
+  previews with the available width and `ScrollView` delegates wheel and drag
+  scrolling to egui with reserved or overlay rails. `Scrollbar` also exposes
+  a normalized offset, vector rail ticks, grip patterns and optional steppers.
+
+  Owned overlays keep a viewport-local chain so a format dropdown, condition
+  selector or submenu can handle pointer input without dismissing its parent.
+  Menu content accepts arbitrary widgets. Actions use `CloseSelf`, `CloseAll`
+  or `KeepOpen`.
+  Escape dismisses the deepest open overlay. Dropdowns accept an explicit
+  button style and support repeated-letter cycling and ranked search.
+  Data-table headers and cells share column widths and alignment. Column filters
+  keep validated applied conditions separate from the draft and group identical
+  values by stable keys. Numeric duration input accepts seconds, M:SS and H:MM:SS.
+  Calendar range selection stores ordered endpoints and draws one band per week
+  within valid days. Hosts supply date labels and the current date. Clock wheels
+  support keyboard arrows, scrolling and vertical dragging. The popup publishes
+  the typed time when confirmed, and repeating intervals carry their own unit.
+
+  Color pickers can render inline, from a swatch, or as a compact editable
+  input. Their options include square, triangle and hue/saturation wheel geometry,
+  alpha, available formats, recent and favorite swatches, and live or staged
+  application. Hosts can serialize `PaletteHistory` between runs. The gallery
+  saves swatch history in its per-user application state. The optional
+  eyedropper samples a pixel from the current application viewport when the host
+  supports screenshot callbacks. File pickers accept host browse, path
+  classification and reveal hooks. Drop-zone dimensions are configurable and
+  prompts wrap across multiple lines. The gallery uses native dialog adapters
+  and exposes separate browse actions for file and folder additions in mixed
+  selection mode.
+
+  The WAV preview decodes on a worker and draws bounded signed min/max peaks
+  from PCM. WAV and recorded-take previews share the host-driven transport with
+  Play/Pause, Stop, elapsed and total time, and a time ruler and playhead. The
+  timeline supports click or drag to seek, focused Left/Right to nudge, and
+  Home/End to jump to the clip boundaries. The gallery also exposes playback
+  speed, volume, mute and a sample detail window. Its built-in example is
+  generated percussion PCM. The gallery audio
+  recorder captures up to 30 seconds of mono audio from the default input
+  after Record is activated. The sample video and camera feeds render generated
+  calibration frames. Product hosts can supply decoded video textures and attach
+  a platform adapter to `CameraFrameSource`, which provides nonblocking frames
+  to the shared camera preview. The shared preview supports mirroring and
+  snapshot extraction.
+
   The gallery's audio preview uses four adjustable biquad bands, a logarithmic
   20 Hz–20 kHz plot, a 2048-sample Hann FFT of a 48 kHz synthetic trumpet and a
-  post-EQ waveform. Its stereo dBFS meters use separate peak, RMS and held
+  post-EQ waveform. The plot labels response gain in dB and spectrum level in
+  dBFS. Its stereo meters use separate peak, RMS and held
   values, 6 dB ticks, and per-channel clipping latches. The demonstration runs
   on the UI side and uses a pausable signal. Visible signal displays target 60 Hz and the spectrum targets 30 Hz. Pausing or scrolling all live displays out of view suspends signal processing. EQ response samples are cached by band settings, sample rate and plot resolution.
   Continuous and stepped sliders share a thin rail and a thumb. `SliderStyle` sets
@@ -980,9 +1033,9 @@ The gallery reserves the measured space of offscreen catalogue cards without
 laying out their previews on steady frames. Width and density changes remeasure
 the cards. Horizontal slider thumbs use the same pill silhouette as the notches,
 with a larger size to distinguish the active handle.
-The gallery offers a left section menu on wide windows and a compact navigation
-menu plus bottom shortcuts on narrow windows. Section navigation moves the
-single canvas. An ellipsis opens item actions. Search scopes remain optional.
+The gallery offers a section bar on wide windows and a section menu on narrow
+windows. A focused section stays selected when appearance changes. Searching
+shows matching examples across sections.
 Calendar popups use the same elevated frame, radius and selected foreground as
 cards and menus. Semantic note accents follow the frame contour in both densities.
 

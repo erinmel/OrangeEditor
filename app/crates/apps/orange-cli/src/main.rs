@@ -315,6 +315,10 @@ fn command(words: &[String]) -> Result<ExitCode, Stop> {
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
+    if words.as_slice() == ["--help"] {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match command(&words) {
         Ok(code) => code,
         Err(Stop::Usage(message)) => {

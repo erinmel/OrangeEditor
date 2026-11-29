@@ -10,7 +10,7 @@ pub(crate) fn action(ui: &mut Ui, tokens: UiTokens, label: &str) -> Response {
     let response = ui.add(
         Button::new(RichText::new(label).color(theme.text))
             .truncate()
-            .corner_radius(theme.radius)
+            .corner_radius(theme.radii().radius_lg)
             .min_size(vec2(0.0, tokens.density.row_height())),
     );
     theme.focus(ui, &response);
@@ -36,6 +36,19 @@ pub fn switch(ui: &mut Ui, tokens: UiTokens, value: &mut bool, label: &str) -> R
     switch_with_thumb(ui, tokens, value, label, |_, _, _, _| {})
 }
 
+/// Placement of the caption relative to a switch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwitchLabel<'a> {
+    Before,
+    #[default]
+    After,
+    /// Shows the state inside the track, on the side opposite the thumb.
+    Inside {
+        off: &'a str,
+        on: &'a str,
+    },
+}
+
 /// Draws an animated switch with a host-provided icon inside its thumb.
 pub fn switch_with_thumb(
     ui: &mut Ui,
@@ -44,15 +57,40 @@ pub fn switch_with_thumb(
     label: &str,
     draw: impl FnOnce(&Ui, Rect, Color32, bool),
 ) -> Response {
+    switch_styled(ui, tokens, value, label, SwitchLabel::After, draw)
+}
+
+/// An animated switch with an optional leading caption and custom thumb icon.
+pub fn switch_styled(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    value: &mut bool,
+    label: &str,
+    placement: SwitchLabel<'_>,
+    draw: impl FnOnce(&Ui, Rect, Color32, bool),
+) -> Response {
     let theme = tokens.theme;
     let s = tokens.density.spacing();
     let height = tokens.density.row_height();
-    let track_width = height + s.sm;
     let font = egui::TextStyle::Button.resolve(ui.style());
+    let inside = match placement {
+        SwitchLabel::Inside { off, on } => Some((off, on)),
+        _ => None,
+    };
+    let mut track_width = height + s.sm;
+    if let Some((off, on)) = inside {
+        let measure = |text: &str| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), theme.text)
+                .size()
+                .x
+        };
+        track_width += measure(off).max(measure(on));
+    }
     let text = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), theme.text);
-    let label_width = if label.is_empty() {
+    let label_width = if label.is_empty() || inside.is_some() {
         0.0
     } else {
         s.sm + text.size().x
@@ -68,26 +106,44 @@ pub fn switch_with_thumb(
     response
         .widget_info(|| WidgetInfo::selected(Role::CheckBox, response.enabled(), *value, label));
     let painter = ui.painter_at(rect);
+    let track_width = track_width.min(width);
+    let track_left = if placement == SwitchLabel::Before {
+        width - track_width
+    } else {
+        0.0
+    };
+    let track_height = if inside.is_some() {
+        height * 0.82
+    } else {
+        height * 0.60
+    };
     let track = Rect::from_min_size(
-        rect.left_center() - vec2(0.0, height * 0.30),
-        vec2(track_width.min(width), height * 0.60),
+        rect.left_center() + vec2(track_left, -track_height * 0.5),
+        vec2(track_width, track_height),
     );
-    let radius = track.height() * 0.5;
-    let progress = ui
-        .ctx()
-        .animate_bool_with_time(response.id, *value, ui.style().animation_time);
-    let fill = if *value {
-        theme.primary
-    } else {
-        theme.surface_elevated
-    };
-    let thumb = if *value { theme.on_primary } else { theme.text };
-    let border = if response.hovered() {
-        theme.border_strong
-    } else {
-        theme.control_border()
-    };
-    painter.rect(track, 255, fill, border, StrokeKind::Inside);
+    let radius = track.height().min(track.width()) * 0.5;
+    let progress = crate::AnimationConfig::from_ui(ui).animate(
+        ui,
+        response.id,
+        f32::from(*value),
+        crate::Motion::Selection,
+    );
+    let fill = theme
+        .surface_elevated
+        .lerp_to_gamma(theme.primary, progress);
+    let thumb = crate::theme::ensure_contrast(
+        theme.text.lerp_to_gamma(theme.on_primary, progress),
+        fill,
+        3.0,
+    );
+    let border = theme.control_outline();
+    painter.rect(
+        track,
+        theme.radii().radius_pill,
+        fill,
+        border,
+        StrokeKind::Inside,
+    );
     let travel = (track.width() - 2.0 * radius).max(0.0);
     let center = track.left_center() + vec2(radius + travel * progress, 0.0);
     let thumb_radius = (radius - 2.0).max(0.0);
@@ -95,14 +151,36 @@ pub fn switch_with_thumb(
     let thumb_rect = Rect::from_center_size(center, vec2(thumb_radius, thumb_radius) * 1.5);
     draw(ui, thumb_rect, fill, *value);
     let label_width = (width - track_width - s.sm).max(0.0);
-    if label_width > 0.0 {
+    if let Some((off, on)) = inside {
+        let on_side = progress >= 0.5;
+        let bounds = if on_side {
+            Rect::from_min_max(track.min, egui::pos2(center.x - radius, track.bottom()))
+        } else {
+            Rect::from_min_max(egui::pos2(center.x + radius, track.top()), track.max)
+        };
+        if bounds.is_positive() {
+            let ink = crate::theme::ensure_contrast(theme.text, fill, 4.5);
+            painter.with_clip_rect(bounds).text(
+                bounds.center(),
+                egui::Align2::CENTER_CENTER,
+                if on_side { on } else { off },
+                font,
+                ink,
+            );
+        }
+    } else if label_width > 0.0 {
         let mut job =
             egui::text::LayoutJob::simple(label.to_owned(), font, theme.text, label_width);
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let left = if placement == SwitchLabel::Before {
+            0.0
+        } else {
+            track_width + s.sm
+        };
         painter.galley(
-            rect.left_center() + vec2(track_width + s.sm, -galley.size().y * 0.5),
+            rect.left_center() + vec2(left, -galley.size().y * 0.5),
             galley,
             theme.text,
         );
@@ -114,10 +192,9 @@ pub fn switch_with_thumb(
 pub(crate) fn surface_frame(tokens: UiTokens) -> Frame {
     let theme = tokens.theme;
     Frame::new()
-        .fill(theme.surface_elevated)
-        .stroke(theme.border)
-        .corner_radius(theme.radius)
-        .shadow(theme.elevation)
+        .fill(theme.layer(crate::SurfaceLayer::Panel))
+        .stroke(theme.container_border())
+        .corner_radius(theme.radii().radius_lg)
         .inner_margin(Margin::same(tokens.density.spacing().md as i8))
 }
 
@@ -145,6 +222,18 @@ pub fn password(
     labels: PasswordLabels<'_>,
     error: Option<&str>,
 ) -> Response {
+    password_with_reveal(ui, tokens, value, Some(revealed), labels, error)
+}
+
+/// Passing no reveal state keeps the field masked and omits the reveal button.
+pub fn password_with_reveal(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    value: &mut String,
+    revealed: Option<&mut bool>,
+    labels: PasswordLabels<'_>,
+    error: Option<&str>,
+) -> Response {
     let theme = tokens.theme;
     let spacing = tokens.density.spacing();
     let row = tokens.density.row_height();
@@ -152,13 +241,17 @@ pub fn password(
     let content = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let width = ui.available_width();
-        let eye = row.min(width);
+        let eye = if revealed.is_some() {
+            row.min(width)
+        } else {
+            0.0
+        };
         let inset = (2.0 * spacing.sm).min((width - eye).max(0.0));
         ui.add_space(inset);
         let field = ui
             .add(
                 egui::TextEdit::singleline(value)
-                    .password(!*revealed)
+                    .password(!revealed.as_deref().copied().unwrap_or(false))
                     .align(egui::Align2::LEFT_CENTER)
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
@@ -166,6 +259,9 @@ pub fn password(
                     .min_size(vec2(0.0, row)),
             )
             .accessible_name(labels.field);
+        let Some(revealed) = revealed else {
+            return field;
+        };
         let (rect, reveal) = ui.allocate_exact_size(vec2(eye, row), Sense::click());
         if reveal.clicked() {
             *revealed = !*revealed;
@@ -180,7 +276,12 @@ pub fn password(
         });
         let painter = ui.painter_at(rect);
         if reveal.hovered() {
-            painter.rect_stroke(rect, theme.radius, theme.border_strong, StrokeKind::Inside);
+            painter.rect_stroke(
+                rect,
+                theme.radii().radius_lg,
+                theme.border_strong,
+                StrokeKind::Inside,
+            );
         }
         #[cfg(feature = "icons")]
         crate::icons::draw_centered_icon(
@@ -221,14 +322,14 @@ pub fn password(
         outline,
         egui::epaint::RectShape::new(
             content.response.rect,
-            theme.radius,
+            theme.radii().radius_lg,
             theme.bg_input(),
             if content.inner.has_focus() {
                 theme.focus_ring
             } else if error.is_some() {
                 Stroke::new(1.0, theme.danger)
             } else {
-                theme.control_border()
+                theme.control_outline()
             },
             StrokeKind::Inside,
         ),
@@ -259,6 +360,17 @@ pub struct PathPicker<'a> {
 
 impl PathPicker<'_> {
     pub fn show(&self, ui: &mut Ui, tokens: UiTokens) -> Response {
+        use crate::{ButtonSpec, ButtonStyle, ButtonTone};
+        let tone = if self.error.is_some() {
+            ButtonTone::Danger
+        } else {
+            ButtonTone::Neutral
+        };
+        self.show_with(ui, tokens, ButtonSpec::new(ButtonStyle::Outline, tone))
+    }
+
+    /// Draws the picker trigger using the same button configuration as other actions.
+    pub fn show_with(&self, ui: &mut Ui, tokens: UiTokens, spec: crate::ButtonSpec) -> Response {
         let theme = tokens.theme;
         #[cfg(feature = "icons")]
         let trigger = Button::new((
@@ -267,16 +379,12 @@ impl PathPicker<'_> {
         ));
         #[cfg(not(feature = "icons"))]
         let trigger = Button::new(self.name);
-        let response = ui.add(
+        let response = crate::button_with(
+            ui,
+            crate::Surface::Panel,
+            spec,
             trigger
                 .truncate()
-                .fill(theme.surface_elevated)
-                .stroke(if self.error.is_some() {
-                    Stroke::new(1.0, theme.danger)
-                } else {
-                    theme.control_border()
-                })
-                .corner_radius(theme.radius)
                 .min_size(vec2(0.0, tokens.density.row_height())),
         );
         if !self.display.is_empty() {
@@ -300,6 +408,128 @@ impl PathPicker<'_> {
                 .on_disabled_hover_text(self.full_selection)
         }
     }
+}
+
+/// Labels for a file drop target and its individual remove actions.
+#[derive(Clone, Copy, Debug)]
+pub struct FileDropLabels<'a> {
+    pub prompt: &'a str,
+    pub browse: &'a str,
+    pub remove: &'a str,
+}
+
+/// Displays a multi-file selection without reading the files. The caller supplies
+/// browsing, validation, and an optional preview renderer for each item.
+pub fn file_drop_list(
+    ui: &mut Ui,
+    paths: &mut Vec<std::path::PathBuf>,
+    labels: FileDropLabels<'_>,
+    browse: impl FnOnce() -> Option<Vec<std::path::PathBuf>>,
+    mut preview: impl FnMut(&mut Ui, &std::path::Path),
+) -> Response {
+    let theme = crate::Theme::of(ui);
+    let highlight = ui.painter().add(egui::Shape::Noop);
+    let content = Frame::new()
+        .fill(theme.inset)
+        .corner_radius(crate::control_radius(ui.ctx()))
+        .inner_margin(crate::SPACE_MEDIUM)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(labels.prompt);
+                crate::button(
+                    ui,
+                    crate::Surface::Panel,
+                    crate::Action::Secondary,
+                    true,
+                    Button::new(labels.browse),
+                )
+                .clicked()
+            })
+            .inner
+        });
+    let mut response = content.response;
+    let over = ui.rect_contains_pointer(response.rect);
+    let hovering_file = over && ui.input(|input| !input.raw.hovered_files.is_empty());
+    ui.painter().set(
+        highlight,
+        egui::epaint::RectShape::stroke(
+            response.rect.expand(1.0),
+            crate::control_radius(ui.ctx()),
+            Stroke::new(
+                if hovering_file { 2.0 } else { 1.0 },
+                if hovering_file {
+                    theme.focus
+                } else {
+                    theme.border
+                },
+            ),
+            StrokeKind::Outside,
+        ),
+    );
+    if content.inner
+        && let Some(chosen) = browse()
+    {
+        for path in chosen {
+            if !paths.contains(&path) {
+                paths.push(path);
+                response.mark_changed();
+            }
+        }
+    }
+    if over {
+        ui.input(|input| {
+            for dropped in &input.raw.dropped_files {
+                let path = dropped.path();
+                if !path.as_os_str().is_empty() && !paths.iter().any(|entry| entry == path) {
+                    paths.push(path.to_path_buf());
+                    response.mark_changed();
+                }
+            }
+        });
+    }
+    if !paths.is_empty() {
+        egui::CollapsingHeader::new(format!("{} ({})", labels.browse, paths.len()))
+            .id_salt("file-drop-selection")
+            .default_open(true)
+            .show(ui, |ui| {
+                paths.retain(|path| {
+                    let keep = ui
+                        .horizontal_wrapped(|ui| {
+                            let name = path
+                                .file_name()
+                                .unwrap_or(path.as_os_str())
+                                .to_string_lossy();
+                            ui.label(name.as_ref())
+                                .on_hover_text(path.to_string_lossy());
+                            #[cfg(feature = "icons")]
+                            let remove = Button::new(
+                                crate::icons::UiIcon::Lucide(crate::icons::Lucide::Trash).atom(),
+                            );
+                            #[cfg(not(feature = "icons"))]
+                            let remove = Button::new("×");
+                            !crate::button(
+                                ui,
+                                crate::Surface::Panel,
+                                crate::Action::Tertiary,
+                                true,
+                                remove,
+                            )
+                            .accessible_name(format!("{} {name}", labels.remove))
+                            .on_hover_text(labels.remove)
+                            .clicked()
+                        })
+                        .inner;
+                    if keep {
+                        preview(ui, path);
+                    } else {
+                        response.mark_changed();
+                    }
+                    keep
+                })
+            });
+    }
+    response
 }
 
 /// Run the native adapter only after the picker response activates.
@@ -411,113 +641,104 @@ pub fn menu_with_icons<T: Copy + std::hash::Hash + std::fmt::Debug>(
 
 fn menu_layout<T: Copy + std::hash::Hash + std::fmt::Debug>(
     ui: &Ui,
-    tokens: UiTokens,
+    _tokens: UiTokens,
     trigger: &Response,
     kind: MenuTrigger,
     layout: MenuLayout,
     items: &[MenuItem<'_, T>],
     render: impl Fn(&mut Ui, UiTokens, &MenuItem<'_, T>) -> Response,
 ) -> Option<T> {
-    let keyboard_open = trigger.clicked() && !trigger.clicked_by(egui::PointerButton::Primary);
+    let keyboard_open = trigger.clicked() && !trigger.clicked_by(egui::PointerButton::Primary)
+        || (trigger.has_focus()
+            && ui.input(|input| {
+                input.key_pressed(egui::Key::Menu)
+                    || (input.modifiers.shift && input.key_pressed(egui::Key::F10))
+            }));
     let popup_id = egui::Popup::default_response_id(trigger);
-    let anchor_id = popup_id.with("pointer-anchor");
-    if trigger.secondary_clicked() || keyboard_open {
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(anchor_id, !keyboard_open));
-    }
-    let pointer_anchor = ui
-        .ctx()
-        .data(|data| data.get_temp(anchor_id))
-        .unwrap_or(true);
-    let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    let popup = match kind {
-        MenuTrigger::Button => egui::Popup::menu(trigger),
-        MenuTrigger::Context if !pointer_anchor => egui::Popup::menu(trigger),
-        MenuTrigger::Context => egui::Popup::context_menu(trigger),
-    };
-    let open = popup
-        .width(ui.max_rect().width().clamp(48.0, 230.0))
-        .frame(
-            Frame::popup(ui.style())
-                .fill(tokens.theme.bg_elevated())
-                .stroke(tokens.theme.border_subtle()),
-        )
-        .show(|popup_ui| {
-            tokens.scope(popup_ui, None, |ui, tokens| {
-                let mut choices = Vec::with_capacity(items.len());
-                let mut selected = None;
-                let rows = |ui: &mut Ui| {
-                    for item in items {
-                        ui.push_id(item.id, |ui| {
-                            ui.add_enabled_ui(item.enabled, |ui| {
-                                let response = render(ui, tokens, item);
-                                response.widget_info(|| {
-                                    WidgetInfo::labeled(
-                                        Role::MenuItem,
-                                        response.enabled(),
-                                        item.label,
-                                    )
-                                });
-                                if let Some(shortcut) = item.shortcut {
-                                    ui.ctx().accesskit_node_builder(response.id, |node| {
-                                        node.set_keyboard_shortcut(shortcut)
-                                    });
-                                }
-                                if response.clicked() {
-                                    selected = Some(item.id);
-                                }
-                                if response.enabled() {
-                                    choices.push(response);
-                                }
-                            });
+    let open = menu_content(ui, trigger, kind, popup_id, |ui| {
+        let tokens = UiTokens::for_surface(ui, crate::Surface::Dialog);
+        let width = ui.clip_rect().width().clamp(48.0, 230.0);
+        ui.set_min_width(width.min(172.0));
+        let mut choices = Vec::with_capacity(items.len());
+        let mut selected = None;
+        let rows = |ui: &mut Ui| {
+            for item in items {
+                ui.push_id(item.id, |ui| {
+                    ui.add_enabled_ui(item.enabled, |ui| {
+                        let response = render(ui, tokens, item);
+                        response.widget_info(|| {
+                            WidgetInfo::labeled(Role::MenuItem, response.enabled(), item.label)
                         });
-                    }
-                };
-                match layout {
-                    MenuLayout::List => {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.vertical(rows);
-                    }
-                    MenuLayout::Wrap => {
-                        ui.horizontal_wrapped(rows);
-                    }
-                }
-                let [up, down, left, right] = crate::consume_plain_keys(
-                    ui,
-                    [
-                        egui::Key::ArrowUp,
-                        egui::Key::ArrowDown,
-                        egui::Key::ArrowLeft,
-                        egui::Key::ArrowRight,
-                    ],
-                );
-                let (back, forward) = (up || left, down || right);
-                if !choices.is_empty() && (back || forward) {
-                    let current = choices.iter().position(Response::has_focus);
-                    let next = match (current, back) {
-                        (Some(i), false) => (i + 1) % choices.len(),
-                        (Some(i), true) => (i + choices.len() - 1) % choices.len(),
-                        (None, true) => choices.len() - 1,
-                        (None, false) => 0,
-                    };
-                    choices[next].request_focus();
-                } else if keyboard_open && let Some(first) = choices.first() {
-                    first.request_focus();
-                }
-                if selected.is_some() {
-                    ui.close();
-                    trigger.request_focus();
-                }
-                selected
-            })
-        });
-    let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    if was_open && !is_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-        trigger.request_focus();
-    }
+                        if let Some(shortcut) = item.shortcut {
+                            ui.ctx().accesskit_node_builder(response.id, |node| {
+                                node.set_keyboard_shortcut(shortcut)
+                            });
+                        }
+                        if response.clicked() {
+                            selected = Some(item.id);
+                        }
+                        if response.enabled() {
+                            choices.push(response);
+                        }
+                    });
+                });
+            }
+        };
+        match layout {
+            MenuLayout::List => {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.vertical(rows);
+            }
+            MenuLayout::Wrap => {
+                ui.horizontal_wrapped(rows);
+            }
+        }
+        let [up, down, left, right] = crate::consume_plain_keys(
+            ui,
+            [
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+            ],
+        );
+        let (back, forward) = (up || left, down || right);
+        if !choices.is_empty() && (back || forward) {
+            let current = choices.iter().position(Response::has_focus);
+            let next = match (current, back) {
+                (Some(i), false) => (i + 1) % choices.len(),
+                (Some(i), true) => (i + choices.len() - 1) % choices.len(),
+                (None, true) => choices.len() - 1,
+                (None, false) => 0,
+            };
+            choices[next].request_focus();
+        } else if keyboard_open && let Some(first) = choices.first() {
+            first.request_focus();
+        }
+        if selected.is_some() {
+            crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
+            trigger.request_focus();
+        }
+        selected
+    });
+    let is_open = crate::overlay::is_open(ui.ctx(), popup_id);
     ui.ctx()
         .accesskit_node_builder(trigger.id, |node| node.set_expanded(is_open));
     open.and_then(|response| response.inner)
+}
+
+/// Opens an owned menu with caller-provided widgets and explicit action semantics.
+pub fn menu_content<R>(
+    ui: &Ui,
+    trigger: &Response,
+    kind: MenuTrigger,
+    id: egui::Id,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<egui::InnerResponse<R>> {
+    match kind {
+        MenuTrigger::Button => crate::overlay::show(ui, trigger, id, None, contents),
+        MenuTrigger::Context => crate::overlay::context_menu(ui, trigger, id, contents),
+    }
 }
 
 /// A borderless row for floating menus. The caller owns submenu and command state.
@@ -640,7 +861,11 @@ pub fn modal<R>(
     };
     egui::Modal::new(id)
         .backdrop_color(Color32::from_black_alpha(160))
-        .frame(surface_frame(effective))
+        .frame(
+            surface_frame(effective)
+                .fill(tokens.theme.layer(crate::SurfaceLayer::Overlay))
+                .shadow(tokens.theme.elevation),
+        )
         .show(ctx, |ui| effective.scope(ui, None, show))
 }
 

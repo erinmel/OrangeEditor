@@ -1,6 +1,6 @@
 use egui::{Label, RichText, Ui};
 
-use crate::{Divider, UiTokens, theme::Theme};
+use crate::{UiTokens, theme::Theme};
 
 #[derive(Clone, Copy, Debug)]
 pub enum NoteTone {
@@ -86,24 +86,33 @@ impl Note<'_> {
             return None;
         }
         let theme = tokens.theme;
-        let accent = self.tone.ink(theme);
+        let semantic = self.tone.ink(theme);
+        let fill = theme.bg_surface().lerp_to_gamma(semantic, 0.09);
+        let accent = crate::theme::ensure_contrast(semantic, fill, crate::theme::UI_CONTRAST);
+        let text = crate::theme::ensure_contrast(theme.text, fill, crate::theme::TEXT_CONTRAST);
+        let body = ui.next_auto_id().with("note-body");
         let frame = crate::components::surface_frame(tokens)
-            .fill(theme.bg_surface().lerp_to_gamma(accent, 0.09))
+            .fill(fill)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width().max(0.0));
                 ui.horizontal_top(|ui| {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
                     self.tone.paint(ui, rect, accent);
-                    ui.add(
-                        Label::new(RichText::new(self.title).heading().color(theme.text)).wrap(),
-                    );
+                    ui.add(Label::new(RichText::new(self.title).heading().color(text)).wrap());
                 });
 
-                if !state.collapsed {
-                    Divider::Section.show(ui, tokens);
-                    ui.add(Label::new(RichText::new(self.body).color(theme.text)).wrap());
-                }
+                let mut collapse = egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    body,
+                    !state.collapsed,
+                );
+                collapse.set_open(!state.collapsed);
+                crate::AnimationConfig::with_native_selection(ui, |ui| {
+                    collapse.show_body_unindented(ui, |ui| {
+                        ui.add(Label::new(RichText::new(self.body).color(text)).wrap());
+                    });
+                });
 
                 if self.collapse_labels.is_some() || self.dismiss_label.is_some() {
                     ui.horizontal_wrapped(|ui| {
@@ -127,14 +136,18 @@ impl Note<'_> {
             });
         let rect = frame.response.rect;
         if ui.is_rect_visible(rect) {
-            let mut edge = rect;
-            edge.max.x = edge.min.x + f32::from(theme.radius).max(3.0).min(rect.width() * 0.5);
-            ui.painter_at(edge).rect_stroke(
-                rect,
-                theme.radius,
-                egui::Stroke::new(3.0, accent),
-                egui::StrokeKind::Inside,
+            let radius = f32::from(theme.radii().radius_lg)
+                .min(rect.height() / 2.0)
+                .min(rect.width() / 2.0);
+            let dx = (radius - 1.0).max(0.0);
+            let inset = (radius - (radius * radius - dx * dx).sqrt())
+                .max(5.0)
+                .min(rect.height() / 2.0);
+            let accent_bar = egui::Rect::from_min_max(
+                rect.left_top() + egui::vec2(1.0, inset),
+                egui::pos2(rect.left() + 4.0, rect.bottom() - inset),
             );
+            ui.painter().rect_filled(accent_bar, 2, accent);
         }
         Some(frame.response)
     }
@@ -142,7 +155,7 @@ impl Note<'_> {
 
 #[cfg(test)]
 #[test]
-fn accent_uses_the_full_card_outline_in_both_densities() {
+fn accent_is_inset_in_both_densities() {
     let ctx = egui::Context::default();
     for density in [crate::Density::Compact, crate::Density::Comfy] {
         UiTokens::install(&ctx, crate::ThemeMode::Custom(Theme::BUBBLEGUM), density);
@@ -159,9 +172,11 @@ fn accent_uses_the_full_card_outline_in_both_densities() {
             .unwrap()
             .rect;
         });
-        let matches = output.shapes.iter().any(|s| matches!(&s.shape,
-            egui::Shape::Rect(r) if r.stroke.width == 3.0 && r.rect == bounds &&
-            r.corner_radius.nw == Theme::BUBBLEGUM.radius && s.clip_rect.top() <= bounds.top() && s.clip_rect.bottom() >= bounds.bottom()));
+        let matches = output.shapes.iter().any(|s| {
+            matches!(&s.shape,
+            egui::Shape::Rect(r) if r.rect.width() == 3.0 && bounds.contains_rect(r.rect) &&
+            r.fill == Theme::BUBBLEGUM.warning)
+        });
         output.drop_without_applying_deltas();
         assert!(matches);
     }

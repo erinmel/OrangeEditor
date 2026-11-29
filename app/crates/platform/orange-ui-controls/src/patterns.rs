@@ -51,8 +51,13 @@ pub fn tri_checkbox(
             } else {
                 theme.bg_elevated()
             };
-            ui.painter()
-                .rect(rect, 4, fill, theme.border_subtle(), StrokeKind::Inside);
+            ui.painter().rect(
+                rect,
+                theme.radii().radius_sm,
+                fill,
+                theme.control_outline(),
+                StrokeKind::Inside,
+            );
             if mixed {
                 ui.painter().hline(
                     rect.center().x - size * 0.24..=rect.center().x + size * 0.24,
@@ -94,14 +99,19 @@ pub fn tri_checkbox(
 fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
     let center = rect.center();
     let size = rect.width().min(rect.height());
+    let points = [
+        center + vec2(-0.26, -0.01) * size,
+        center + vec2(-0.08, 0.18) * size,
+        center + vec2(0.28, -0.22) * size,
+    ];
+    let width = (size * 0.13).clamp(1.2, 2.8);
     ui.painter().add(egui::Shape::line(
-        vec![
-            center + vec2(-0.25, 0.0) * size,
-            center + vec2(-0.07, 0.18) * size,
-            center + vec2(0.27, -0.21) * size,
-        ],
-        Stroke::new(1.8, color),
+        points.to_vec(),
+        Stroke::new(width, color),
     ));
+    for point in points {
+        ui.painter().circle_filled(point, width / 2.0, color);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,27 +143,27 @@ impl OptionRow<'_> {
     ) -> Response {
         let theme = tokens.theme;
         let framed = matches!(self.style, OptionStyle::Card | OptionStyle::Chip);
+        let fill = if selected {
+            theme
+                .bg_elevated()
+                .lerp_to_gamma(theme.accent_primary(), 0.15)
+        } else {
+            theme.bg_surface()
+        };
+        let text = crate::theme::ensure_contrast(theme.text, fill, crate::theme::TEXT_CONTRAST);
+        let muted =
+            crate::theme::ensure_contrast(theme.text_muted, fill, crate::theme::TEXT_CONTRAST);
         let mut frame =
             Frame::new().inner_margin(egui::Margin::same(tokens.density.spacing().sm as i8));
         if framed {
             frame = frame
                 .corner_radius(if self.style == OptionStyle::Chip {
-                    255
+                    theme.radii().radius_pill
                 } else {
-                    theme.radius
+                    theme.radii().radius_lg
                 })
-                .fill(if selected {
-                    theme
-                        .bg_elevated()
-                        .lerp_to_gamma(theme.accent_primary(), 0.15)
-                } else {
-                    theme.bg_surface()
-                })
-                .stroke(if selected {
-                    theme.focus_ring
-                } else {
-                    theme.border_subtle()
-                });
+                .fill(fill)
+                .stroke(theme.container_border());
         }
         let marker = tokens.density.row_height() * 0.6;
         let mut mark = egui::Rect::NOTHING;
@@ -167,24 +177,22 @@ impl OptionRow<'_> {
                     mark = rect;
                     ui.vertical(|ui| {
                         ui.add(
-                            Label::new(RichText::new(self.title).strong())
+                            Label::new(RichText::new(self.title).strong().color(text))
                                 .wrap()
                                 .selectable(false),
                         );
                         if let Some(description) = self.description {
                             ui.add(
-                                Label::new(RichText::new(description).color(theme.text_muted))
+                                Label::new(RichText::new(description).color(muted))
                                     .wrap()
                                     .selectable(false),
                             );
                         }
                         if let Some(shortcut) = self.shortcut {
                             ui.add(
-                                Label::new(
-                                    RichText::new(shortcut).monospace().color(theme.text_muted),
-                                )
-                                .wrap()
-                                .selectable(false),
+                                Label::new(RichText::new(shortcut).monospace().color(muted))
+                                    .wrap()
+                                    .selectable(false),
                             );
                         }
                     });
@@ -202,7 +210,12 @@ impl OptionRow<'_> {
         if self.exclusive {
             ui.painter()
                 .circle_stroke(mark.center(), mark.width() * 0.42, theme.border_strong);
-            let active = ui.ctx().animate_bool(response.id, selected);
+            let active = crate::AnimationConfig::from_ui(ui).animate(
+                ui,
+                response.id,
+                f32::from(selected),
+                crate::Motion::Selection,
+            );
             if active > 0.0 {
                 ui.painter().circle_filled(
                     mark.center(),
@@ -213,13 +226,13 @@ impl OptionRow<'_> {
         } else {
             ui.painter().rect(
                 mark.shrink(1.0),
-                4,
+                theme.radii().radius_sm,
                 if selected {
                     theme.accent_primary()
                 } else {
                     theme.bg_elevated()
                 },
-                theme.border_subtle(),
+                theme.control_outline(),
                 StrokeKind::Inside,
             );
             if selected {
@@ -252,10 +265,12 @@ impl Tone {
 }
 
 pub fn badge(ui: &mut Ui, tokens: UiTokens, tone: Tone, label: &str) -> Response {
-    let ink = tone.ink(tokens);
+    let accent = tone.ink(tokens);
+    let fill = tokens.theme.bg_surface().lerp_to_gamma(accent, 0.12);
+    let ink = crate::theme::ensure_contrast(accent, fill, crate::theme::TEXT_CONTRAST);
     Frame::new()
-        .fill(tokens.theme.bg_surface().lerp_to_gamma(ink, 0.12))
-        .corner_radius(255)
+        .fill(fill)
+        .corner_radius(tokens.theme.radii().radius_pill)
         .inner_margin(egui::Margin::symmetric(7, 2))
         .show(ui, |ui| {
             ui.add(Label::new(RichText::new(label).color(ink)).wrap())

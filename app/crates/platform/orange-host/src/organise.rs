@@ -205,6 +205,15 @@ impl Draft {
     /// Updates several annotations in one undoable layout edit.
     pub fn update_comments(&mut self, comments: &[CanvasComment]) -> Result<bool, HostError> {
         let mut commands = Vec::with_capacity(comments.len());
+        self.append_comment_updates(comments, &mut commands)?;
+        self.layout(commands)
+    }
+
+    pub(crate) fn append_comment_updates(
+        &self,
+        comments: &[CanvasComment],
+        commands: &mut Vec<DocCommand>,
+    ) -> Result<(), HostError> {
         for comment in comments {
             if self
                 .document()
@@ -225,7 +234,7 @@ impl Draft {
                 Some(Self::comment_layout(comment)),
             ));
         }
-        self.layout(commands)
+        Ok(())
     }
 
     fn write_comment(&mut self, comment: &CanvasComment) -> Result<bool, HostError> {

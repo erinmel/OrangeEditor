@@ -713,7 +713,7 @@ mod presentation_tests {
             "graph.json",
             orange_host::new_document().unwrap(),
         );
-        editor.search = "and".into();
+        *editor.catalogue.query_mut() = "and".into();
         let before = editor.document.as_ref().unwrap().draft.text().unwrap();
         {
             for (picker, previews) in [(false, false), (false, true), (true, false), (true, true)] {

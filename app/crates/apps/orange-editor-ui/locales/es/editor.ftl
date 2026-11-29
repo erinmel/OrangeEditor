@@ -408,6 +408,7 @@ appearance = Apariencia
 appearance-system = Sistema
 appearance-light = Claro
 appearance-dark = Oscuro
+appearance-high-contrast = Alto contraste
 for-each-list = Elementos de lista
 for-each-map = Entradas de mapa
 for-each-switch-mode = Cambiar modo del bucle
@@ -1061,3 +1062,7 @@ package-unavailable = No disponible
 dock-resize = Cambiar tamaño del panel
 
 select-visible-problems = Seleccionar todos los problemas visibles
+
+toolbar-move-action = Mover
+toolbar-more-commands = Más comandos
+toolbar-move-action-name = Mover { $command }

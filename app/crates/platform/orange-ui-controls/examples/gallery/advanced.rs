@@ -2,27 +2,28 @@ use std::time::Duration;
 
 use egui::{Button, Response, Ui};
 use orange_ui_controls::{
-    Action, Divider, Dropdown, Surface, UiTokens, button, components,
-    navigation::{self, CalendarDate, MultiSelect},
+    Action, Divider, Surface, UiTokens, button, components,
+    navigation::{
+        self, CalendarDate, CalendarPickerConfig, CalendarRange, ClockPickerConfig,
+        DayPeriodLabels, IntervalUnit, MultiSelect, RepeatInterval, SearchDropdown,
+        TableColumnWidths, TableSort, TimeOfDay,
+    },
+    overlay,
     patterns::{self, CheckState, OptionRow, OptionStyle, Tone},
+    service_status::{self, ServiceRow, Status},
+    table_filter::{AppliedColumnFilter, ColumnFilterDraft, Condition, FilterError, FilterKind},
 };
 
 #[derive(Clone, Copy)]
 pub(super) enum Glyph {
-    Home,
     Wave,
     Files,
-    Layers,
     Search,
-    Settings,
-    Menu,
-    More,
     Sun,
     Moon,
     Copy,
     Edit,
     Play,
-    Pause,
     Close,
     Trash,
     Browse,
@@ -33,20 +34,14 @@ impl Glyph {
     fn icon(self) -> orange_ui_controls::icons::UiIcon {
         use orange_ui_controls::icons::{Lucide, UiIcon, phosphor};
         match self {
-            Self::Home => UiIcon::Lucide(Lucide::House),
             Self::Wave => UiIcon::Phosphor(phosphor::WAVEFORM),
             Self::Files => UiIcon::Lucide(Lucide::Folder),
-            Self::Layers => UiIcon::Lucide(Lucide::Layers),
             Self::Search => UiIcon::Material(orange_ui_controls::icons::SEARCH),
-            Self::Settings => UiIcon::Phosphor(phosphor::GEAR),
-            Self::More => UiIcon::Material('\u{e5d3}'),
-            Self::Menu => UiIcon::Lucide(Lucide::Menu),
             Self::Sun => UiIcon::Lucide(Lucide::Sun),
             Self::Moon => UiIcon::Lucide(Lucide::Moon),
             Self::Copy => UiIcon::Lucide(Lucide::Copy),
             Self::Edit => UiIcon::Material(orange_ui_controls::icons::EDIT),
             Self::Play => UiIcon::Lucide(Lucide::Play),
-            Self::Pause => UiIcon::Lucide(Lucide::Pause),
             Self::Close => UiIcon::Lucide(Lucide::X),
             Self::Trash => UiIcon::Lucide(Lucide::Trash),
             Self::Browse => UiIcon::Lucide(Lucide::FolderOpen),
@@ -73,20 +68,14 @@ impl Glyph {
             rect.center(),
             egui::Align2::CENTER_CENTER,
             match self {
-                Self::Home => "H",
                 Self::Wave => "~",
                 Self::Files => "F",
-                Self::Layers => "=",
                 Self::Search => "?",
-                Self::Settings => "S",
-                Self::More => "...",
-                Self::Menu => "=",
                 Self::Sun => "+",
                 Self::Moon => "-",
                 Self::Copy => "C",
                 Self::Edit => "E",
                 Self::Play => ">",
-                Self::Pause => "II",
                 Self::Close => "x",
                 Self::Trash => "D",
                 Self::Browse => "F",
@@ -133,240 +122,6 @@ pub(super) fn search_field(
         width,
     )
 }
-const SECTIONS: [(&str, Glyph); 5] = [
-    ("Appearance", Glyph::Home),
-    ("Controls", Glyph::Layers),
-    ("Audio", Glyph::Wave),
-    ("Files", Glyph::Files),
-    ("Patterns", Glyph::Settings),
-];
-
-#[derive(Default)]
-pub(super) struct Shell {
-    active: usize,
-    sidebar: bool,
-    groups_collapsed: [bool; 2],
-    destination: Option<usize>,
-    search: bool,
-    query: String,
-}
-
-impl Shell {
-    pub(super) fn jump_to_files(&mut self) {
-        self.destination = Some(3);
-    }
-
-    pub(super) fn header(
-        &mut self,
-        ui: &mut Ui,
-        tokens: UiTokens,
-        audio: &mut super::audio::Preview,
-    ) {
-        ui.horizontal_wrapped(|ui| {
-            if ui.available_width() >= 540.0
-                && icon_button(ui, Glyph::Menu, "Toggle section sidebar").clicked()
-            {
-                self.sidebar = !self.sidebar;
-            }
-            icon(ui, Glyph::Wave);
-            ui.heading("Orange UI");
-            if icon_button(ui, Glyph::Search, "Search components (Ctrl+K)").clicked() {
-                self.search = !self.search;
-            }
-            ui.menu_button((Glyph::Settings.atom(), "Settings"), |ui| {
-                if ui.button("Appearance and density").clicked() {
-                    self.destination = Some(0);
-                    ui.close();
-                }
-            });
-            if ui
-                .button(if audio.playing() {
-                    "Pause transport"
-                } else {
-                    "Start transport"
-                })
-                .clicked()
-            {
-                audio.toggle_playback();
-            }
-            patterns::badge(
-                ui,
-                tokens,
-                if audio.playing() {
-                    Tone::Success
-                } else {
-                    Tone::Info
-                },
-                if audio.playing() { "Running" } else { "Ready" },
-            );
-        });
-        if let Some(index) = navigation::breadcrumbs(ui, &["Projects", "Audio", "Session 01"]) {
-            self.destination = Some([0, 2][index]);
-        }
-        if ui.available_width() < 500.0 {
-            ui.menu_button((Glyph::Menu.atom(), SECTIONS[self.active].0), |ui| {
-                for (index, &(label, glyph)) in SECTIONS.iter().enumerate() {
-                    if ui
-                        .add(
-                            Button::new((glyph.atom(), label))
-                                .frame(false)
-                                .selected(index == self.active),
-                        )
-                        .clicked()
-                    {
-                        self.destination = Some(index);
-                        ui.close();
-                    }
-                }
-            });
-        } else if !self.sidebar {
-            ui.horizontal_wrapped(|ui| {
-                for (index, &(label, glyph)) in SECTIONS.iter().enumerate() {
-                    let atoms = (glyph.atom(), label);
-                    if button(
-                        ui,
-                        Surface::Panel,
-                        Action::Toggle(self.active == index),
-                        true,
-                        Button::new(atoms),
-                    )
-                    .clicked()
-                    {
-                        self.destination = Some(index);
-                    }
-                }
-            });
-        }
-        let key = egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::K);
-        let shortcut = ui.input_mut(|input| input.consume_shortcut(&key));
-        self.search |= shortcut;
-        if self.search {
-            let field = search_field(
-                ui,
-                "global-search",
-                &mut self.query,
-                "Find a gallery section",
-                f32::INFINITY,
-            );
-            if shortcut {
-                field.request_focus();
-            }
-            ui.horizontal_wrapped(|ui| {
-                let query = self.query.to_lowercase();
-                for (i, &(label, _)) in SECTIONS
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (label, _))| label.to_lowercase().contains(&query))
-                {
-                    if ui.button(label).clicked() {
-                        self.destination = Some(i);
-                        self.search = false;
-                    }
-                }
-            });
-        }
-    }
-
-    pub(super) fn sidebar(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        if self.sidebar && ui.available_width() >= 540.0 {
-            egui::Panel::left("section-sidebar")
-                .resizable(false)
-                .default_size(176.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(tokens.theme.bg_surface())
-                        .inner_margin(8),
-                )
-                .show(ui, |ui| {
-                    ui.set_min_width(152.0);
-                    ui.spacing_mut().indent = 12.0;
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for (group, (name, group_icon, indices)) in [
-                        ("Gallery", Glyph::Layers, &[0usize, 1, 4][..]),
-                        ("Media", Glyph::Wave, &[2usize, 3][..]),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        if navigation::sidebar_row(
-                            ui,
-                            name,
-                            false,
-                            Some(!self.groups_collapsed[group]),
-                            |ui, r, c| group_icon.draw(ui, r, c),
-                        )
-                        .clicked()
-                        {
-                            self.groups_collapsed[group] = !self.groups_collapsed[group];
-                        }
-                        if !self.groups_collapsed[group] {
-                            ui.indent(("destinations", group), |ui| {
-                                for &index in indices {
-                                    let (label, glyph) = SECTIONS[index];
-                                    if navigation::sidebar_row(
-                                        ui,
-                                        label,
-                                        self.active == index,
-                                        None,
-                                        |ui, r, c| glyph.draw(ui, r, c),
-                                    )
-                                    .clicked()
-                                    {
-                                        self.destination = Some(index);
-                                    }
-                                }
-                            });
-                        }
-                    }
-                });
-        }
-    }
-    pub(super) fn section(&mut self, ui: &mut Ui, index: usize, label: &str) {
-        let response = ui.heading(label);
-        if self.destination == Some(index) {
-            response.scroll_to_me(Some(egui::Align::Min));
-            self.destination = None;
-            self.active = index;
-        }
-    }
-
-    pub(super) fn footer(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        if ui.available_width() < 500.0 {
-            ui.horizontal_wrapped(|ui| {
-                for index in [0, 2, 3] {
-                    let (label, glyph) = SECTIONS[index];
-                    if ui
-                        .add(Button::new((glyph.atom(), label)).selected(self.active == index))
-                        .clicked()
-                    {
-                        self.destination = Some(index);
-                    }
-                }
-            });
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            patterns::badge(ui, tokens, Tone::Success, "Synced");
-            ui.monospace("48 kHz / 256 spl");
-            ui.weak("CPU demo");
-            ui.allocate_ui(egui::vec2(62.0, 0.0), |ui| {
-                ui.set_width(62.0);
-                patterns::progress(ui, tokens, Some(0.23), "CPU demo load 23%");
-            });
-            for (label, delta) in [("−", -0.1), ("+", 0.1)] {
-                if ui
-                    .button(label)
-                    .accessible_name(if delta > 0.0 { "Zoom in" } else { "Zoom out" })
-                    .clicked()
-                {
-                    ui.ctx()
-                        .set_zoom_factor((ui.ctx().zoom_factor() + delta).clamp(0.7, 1.7));
-                }
-            }
-        });
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
     All,
@@ -379,6 +134,7 @@ enum Dialog {
     Confirm,
     Form,
     Settings,
+    Media,
 }
 
 struct Toast {
@@ -389,18 +145,43 @@ struct Toast {
     lifetime: patterns::ToastLifetime,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum TableVariant {
+    Tonal,
+    Striped,
+    Scrolling,
+    Actions,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum TrackValue {
+    Name(&'static str),
+    Duration(u16),
+}
+
 pub(super) struct Catalog {
     radio: [usize; 3],
     checks: [bool; 3],
     mixed: CheckState,
     switches: [bool; 4],
+    tabs: [usize; 4],
+    inspector_open: [bool; 4],
     page: usize,
-    sort: Option<(usize, bool)>,
-    order: [usize; 4],
+    page_size: usize,
+    month_only: CalendarDate,
+    sort: TableSort,
+    table_variant: TableVariant,
+    active_track: Option<usize>,
+    track_filters: [AppliedColumnFilter<TrackValue>; 2],
+    track_filter_drafts: [ColumnFilterDraft<TrackValue>; 2],
+    services: [Status; 4],
+    track_queries: [String; 2],
     step: usize,
     dropdown: MultiSelect,
     combo: usize,
-    combo_query: String,
+    format_picker: SearchDropdown,
+    region_picker: SearchDropdown,
+    region: usize,
     query: String,
     expanded: bool,
     filter: Filter,
@@ -411,8 +192,20 @@ pub(super) struct Catalog {
     notes: String,
     bold: bool,
     checklist: bool,
+    menu_monitor: bool,
     date: CalendarDate,
-    time: [u8; 3],
+    inline_date: CalendarDate,
+    inline_month: CalendarDate,
+    range_month: CalendarDate,
+    range: CalendarRange,
+    interval: RepeatInterval,
+    timer_seconds: f64,
+    timer_started: Option<f64>,
+    stopwatch: bool,
+    time: TimeOfDay,
+    twelve_hour: bool,
+    repeat_next: Option<f64>,
+    repeat_count: u32,
     bars: [u16; 2],
     timestamp: Option<f32>,
     toasts: Vec<Toast>,
@@ -427,13 +220,29 @@ impl Default for Catalog {
             checks: [true, false, true],
             mixed: CheckState::Mixed,
             switches: [true, false, true, false],
+            tabs: [0, 0, 1, 1],
+            inspector_open: [true; 4],
             page: 0,
-            sort: None,
-            order: [0, 1, 2, 3],
+            page_size: 20,
+            month_only: local_day(),
+            sort: TableSort::default(),
+            table_variant: TableVariant::Striped,
+            active_track: None,
+            track_filters: Default::default(),
+            track_filter_drafts: Default::default(),
+            services: [
+                Status::Connected,
+                Status::Connected,
+                Status::Degraded,
+                Status::Idle,
+            ],
+            track_queries: Default::default(),
             step: 1,
             dropdown: MultiSelect::default(),
             combo: 0,
-            combo_query: String::new(),
+            format_picker: SearchDropdown::default(),
+            region_picker: SearchDropdown::default(),
+            region: 0,
             query: String::new(),
             expanded: false,
             filter: Filter::All,
@@ -444,8 +253,23 @@ impl Default for Catalog {
             notes: "Check room tone before the first take.".into(),
             bold: false,
             checklist: false,
-            date: CalendarDate::new(2026, 11, 22),
-            time: [0, 0, 42],
+            menu_monitor: true,
+            date: local_day(),
+            inline_date: local_day(),
+            inline_month: local_day(),
+            range_month: local_day(),
+            range: CalendarRange::default(),
+            interval: RepeatInterval {
+                count: std::num::NonZeroU16::new(10).unwrap(),
+                unit: IntervalUnit::Minutes,
+            },
+            timer_seconds: 60.0,
+            timer_started: None,
+            stopwatch: false,
+            time: TimeOfDay::new(0, 0, 42),
+            twelve_hour: false,
+            repeat_next: None,
+            repeat_count: 0,
             bars: [1, 1],
             timestamp: None,
             toasts: Vec::new(),
@@ -455,6 +279,20 @@ impl Default for Catalog {
     }
 }
 
+#[derive(Clone, Copy, Debug, Hash)]
+pub(super) enum Demo {
+    Menus,
+    Services,
+    Dialogs,
+    DateTime,
+    Calendar,
+    Feedback,
+    SortableTable,
+    Selection,
+    Navigation,
+    Tabs,
+}
+
 impl Catalog {
     pub(super) fn take_timestamp(&mut self) -> Option<f32> {
         self.timestamp.take()
@@ -462,6 +300,35 @@ impl Catalog {
 
     pub(super) fn selections(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.heading("Selection controls");
+        for (label, size) in [
+            ("Sm", orange_ui_controls::ControlSize::Compact),
+            ("Md", orange_ui_controls::ControlSize::Standard),
+            ("Lg", orange_ui_controls::ControlSize::Comfortable),
+        ] {
+            ui.scope(|ui| {
+                size.apply(ui.spacing_mut());
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(label);
+                    for (name, tone) in [
+                        ("Primary", orange_ui_controls::ButtonTone::Primary),
+                        ("Info", orange_ui_controls::ButtonTone::Info),
+                        ("Success", orange_ui_controls::ButtonTone::Success),
+                        ("Warning", orange_ui_controls::ButtonTone::Warning),
+                        ("Danger", orange_ui_controls::ButtonTone::Danger),
+                    ] {
+                        orange_ui_controls::button_with(
+                            ui,
+                            Surface::Card,
+                            orange_ui_controls::ButtonSpec::new(
+                                orange_ui_controls::ButtonStyle::Tonal,
+                                tone,
+                            ),
+                            Button::new(name),
+                        );
+                    }
+                });
+            });
+        }
         for (index, (title, style, rows)) in [
             (
                 "Inline radio",
@@ -541,7 +408,14 @@ impl Catalog {
             ui,
             Some(orange_ui_controls::Density::Comfy),
             |ui, tokens| {
-                components::switch(ui, tokens, &mut self.switches[1], "Comfy labeled switch");
+                components::switch_styled(
+                    ui,
+                    tokens,
+                    &mut self.switches[1],
+                    "Comfy labeled switch",
+                    components::SwitchLabel::Before,
+                    |_, _, _, _| {},
+                );
             },
         );
         components::switch_with_thumb(
@@ -555,130 +429,586 @@ impl Catalog {
         );
         components::card(ui, tokens, |ui| {
             ui.strong("Audio monitoring");
-            components::switch(ui, tokens, &mut self.switches[3], "Follow session output");
+            components::switch_styled(
+                ui,
+                tokens,
+                &mut self.switches[3],
+                "Follow session output",
+                components::SwitchLabel::Inside {
+                    off: "Off",
+                    on: "On",
+                },
+                |_, _, _, _| {},
+            );
         });
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        super::card_grid(ui, 6, 295.0, 2, |ui, index| {
+    pub(super) fn show(&mut self, ui: &mut Ui, tokens: UiTokens, demos: &[Demo]) {
+        let mut panels = demos
+            .split(|demo| matches!(demo, Demo::Calendar))
+            .peekable();
+        while let Some(group) = panels.next() {
+            super::card_grid(ui, group.len(), 295.0, 2, |ui, index| {
+                self.show_card(ui, tokens, group[index]);
+            });
+            if panels.peek().is_some() {
+                self.show_card(ui, tokens, Demo::Calendar);
+            }
+        }
+    }
+
+    fn show_card(&mut self, ui: &mut Ui, tokens: UiTokens, demo: Demo) {
+        ui.push_id(demo, |ui| {
             components::card(ui, tokens, |ui| {
                 ui.set_min_width(ui.available_width());
-                match index {
-                    0 => self.menus(ui, tokens),
-                    1 => self.dialogs(ui, tokens),
-                    2 => self.pickers(ui, tokens),
-                    3 => self.feedback(ui, tokens),
-                    4 => self.track_table(ui, false),
-                    _ => self.track_table(ui, true),
-                }
-            });
-        });
-        self.show_modal(ui, tokens);
-    }
-
-    fn track_table(&mut self, ui: &mut Ui, sortable: bool) {
-        const TRACKS: [(&str, u16); 4] =
-            [("Room", 42), ("Brass", 106), ("Bass", 72), ("Voice", 61)];
-        ui.heading(if sortable {
-            "Sortable track table"
-        } else {
-            "Session track order"
-        });
-        egui::Grid::new(("gallery-track-table", sortable))
-            .striped(true)
-            .min_col_width((ui.available_width() * 0.46).max(40.0))
-            .show(ui, |ui| {
-                for (column, name) in ["Track", "Duration"].into_iter().enumerate() {
-                    if sortable {
-                        let active = self.sort.filter(|(index, _)| *index == column);
-                        let button = if let Some((_, descending)) = active {
-                            let arrow =
-                                egui::Atom::paint(egui::Vec2::splat(12.0), move |ui, args| {
-                                    let center = args.rect.center();
-                                    let dy = if descending { 2.0 } else { -2.0 };
-                                    let tip = center + egui::vec2(0.0, dy);
-                                    let stroke = egui::Stroke::new(1.6, args.fallback_text_color);
-                                    for dx in [-4.0, 4.0] {
-                                        ui.painter().line_segment(
-                                            [center + egui::vec2(dx, -dy), tip],
-                                            stroke,
-                                        );
-                                    }
-                                });
-                            Button::new((name, arrow))
-                        } else {
-                            Button::new(name)
-                        };
-                        if ui
-                            .add(button.frame(false))
-                            .on_hover_text("Sort by this column")
-                            .clicked()
-                        {
-                            let descending = self.sort == Some((column, false));
-                            self.sort = Some((column, descending));
-                            self.order.sort_by(|&a, &b| {
-                                let result = if column == 0 {
-                                    TRACKS[a].0.cmp(TRACKS[b].0)
-                                } else {
-                                    TRACKS[a].1.cmp(&TRACKS[b].1)
-                                };
-                                if descending { result.reverse() } else { result }
+                match demo {
+                    Demo::Menus => self.menus(ui, tokens),
+                    Demo::Tabs => self.tabs(ui, tokens),
+                    Demo::Services => self.service_status(ui),
+                    Demo::Dialogs => self.dialogs(ui, tokens),
+                    Demo::DateTime => self.pickers(ui, tokens),
+                    Demo::Calendar => self.calendars(ui),
+                    Demo::Feedback => self.feedback(ui, tokens),
+                    Demo::SortableTable => self.table(ui, tokens),
+                    Demo::Selection => self.selections(ui, tokens),
+                    Demo::Navigation => {
+                        ui.heading("Pagination and steps");
+                        let first_item = self.page.saturating_mul(self.page_size);
+                        let before = self.page_size;
+                        egui::ComboBox::from_id_salt("page-size")
+                            .selected_text(format!("{} per page", self.page_size))
+                            .show_ui(ui, |ui| {
+                                for size in [10, 20, 50, 100] {
+                                    ui.selectable_value(
+                                        &mut self.page_size,
+                                        size,
+                                        format!("{size} per page"),
+                                    );
+                                }
                             });
+                        if before != self.page_size {
+                            self.page = first_item / self.page_size;
                         }
-                    } else {
-                        ui.strong(name);
+                        navigation::pagination_full(
+                            ui,
+                            &mut self.page,
+                            20_000usize.div_ceil(self.page_size),
+                            navigation::PageLabels {
+                                first: "First page",
+                                previous: "Previous page",
+                                next: "Next page",
+                                last: "Last page",
+                                page: "Page",
+                                jump: "Jump to page",
+                                of: "of",
+                            },
+                        );
+                        navigation::stepper(
+                            ui,
+                            tokens,
+                            &["Source", "Edit", "Publish"],
+                            &mut self.step,
+                        );
                     }
                 }
+            });
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut Ui, tokens: UiTokens) {
+        use orange_ui_controls::tabs::{Tab, TabEvent, TabStyle};
+        ui.heading("Tab styles");
+        for (index, (label, style)) in [
+            ("Tonal pill", TabStyle::TonalPill),
+            ("Soft bordered", TabStyle::SoftBordered),
+            ("Underline", TabStyle::UnderlineTabs),
+            ("Enclosed", TabStyle::EnclosedTabs),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.weak(label);
+            let tabs = [
+                Tab {
+                    id: 0,
+                    label: "Mix",
+                    badge: None,
+                    icon: Some(Glyph::Wave.atom()),
+                    close_label: None,
+                },
+                Tab {
+                    id: 1,
+                    label: "Takes",
+                    badge: Some("4"),
+                    icon: None,
+                    close_label: None,
+                },
+                Tab {
+                    id: 2,
+                    label: "Inspector",
+                    badge: None,
+                    icon: None,
+                    close_label: Some("Close Inspector"),
+                },
+            ];
+            let visible = tabs
+                .into_iter()
+                .filter(|tab| tab.id != 2 || self.inspector_open[index]);
+            match style.show(
+                ui,
+                ui.scope_id().with(index),
+                tokens,
+                self.tabs[index],
+                visible,
+            ) {
+                Some(TabEvent::Select(next)) => self.tabs[index] = next,
+                Some(TabEvent::Close(_)) => {
+                    self.inspector_open[index] = false;
+                    if self.tabs[index] == 2 {
+                        self.tabs[index] = 1;
+                    }
+                }
+                None => {}
+            }
+            if !self.inspector_open[index] && ui.small_button("Reopen Inspector").clicked() {
+                self.inspector_open[index] = true;
+            }
+        }
+    }
+
+    fn table(&mut self, ui: &mut Ui, tokens: UiTokens) {
+        ui.heading("Sortable track table");
+        let style = ui.weak("Table style");
+        orange_ui_controls::pill_segmented(
+            ui,
+            tokens,
+            &style,
+            &mut self.table_variant,
+            &[
+                (TableVariant::Tonal, "Tonal"),
+                (TableVariant::Striped, "Striped"),
+                (TableVariant::Scrolling, "Scroll"),
+                (TableVariant::Actions, "Actions"),
+            ],
+        );
+        if self.table_variant == TableVariant::Scrolling {
+            let content_width = ui.available_width().max(510.0);
+            orange_ui_controls::scroll_view::ScrollView::default().show(
+                ui,
+                tokens,
+                egui::ScrollArea::horizontal().auto_shrink([false, true]),
+                |ui| {
+                    ui.set_width(content_width);
+                    self.track_table(ui);
+                },
+            );
+        } else {
+            self.track_table(ui);
+        }
+    }
+
+    fn track_table(&mut self, ui: &mut Ui) {
+        const TRACKS: [(&str, u16); 5] = [
+            ("Room", 42),
+            ("Brass", 106),
+            ("Bass", 72),
+            ("Voice", 61),
+            ("Piano", 72),
+        ];
+        let durations = TRACKS.map(|(_, seconds)| format!("{}:{:02}", seconds / 60, seconds % 60));
+        let actions = self.table_variant == TableVariant::Actions;
+        let tonal = self.table_variant == TableVariant::Tonal;
+        let theme = UiTokens::resolve(ui.ctx()).theme;
+        let widths = TableColumnWidths::new(
+            ui.available_width(),
+            ui.spacing().item_spacing.x,
+            2,
+            actions.then_some(60.0),
+        );
+        let width = widths.flexible();
+        let height = ui.spacing().interact_size.y;
+        let visible_count = egui::Grid::new(("gallery-track-table", self.table_variant))
+            .striped(self.table_variant == TableVariant::Striped)
+            .min_col_width(0.0)
+            .min_row_height(height)
+            .show(ui, |ui| {
+                for (column, (name, kind)) in [
+                    ("Track", FilterKind::Text),
+                    ("Duration", FilterKind::Duration),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let values = TRACKS
+                        .iter()
+                        .zip(&durations)
+                        .map(|(&(track, seconds), duration)| {
+                            if column == 0 {
+                                (TrackValue::Name(track), track)
+                            } else {
+                                (TrackValue::Duration(seconds), duration.as_str())
+                            }
+                        })
+                        .collect::<std::collections::BTreeMap<_, _>>();
+                    ui.push_id(column, |ui| {
+                        let backdrop = ui.painter().add(egui::Shape::Noop);
+                        let header = ui
+                            .allocate_ui_with_layout(
+                                egui::vec2(width, height),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    let button_width = height.min(width / 2.0);
+                                    let title_width =
+                                        (width - button_width - ui.spacing().item_spacing.x)
+                                            .max(1.0);
+                                    ui.allocate_ui(egui::vec2(title_width, height), |ui| {
+                                        ui.set_width(title_width);
+                                        self.sort.header(ui, column, name);
+                                    });
+                                    self.track_filter_popup(
+                                        ui,
+                                        column,
+                                        name,
+                                        kind,
+                                        values,
+                                        button_width,
+                                    );
+                                },
+                            )
+                            .response;
+                        if tonal {
+                            ui.painter().set(
+                                backdrop,
+                                egui::Shape::rect_filled(
+                                    header.rect,
+                                    theme.radii().radius_md,
+                                    theme.bg_elevated(),
+                                ),
+                            );
+                        }
+                    });
+                }
+                if let Some(width) = widths.trailing() {
+                    ui.add_sized(
+                        [width, height],
+                        egui::Label::new("Action")
+                            .truncate()
+                            .halign(egui::Align::Center),
+                    );
+                }
                 ui.end_row();
-                for index in if sortable { self.order } else { [0, 1, 2, 3] } {
+                let mut order: [usize; TRACKS.len()] = std::array::from_fn(|index| index);
+                self.sort.order(&mut order, |column, &a, &b| match column {
+                    0 => TRACKS[a].0.cmp(TRACKS[b].0),
+                    _ => TRACKS[a].1.cmp(&TRACKS[b].1),
+                });
+                let mut visible_count = 0;
+                for index in order {
                     let (name, seconds) = TRACKS[index];
-                    ui.label(name);
-                    ui.monospace(format!("{}:{:02}", seconds / 60, seconds % 60));
+                    if !(self.track_filters[0].matches_text(&TrackValue::Name(name), name)
+                        && self.track_filters[1]
+                            .matches_number(&TrackValue::Duration(seconds), f64::from(seconds)))
+                    {
+                        continue;
+                    }
+                    visible_count += 1;
+                    if actions {
+                        if ui
+                            .add_sized(
+                                [width, height],
+                                Button::new((name, egui::Atom::grow()))
+                                    .selected(self.active_track == Some(index))
+                                    .truncate(),
+                            )
+                            .clicked()
+                        {
+                            self.active_track = Some(index);
+                        }
+                    } else {
+                        navigation::table_cell(
+                            ui,
+                            egui::vec2(width, height),
+                            egui::Align::Min,
+                            egui::Label::new(name).truncate(),
+                        );
+                    }
+                    navigation::table_cell(
+                        ui,
+                        egui::vec2(width, height),
+                        egui::Align::Max,
+                        egui::Label::new(egui::RichText::new(&durations[index]).monospace())
+                            .truncate(),
+                    );
+                    if let Some(width) = widths.trailing()
+                        && ui
+                            .add_sized([width, height], Button::new("Cue").truncate())
+                            .clicked()
+                    {
+                        self.active_track = Some(index);
+                        self.timestamp = Some(f32::from(seconds));
+                    }
                     ui.end_row();
                 }
+                visible_count
+            })
+            .inner;
+        let active_filters = self
+            .track_filters
+            .iter()
+            .filter(|filter| filter.active())
+            .count();
+        if active_filters != 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!(
+                    "{visible_count} of {} tracks · {active_filters} filters",
+                    TRACKS.len()
+                ));
+                if ui.button("Clear filters").clicked() {
+                    self.track_filters = Default::default();
+                }
             });
+        }
     }
+
+    fn track_filter_popup(
+        &mut self,
+        ui: &mut Ui,
+        column: usize,
+        name: &str,
+        kind: FilterKind,
+        values: std::collections::BTreeMap<TrackValue, &str>,
+        button_width: f32,
+    ) {
+        let applied = &mut self.track_filters[column];
+        let toggle =
+            orange_ui_controls::icon_button(ui, button_width, None, None, |ui, rect, ink| {
+                let points = [
+                    (-5.0, -4.0),
+                    (5.0, -4.0),
+                    (1.5, 0.0),
+                    (1.5, 4.0),
+                    (-1.5, 5.0),
+                    (-1.5, 0.0),
+                    (-5.0, -4.0),
+                ]
+                .map(|(x, y)| rect.center() + egui::vec2(x, y));
+                let color = if applied.active() {
+                    UiTokens::resolve(ui.ctx()).theme.primary
+                } else {
+                    ink
+                };
+                ui.painter().add(egui::Shape::line(
+                    points.to_vec(),
+                    egui::Stroke::new(1.3, color),
+                ));
+            })
+            .accessible_name(if applied.active() {
+                format!("Filter {name}, active")
+            } else {
+                format!("Filter {name}")
+            })
+            .on_hover_text(format!("Filter {name}"));
+        let popup_id = toggle.id.with("filter");
+        let draft = &mut self.track_filter_drafts[column];
+        let query = &mut self.track_queries[column];
+        if toggle.clicked() && !overlay::is_open(ui.ctx(), popup_id) {
+            *draft = applied.draft().clone();
+            query.clear();
+        }
+        let width = (ui.ctx().content_rect().width() - 24.0).clamp(1.0, 232.0);
+        overlay::show(ui, &toggle, popup_id, Some(width), |ui| {
+            ui.set_width(width);
+            ui.strong(name);
+            let sort_labels = match kind {
+                FilterKind::Text => ["Sort A–Z", "Sort Z–A"],
+                _ => ["Smallest first", "Largest first"],
+            };
+            ui.horizontal_wrapped(|ui| {
+                for (index, label) in sort_labels.into_iter().enumerate() {
+                    let descending = index == 1;
+                    if ui
+                        .selectable_label(self.sort.active() == Some((column, descending)), label)
+                        .clicked()
+                    {
+                        self.sort.set(column, descending);
+                    }
+                }
+                if self.sort.active().is_some_and(|(key, _)| key == column)
+                    && ui.button("Clear sort").clicked()
+                {
+                    self.sort.clear();
+                }
+            });
+            ui.separator();
+            filter_conditions(ui, draft, kind);
+            ui.separator();
+            search_field(ui, "column-values", query, "Find values", width);
+            let search = query.to_lowercase();
+            let visible = || {
+                values
+                    .iter()
+                    .filter(|(_, label)| label.to_lowercase().contains(&search))
+            };
+            egui::ScrollArea::vertical()
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for (&key, &label) in visible() {
+                        let mut checked = !draft.excluded.contains(&key);
+                        if ui.checkbox(&mut checked, label).changed() {
+                            if checked {
+                                draft.excluded.remove(&key);
+                            } else {
+                                draft.excluded.insert(key);
+                            }
+                        }
+                    }
+                });
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(visible().next().is_some(), Button::new("Select shown"))
+                    .clicked()
+                {
+                    for (key, _) in visible() {
+                        draft.excluded.remove(key);
+                    }
+                }
+                if ui.button("Reset draft").clicked() {
+                    *draft = ColumnFilterDraft::default();
+                    query.clear();
+                }
+            });
+            let next = draft.apply(kind);
+            if let Err(error) = &next {
+                let message = match error {
+                    FilterError::UnsupportedCondition => "Choose a condition for this column.",
+                    FilterError::MissingFirst => "Enter a value.",
+                    FilterError::InvalidFirst => "Enter valid seconds or M:SS.",
+                    FilterError::MissingLast => "Enter the end value.",
+                    FilterError::InvalidLast => "Enter valid end seconds or M:SS.",
+                    FilterError::ReversedBounds => "The end must be at or after the start.",
+                };
+                ui.colored_label(UiTokens::resolve(ui.ctx()).theme.danger, message);
+            }
+            ui.horizontal(|ui| {
+                let apply = ui.add_enabled(next.is_ok(), Button::new("Apply filter"));
+                if apply.clicked()
+                    && let Ok(next) = next
+                {
+                    *applied = next;
+                    toggle.request_focus();
+                    overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+                }
+                if ui.button("Cancel").clicked() {
+                    toggle.request_focus();
+                    overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+                }
+            });
+        });
+    }
+
+    fn service_status(&mut self, ui: &mut Ui) {
+        ui.heading("Service connections");
+        const NAMES: [&str; 4] = [
+            "Twitch Broadcaster",
+            "Twitch Bot",
+            "YouTube Broadcaster",
+            "YouTube Bot",
+        ];
+        let connected = self
+            .services
+            .iter()
+            .filter(|status| **status == Status::Connected)
+            .count();
+        let summary = if connected == 4 {
+            Status::Connected
+        } else if self
+            .services
+            .iter()
+            .any(|status| matches!(status, Status::Connected | Status::Degraded))
+        {
+            Status::Degraded
+        } else if self.services.contains(&Status::Disconnected) {
+            Status::Disconnected
+        } else {
+            Status::Idle
+        };
+        let snapshots = self.services;
+        let rows: [_; 4] = std::array::from_fn(|index| ServiceRow {
+            name: NAMES[index],
+            status: snapshots[index],
+            detail: match snapshots[index] {
+                Status::Connected => [
+                    "31 ms · Connected",
+                    "48 ms · Connected",
+                    "57 ms · Connected",
+                    "42 ms · Connected",
+                ][index],
+                Status::Degraded => "240 ms · Degraded",
+                Status::Disconnected => "Disconnected",
+                Status::Idle => "Idle",
+            },
+        });
+        service_status::dropdown(
+            ui,
+            ui.scope_id(),
+            &format!("Connected ({connected}/4)"),
+            summary,
+            &rows,
+            "Service actions",
+            |ui, index| {
+                for (label, next) in [
+                    ("Reconnect", Some(Status::Connected)),
+                    ("Disconnect", Some(Status::Disconnected)),
+                    ("Logs", None),
+                ] {
+                    if ui.button(label).clicked() {
+                        if let Some(status) = next {
+                            self.services[index] = status;
+                        } else {
+                            self.push_toast(ui, Tone::Info, NAMES[index]);
+                        }
+                        overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+                    }
+                }
+            },
+        );
+    }
+
     fn menus(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        ui.heading("Navigation, menus and search");
-        navigation::pagination(ui, &mut self.page, 5, "Previous", "Next");
-        navigation::stepper(ui, tokens, &["Source", "Edit", "Publish"], &mut self.step);
-        let overflow = icon_button(ui, Glyph::More, "More actions");
-        let context = ui.button("Right-click for context menu");
-        let _ = egui::Popup::menu(&overflow)
-            .frame(egui::Frame::popup(ui.style()))
-            .show(|ui| self.menu_rows(ui, tokens));
-        let _ = egui::Popup::context_menu(&context)
-            .frame(egui::Frame::popup(ui.style()))
-            .show(|ui| self.menu_rows(ui, tokens));
+        ui.heading("Menus and searchable dropdowns");
+        orange_ui_controls::layout::toolbar(ui, tokens, |ui| {
+            let context = ui.button("Right-click for context menu");
+            overlay::context_menu(ui, &context, context.id.with("session-menu"), |ui| {
+                self.menu_rows(ui, tokens)
+            });
+            orange_ui_controls::layout::toolbar_overflow(ui, "More actions", |ui| {
+                self.menu_rows(ui, tokens)
+            });
+        });
 
         let options = ["WAV", "Presets", "Projects", "Sessions"];
         let format = ui.label("File format");
-        egui::ComboBox::from_id_salt("format")
-            .width(ui.available_width())
-            .selected_text(options[self.combo])
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show_select(ui, Surface::Card, |ui| {
-                search_field(
-                    ui,
-                    "format-search",
-                    &mut self.combo_query,
-                    "Filter formats",
-                    f32::INFINITY,
-                );
-                let query = self.combo_query.to_lowercase();
-                for (index, &option) in options
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, option)| option.to_lowercase().contains(&query))
-                {
-                    if ui.selectable_label(self.combo == index, option).clicked() {
-                        self.combo = index;
-                        ui.close();
-                    }
-                }
-            })
-            .response
+        self.format_picker
+            .show(
+                ui,
+                egui::Id::unique("gallery-format"),
+                &mut self.combo,
+                &options,
+                Some("Filter formats"),
+                |query, label| navigation::search_rank(query, label).is_some(),
+            )
             .labelled_by(format.id);
+        let region = ui.label("Region · type a letter to jump");
+        self.region_picker
+            .show(
+                ui,
+                egui::Id::unique("gallery-region"),
+                &mut self.region,
+                &["Brazil", "Canada", "Malaysia", "Mexico", "Morocco", "Peru"],
+                None,
+                |_, _| true,
+            )
+            .labelled_by(region.id);
         self.dropdown
             .show(ui, "Select multiple formats", "Filter formats", &options);
         let search = icon_button(ui, Glyph::Search, "Expand search");
@@ -738,7 +1068,7 @@ impl Catalog {
         .clicked()
         {
             ui.ctx().copy_text(self.project.clone());
-            ui.close();
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
         if components::menu_row_with_icon(
             ui,
@@ -752,15 +1082,21 @@ impl Catalog {
         {
             self.draft.clone_from(&self.project);
             self.modal = Some(Dialog::Form);
-            ui.close();
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
         components::menu_separator(ui, tokens);
+        if ui
+            .checkbox(&mut self.menu_monitor, "Monitor input")
+            .changed()
+        {
+            overlay::close(ui, overlay::MenuCloseBehavior::KeepOpen);
+        }
         let submenu = components::menu_row(ui, tokens, "Export", None, None, true);
-        egui::Popup::menu(&submenu).show(|ui| {
+        overlay::show(ui, &submenu, submenu.id.with("export"), Some(175.0), |ui| {
             ui.set_width(160.0);
             if components::menu_row(ui, tokens, "Copy metadata", None, None, false).clicked() {
                 ui.ctx().copy_text(format!("{} · 48 kHz", self.project));
-                ui.close();
+                overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
             }
         });
     }
@@ -775,13 +1111,10 @@ impl Catalog {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&self.project);
                     patterns::badge(ui, tokens, Tone::Success, "Ready");
-                    ui.menu_button("…", |ui| {
-                        if ui.button("Rename").clicked() {
-                            self.draft.clone_from(&self.project);
-                            self.modal = Some(Dialog::Form);
-                            ui.close();
-                        }
-                    });
+                    if ui.button("Rename").clicked() {
+                        self.draft.clone_from(&self.project);
+                        self.modal = Some(Dialog::Form);
+                    }
                 });
                 ui.weak("Session workspace");
             },
@@ -802,6 +1135,9 @@ impl Catalog {
             if ui.button("Form").clicked() {
                 self.draft.clone_from(&self.project);
                 self.modal = Some(Dialog::Form);
+            }
+            if ui.button("Image preview").clicked() {
+                self.modal = Some(Dialog::Media);
             }
             if ui.button("Settings tabs").clicked() {
                 self.modal = Some(Dialog::Settings);
@@ -844,12 +1180,13 @@ impl Catalog {
             });
     }
 
-    fn show_modal(&mut self, ui: &mut Ui, tokens: UiTokens) {
+    pub(super) fn show_modal(&mut self, ui: &mut Ui, tokens: UiTokens) {
         let Some(kind) = self.modal else { return };
         let title = match kind {
             Dialog::Confirm => "Clear take?",
             Dialog::Form => "Rename project",
             Dialog::Settings => "Session settings",
+            Dialog::Media => "Image preview",
         };
         let response = patterns::dialog_with_close(
             ui.ctx(),
@@ -866,6 +1203,7 @@ impl Catalog {
                         ui.label("Project name");
                         ui.text_edit_singleline(&mut self.draft);
                     }
+                    Dialog::Media => paint_media_preview(ui, tokens),
                     Dialog::Settings => {
                         orange_ui_controls::notebook(
                             ui,
@@ -889,7 +1227,7 @@ impl Catalog {
                 let label = match kind {
                     Dialog::Confirm => "Clear",
                     Dialog::Form => "Save",
-                    Dialog::Settings => "Done",
+                    Dialog::Settings | Dialog::Media => "Done",
                 };
                 ui.horizontal_wrapped(|ui| {
                     let action = if matches!(kind, Dialog::Confirm) {
@@ -919,7 +1257,7 @@ impl Catalog {
                     self.push_toast(ui, Tone::Warning, "Take cleared");
                 }
                 Dialog::Form => self.project = self.draft.trim().to_owned(),
-                Dialog::Settings => {}
+                Dialog::Settings | Dialog::Media => {}
             }
         }
         if accept || cancel || closed || response.should_close() {
@@ -927,34 +1265,148 @@ impl Catalog {
         }
     }
 
-    fn pickers(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        ui.heading("Date and timecode");
+    fn calendars(&mut self, ui: &mut Ui) {
+        ui.heading("Calendar and date ranges");
         let date_label = ui.label("Session date");
         self.date
-            .picker_with_months(
+            .show_picker(
                 ui,
-                ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
-                Some([
-                    "January",
-                    "February",
-                    "March",
-                    "April",
-                    "May",
-                    "June",
-                    "July",
-                    "August",
-                    "September",
-                    "October",
-                    "November",
-                    "December",
-                ]),
-                "Previous month",
-                "Next month",
+                CalendarPickerConfig {
+                    weekdays: WEEKDAYS,
+                    months: Some(MONTHS),
+                    previous: "Previous month",
+                    next: "Next month",
+                    today: Some((local_day(), "Today")),
+                },
             )
+            .0
             .labelled_by(date_label.id);
-        ui.add_space(tokens.density.spacing().md);
-        ui.label("Time · HH:MM:SS");
-        navigation::clock_wheels(ui, tokens, &mut self.time, ["Hours", "Minutes", "Seconds"]);
+
+        ui.separator();
+        ui.strong("Month and year only");
+        month_header(ui, &mut self.month_only);
+        ui.separator();
+        ui.strong("Inline date");
+        month_header(ui, &mut self.inline_month);
+        if ui.button("Today").clicked() {
+            self.inline_date = local_day();
+            self.inline_month = self.inline_date;
+        }
+        if let Some(date) = navigation::calendar_month(
+            ui,
+            ui.scope_id().with("single"),
+            self.inline_month,
+            WEEKDAYS,
+            CalendarRange {
+                start: Some(self.inline_date),
+                end: None,
+            },
+        ) {
+            self.inline_date = date;
+        }
+        ui.separator();
+        ui.strong("Date range");
+        month_header(ui, &mut self.range_month);
+        if ui.button("Today").clicked() {
+            self.range_month = local_day();
+        }
+        ui.horizontal_wrapped(|ui| {
+            match (self.range.start, self.range.end) {
+                (Some(start), Some(end)) => {
+                    ui.monospace(format!("{start} to {end}"));
+                }
+                (Some(start), None) => {
+                    ui.monospace(start.to_string());
+                    ui.weak("Choose an end date");
+                }
+                _ => {
+                    ui.weak("Choose a start date");
+                }
+            }
+            if self.range.start.is_some() && ui.button("Clear").clicked() {
+                self.range = CalendarRange::default();
+            }
+        });
+        let mut choose = |ui: &mut Ui, index| {
+            let month = self.range_month.shift_month(index);
+            let (year, number, _) = month.parts();
+            ui.label(
+                egui::RichText::new(format!("{} {year}", MONTHS[usize::from(number - 1)])).strong(),
+            );
+            if let Some(date) = navigation::calendar_month(
+                ui,
+                ui.scope_id().with(index),
+                month,
+                WEEKDAYS,
+                self.range,
+            ) {
+                self.range.select(date);
+            }
+        };
+        if ui.available_width() >= 420.0 {
+            ui.columns(2, |columns| {
+                choose(&mut columns[0], 0);
+                choose(&mut columns[1], 1);
+            });
+        } else {
+            choose(ui, 0);
+            choose(ui, 1);
+        }
+    }
+
+    fn pickers(&mut self, ui: &mut Ui, tokens: UiTokens) {
+        ui.heading("Time, timer and interval");
+        ui.strong("Time of day");
+        ui.checkbox(&mut self.twelve_hour, "12-hour clock");
+        self.time.show_picker(
+            ui,
+            tokens,
+            ClockPickerConfig {
+                units: ["Hours", "Minutes", "Seconds"],
+                period: self.twelve_hour.then_some(DayPeriodLabels {
+                    unit: "Period",
+                    am: "AM",
+                    pm: "PM",
+                }),
+                edit: "Edit time",
+                confirm: "Done",
+            },
+        );
+        ui.separator();
+        ui.strong("Recurring interval");
+        let old_interval = self.interval;
+        let mut count = self.interval.count.get();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Repeat every");
+            ui.add(
+                egui::DragValue::new(&mut count)
+                    .range(1..=1440)
+                    .update_while_editing(false),
+            )
+            .accessible_name("Interval count");
+            let label = |unit| match unit {
+                IntervalUnit::Seconds => "seconds",
+                IntervalUnit::Minutes => "minutes",
+                IntervalUnit::Hours => "hours",
+            };
+            egui::ComboBox::from_id_salt("interval-unit")
+                .selected_text(label(self.interval.unit))
+                .show_ui(ui, |ui| {
+                    for unit in [
+                        IntervalUnit::Seconds,
+                        IntervalUnit::Minutes,
+                        IntervalUnit::Hours,
+                    ] {
+                        ui.selectable_value(&mut self.interval.unit, unit, label(unit));
+                    }
+                });
+        });
+        if let Some(count) = std::num::NonZeroU16::new(count) {
+            self.interval.count = count;
+        }
+        self.recurring_timer(ui, old_interval != self.interval);
+        ui.separator();
+        self.timer(ui);
         ui.add_space(tokens.density.spacing().md);
         ui.label("Musical position · four beats per bar");
         ui.weak("Choose the bar, then the beat within it.");
@@ -979,6 +1431,103 @@ impl Catalog {
                 }
             });
         }
+    }
+
+    fn recurring_timer(&mut self, ui: &mut Ui, interval_changed: bool) {
+        let now = ui.input(|input| input.time);
+        let period = self.interval.duration().as_secs_f64();
+        if let Some(next) = self.repeat_next {
+            if interval_changed {
+                self.repeat_next = Some(now + period);
+            } else if now >= next {
+                let completed = ((now - next) / period).floor() + 1.0;
+                self.repeat_count = self.repeat_count.saturating_add(completed as u32);
+                self.repeat_next = Some(next + completed * period);
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+        ui.horizontal_wrapped(|ui| {
+            let running = self.repeat_next.is_some();
+            if ui
+                .button(if running {
+                    "Stop interval"
+                } else {
+                    "Start interval"
+                })
+                .clicked()
+            {
+                self.repeat_next = (!running).then_some(now + period);
+                if !running {
+                    self.repeat_count = 0;
+                }
+                ui.ctx().request_repaint();
+            }
+            if let Some(next) = self.repeat_next {
+                let seconds = (next - now).ceil().max(0.0) as u64;
+                ui.monospace(format!(
+                    "{:02}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                ));
+                ui.weak(format!("{} completed", self.repeat_count));
+            }
+        });
+    }
+
+    fn timer(&mut self, ui: &mut Ui) {
+        let now = ui.input(|input| input.time);
+        let mut seconds = self.timer_seconds;
+        if let Some(start) = self.timer_started {
+            let elapsed = (now - start).max(0.0);
+            if self.stopwatch {
+                seconds += elapsed;
+            } else {
+                seconds = (seconds - elapsed).max(0.0);
+            }
+            if seconds == 0.0 && !self.stopwatch {
+                self.timer_started = None;
+                self.timer_seconds = 0.0;
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        let change_mode = ui.checkbox(&mut self.stopwatch, "Stopwatch mode").changed();
+        let shown = seconds.ceil() as u64;
+        ui.monospace(format!(
+            "{:02}:{:02}:{:02}",
+            shown / 3600,
+            shown / 60 % 60,
+            shown % 60
+        ));
+        ui.horizontal_wrapped(|ui| {
+            let running = self.timer_started.is_some();
+            if ui
+                .add_enabled(
+                    running || self.stopwatch || seconds > 0.0,
+                    Button::new(if running { "Pause" } else { "Start" }),
+                )
+                .clicked()
+            {
+                self.timer_seconds = seconds;
+                self.timer_started = (!running).then_some(now);
+            }
+            if ui.button("Reset").clicked() || change_mode {
+                self.timer_seconds = 0.0;
+                self.timer_started = None;
+            }
+            if !self.stopwatch {
+                for (label, plus) in [("+1m", 60.0), ("+5m", 300.0), ("+10m", 600.0)] {
+                    if ui.button(label).clicked() {
+                        seconds = (seconds + plus).min(86_400.0);
+                        self.timer_seconds = seconds;
+                        if self.timer_started.is_some() {
+                            self.timer_started = Some(now);
+                        }
+                    }
+                }
+            }
+        });
     }
 
     fn push_toast(&mut self, ui: &Ui, tone: Tone, label: &'static str) {
@@ -1087,5 +1636,165 @@ impl Catalog {
         {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
+    }
+}
+
+fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, kind: FilterKind) {
+    let condition_label = |condition| match condition {
+        Condition::Any => "Any value",
+        Condition::Contains => "Contains",
+        Condition::DoesNotContain => "Does not contain",
+        Condition::Equals => "Equals",
+        Condition::StartsWith => "Starts with",
+        Condition::GreaterThan => "Greater than",
+        Condition::LessThan => "Less than",
+        Condition::Between => "Between",
+    };
+    let trigger = ui.button(condition_label(filter.condition));
+    overlay::show(
+        ui,
+        &trigger,
+        trigger.id.with("conditions"),
+        Some(145.0),
+        |ui| {
+            for &condition in kind.conditions() {
+                if ui
+                    .selectable_value(&mut filter.condition, condition, condition_label(condition))
+                    .clicked()
+                {
+                    overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+                }
+            }
+        },
+    );
+    if filter.condition != Condition::Any {
+        ui.add(
+            egui::TextEdit::singleline(&mut filter.first)
+                .hint_text(if kind == FilterKind::Duration {
+                    "Seconds or M:SS"
+                } else {
+                    "Text value"
+                })
+                .char_limit(128),
+        );
+    }
+    if filter.condition == Condition::Between {
+        ui.add(
+            egui::TextEdit::singleline(&mut filter.last)
+                .hint_text("End in seconds or M:SS")
+                .char_limit(32),
+        );
+    }
+}
+
+const WEEKDAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+fn local_day() -> CalendarDate {
+    let date = jiff::Zoned::now().date();
+    CalendarDate::new(
+        i32::from(date.year()),
+        date.month().unsigned_abs(),
+        date.day().unsigned_abs(),
+    )
+}
+
+fn month_header(ui: &mut Ui, date: &mut CalendarDate) {
+    ui.horizontal_wrapped(|ui| {
+        let (year, month, day) = date.parts();
+        if ui.button("<").accessible_name("Previous month").clicked() {
+            *date = date.shift_month(-1);
+        }
+        let month_button = ui.button(MONTHS[usize::from(month - 1)]);
+        overlay::show(
+            ui,
+            &month_button,
+            month_button.id.with("months"),
+            None,
+            |ui| {
+                let width = (ui.ctx().content_rect().width() - 32.0).clamp(150.0, 276.0);
+                ui.set_width(width);
+                let cell = (width - 2.0 * ui.spacing().item_spacing.x) / 3.0;
+                egui::Grid::new("quick-months")
+                    .num_columns(3)
+                    .min_col_width(cell)
+                    .show(ui, |ui| {
+                        for (index, label) in (1u8..=12).zip(MONTHS) {
+                            if ui
+                                .add_sized(
+                                    [cell, ui.spacing().interact_size.y],
+                                    Button::new(label).truncate().selected(month == index),
+                                )
+                                .clicked()
+                            {
+                                *date = CalendarDate::new(year, index, day);
+                                overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+                            }
+                            if index % 3 == 0 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+            },
+        );
+        let mut year = year;
+        if ui
+            .add(
+                egui::DragValue::new(&mut year)
+                    .range(1..=9999)
+                    .update_while_editing(false),
+            )
+            .accessible_name("Year")
+            .changed()
+        {
+            *date = CalendarDate::new(year, month, day);
+        }
+        if ui.button(">").accessible_name("Next month").clicked() {
+            *date = date.shift_month(1);
+        }
+    });
+}
+
+fn paint_media_preview(ui: &mut Ui, tokens: UiTokens) {
+    let target_width = (ui.ctx().content_rect().width() - 32.0).clamp(120.0, 480.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(target_width, target_width * 9.0 / 16.0),
+        egui::Sense::hover(),
+    );
+    let palette = tokens.theme;
+    ui.painter()
+        .rect_filled(rect, palette.radius, palette.bg_canvas());
+    for (index, ink) in [
+        palette.primary,
+        palette.info,
+        palette.tip,
+        palette.warning,
+        palette.danger,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = rect.left() + rect.width() * (0.1 + index as f32 * 0.16);
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(x, rect.top() + rect.height() * 0.17),
+                egui::vec2(rect.width() * 0.14, rect.height() * 0.66),
+            ),
+            4,
+            ink,
+        );
     }
 }

@@ -14,6 +14,7 @@ struct Transport {
     seek: AtomicU32,
     position: AtomicU32,
     volume: AtomicU32,
+    speed: AtomicU32,
     fault: AtomicBool,
 }
 
@@ -28,6 +29,7 @@ impl Playback {
         rate: u32,
         fraction: f32,
         volume: f32,
+        speed: f32,
     ) -> Result<Self, String> {
         let device = cpal::default_host()
             .default_output_device()
@@ -41,6 +43,7 @@ impl Playback {
             seek: AtomicU32::new(fraction.to_bits()),
             position: AtomicU32::new(fraction.to_bits()),
             volume: AtomicU32::new(volume.to_bits()),
+            speed: AtomicU32::new(speed.to_bits()),
             fault: AtomicBool::new(false),
         });
         macro_rules! stream {
@@ -83,6 +86,10 @@ impl Playback {
         self.transport.fault.load(Relaxed)
     }
 
+    pub(super) fn set_rate(&self, rate: f32) {
+        self.transport.speed.store(rate.to_bits(), Relaxed);
+    }
+
     pub(super) fn set_volume(&self, volume: f32) {
         self.transport.volume.store(volume.to_bits(), Relaxed);
     }
@@ -107,6 +114,7 @@ fn build<T: SizedSample + FromSample<f32>>(
             if seek != NO_SEEK {
                 position = f64::from(f32::from_bits(seek)) * length;
             }
+            let stride = stride * f64::from(f32::from_bits(transport.speed.load(Relaxed)));
             let gain = f32::from_bits(transport.volume.load(Relaxed)) * 0.25;
             for frame in output.chunks_exact_mut(channels) {
                 let index = position as usize;

@@ -484,8 +484,7 @@ pub struct Editor {
     value_form: Option<port_values::ValueForm>,
     function_export: Option<organise::FunctionExport>,
     function_body: Option<function_body::FunctionBody>,
-    search: String,
-    palette_highlighted: usize,
+    catalogue: orange_ui_controls::catalogue::CatalogueState,
     log_events: bool,
     dock: dock::Dock,
     /// Whether successful steps and live values are written to the Log as they happen;
@@ -519,6 +518,7 @@ pub struct Editor {
     settings_tab: settings::Section,
     preferred_scale: Option<f32>,
     preferred_theme: Option<egui::ThemePreference>,
+    high_contrast: bool,
     tree_style: orange_ui_controls::TreeStyle,
     corners: settings::Corners,
     last_settings_tab: settings::Section,
@@ -1198,14 +1198,7 @@ impl Editor {
                         for choice in choices {
                             let button = egui::Button::new(palette::conversion_label(choice))
                                 .min_size(egui::vec2(ui.available_width(), 0.0));
-                            if controls::button(
-                                ui,
-                                Surface::Dialog,
-                                controls::Action::Outline,
-                                true,
-                                button,
-                            )
-                            .clicked()
+                            if controls::outline_button(ui, Surface::Dialog, true, button).clicked()
                             {
                                 chosen = Some(choice.clone());
                             }
@@ -1214,10 +1207,9 @@ impl Editor {
                         }
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = controls::button(
+                    close = controls::outline_button(
                         ui,
                         Surface::Dialog,
-                        controls::Action::Outline,
                         true,
                         egui::Button::new(t("cancel")),
                     )
@@ -1948,8 +1940,13 @@ impl Editor {
             if let Some(scale) = self.preferred_scale {
                 ui.ctx().set_zoom_factor(scale);
             }
-            if let Some(theme) = self.preferred_theme {
-                ui.ctx().set_theme(theme);
+            if self.preferred_theme.is_some() || self.high_contrast {
+                let preference = self
+                    .preferred_theme
+                    .unwrap_or_else(|| ui.ctx().options(|options| options.theme_preference));
+                theme::apply_preference(ui.ctx(), preference, self.high_contrast);
+                let style = ui.ctx().global_style();
+                ui.set_style(style);
             }
             self.scale_applied = true;
         }
@@ -2130,35 +2127,6 @@ impl Editor {
                     });
                 });
             });
-    }
-
-    fn toolbar_run(&mut self, ui: &mut egui::Ui, host: &mut Host, open: bool) {
-        let running = self.is_running();
-        let blocked = self
-            .document
-            .as_ref()
-            .is_some_and(|document| document.run_blocked);
-        let (hint, key) = if running {
-            ("stop-with-key", "stop")
-        } else {
-            ("run-with-key", "run")
-        };
-        if icons::run_button(ui, running || open && !blocked, running)
-            .on_hover_text(tf(hint, &[("key", self.canvas.keys.label(key).into())]))
-            .on_disabled_hover_text(t(if blocked {
-                "run-blocked-hint"
-            } else {
-                "run-hint"
-            }))
-            .clicked()
-        {
-            if running {
-                self.stop(host);
-            } else {
-                ui.memory_mut(egui::Memory::stop_text_input);
-                self.run_asked = true;
-            }
-        }
     }
 
     /// Whether the visible status bar has opted in to CPU or network sampling.
@@ -2372,7 +2340,7 @@ impl Editor {
         );
         if response.changed() || previous != self.tab {
             self.preferred_tab = self.tab;
-            self.palette_highlighted = 0;
+            self.catalogue.reset_current();
         }
         ui.separator();
         match self.tab {
@@ -2397,37 +2365,32 @@ impl Editor {
         let mut add = None;
         let search_salt = "node-palette-search";
         let search_id = ui.make_persistent_id(search_salt);
-        let (up, down, enter) =
-            if ui.memory(|memory| memory.has_focus(search_id)) && !self.search.trim().is_empty() {
-                ui.input_mut(|input| {
-                    (
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                    )
-                })
-            } else {
-                (false, false, false)
-            };
-        if up || down {
-            ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-        }
-        let field = controls::search(ui, search_salt, &mut self.search, t("search-hint"));
-        if field.changed() {
-            self.palette_highlighted = 0;
-        }
+        use orange_ui_controls::catalogue;
+        let input = self.catalogue.search_input(ui, search_id);
+        let field = controls::search(
+            ui,
+            search_salt,
+            self.catalogue.query_mut(),
+            t("search-hint"),
+        );
+        ui.ctx().accesskit_node_builder(field.id, |node| {
+            node.set_label(t("search-hint"));
+        });
         egui::ScrollArea::vertical()
             .id_salt("node-catalogue")
             .show(ui, |ui| {
-                let searching = !self.search.trim().is_empty();
-                let show_comment = self.document.is_some() && comments::matches(&self.search);
+                let searching = self.catalogue.is_searching();
+                let show_comment =
+                    self.document.is_some() && comments::matches(self.catalogue.query());
                 let language = if self.language.is_empty() {
                     i18n::DEFAULT_LOCALE
                 } else {
                     self.language.as_str()
                 };
                 let channels = self.dispatch_channels();
-                let results = self.palette.get(host, &self.search, language, &channels);
+                let results = self
+                    .palette
+                    .get(host, self.catalogue.query(), language, &channels);
                 // The catalogue appends converter groups after ordinary node categories.
                 let (nodes, conversions) =
                     results
@@ -2445,17 +2408,12 @@ impl Editor {
                 if found_count == 0 && searching && !show_comment {
                     ui.weak(t("no-node-matches"));
                 }
-                let last = (found_count + usize::from(show_comment)).saturating_sub(1);
-                self.palette_highlighted = self.palette_highlighted.min(last);
-                if down {
-                    self.palette_highlighted = self.palette_highlighted.saturating_add(1).min(last);
-                }
-                if up {
-                    self.palette_highlighted = self.palette_highlighted.saturating_sub(1);
-                }
+                let navigation =
+                    self.catalogue
+                        .update(input, &field, found_count + usize::from(show_comment));
                 let mut index = 0;
                 if show_comment {
-                    let active = searching && field.has_focus() && self.palette_highlighted == 0;
+                    let active = navigation.is_current(index);
                     let row = palette::result_row(
                         ui,
                         t("canvas-comment"),
@@ -2480,10 +2438,10 @@ impl Editor {
                             card: None,
                         });
                     }
-                    if active && (up || down) {
+                    if navigation.reveal(index) {
                         row.scroll_to_me(None);
                     }
-                    if row.clicked() || (active && enter) {
+                    if row.clicked() || navigation.activate(index) {
                         add = Some(comments::DEFINITION.to_owned());
                     }
                     index += 1;
@@ -2495,23 +2453,21 @@ impl Editor {
                             let Some(first) = items.first() else {
                                 continue;
                             };
-                            let (heading, help) =
-                                palette::category_heading(category, &first.id, language);
-                            orange_ui_controls::tree_section_styled(
+                            palette::category_branch(
                                 ui,
-                                Surface::Panel,
-                                egui::CollapsingHeader::new(heading)
-                                    .id_salt((category.as_str(), searching))
-                                    .open(searching.then_some(true)),
+                                category,
+                                category,
+                                &first.id,
+                                language,
+                                searching,
                                 tree,
                                 |ui| {
                                     let mut draw_items =
                                         |ui: &mut egui::Ui, items: &[palette::PaletteItem]| {
                                             for item in items {
-                                                let active = searching
-                                                    && field.has_focus()
-                                                    && index == self.palette_highlighted;
+                                                let row_index = index;
                                                 index += 1;
+                                                let active = navigation.is_current(row_index);
                                                 let draft = self
                                                     .document
                                                     .as_ref()
@@ -2546,10 +2502,10 @@ impl Editor {
                                                         },
                                                     );
                                                 }
-                                                if active && (up || down) {
+                                                if navigation.reveal(row_index) {
                                                     row.scroll_to_me(None);
                                                 }
-                                                if row.clicked() || (active && enter) {
+                                                if row.clicked() || navigation.activate(row_index) {
                                                     add = Some(item.id.clone());
                                                 }
                                             }
@@ -2568,12 +2524,13 @@ impl Editor {
                                                 palette::catalog_section(&section[0].id)
                                                 && t(title) != category
                                             {
-                                                orange_ui_controls::tree_section_styled(
+                                                catalogue::branch(
                                                     ui,
                                                     Surface::Panel,
-                                                    egui::CollapsingHeader::new(t(title))
-                                                        .id_salt((title, section_index))
-                                                        .default_open(true),
+                                                    (title, section_index),
+                                                    t(title),
+                                                    true,
+                                                    false,
                                                     tree,
                                                     |ui| draw_items(ui, section),
                                                 )
@@ -2585,26 +2542,21 @@ impl Editor {
                                         }
                                     }
                                 },
-                            )
-                            .header_response
-                            .on_hover_text(t(help));
+                            );
                         }
                     };
                 draw_groups(ui, nodes);
                 if let Some(first) = conversions.first().and_then(|(_, items)| items.first()) {
-                    let (heading, help) =
-                        palette::category_heading(t("conversions"), &first.id, language);
-                    orange_ui_controls::tree_section_styled(
+                    palette::category_branch(
                         ui,
-                        Surface::Panel,
-                        egui::CollapsingHeader::new(heading)
-                            .id_salt(("node-conversions", searching))
-                            .open(searching.then_some(true)),
+                        "node-conversions",
+                        t("conversions"),
+                        &first.id,
+                        language,
+                        searching,
                         tree,
                         |ui| draw_groups(ui, conversions),
-                    )
-                    .header_response
-                    .on_hover_text(t(help));
+                    );
                 }
             });
         if let Some(definition) = add {
@@ -4944,13 +4896,73 @@ mod palette_keyboard_tests {
     use super::*;
 
     #[test]
+    fn dragging_from_the_workspace_catalogue_places_one_node_on_the_canvas() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        for previews in [false, true] {
+            let mut editor = Editor::new();
+            editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+            editor.node_search_previews = previews;
+            *editor.catalogue.query_mut() = "manual".into();
+            let context = egui::Context::default();
+            let mut frame = |events, inspect_source: bool| {
+                let output = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1300.0, 800.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| editor.ui(ui, &mut host),
+                );
+                let source = inspect_source.then(|| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.text() == "On manual" => {
+                                Some(text.visual_bounding_rect().center())
+                            }
+                            _ => None,
+                        })
+                        .expect("the catalogue paints the result label")
+                });
+                output.drop_without_applying_deltas();
+                source
+            };
+            frame(Vec::new(), false);
+            let source = frame(Vec::new(), true).unwrap();
+            let target = egui::pos2(650.0, 450.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(source)], false);
+            frame(vec![button(source, true)], false);
+            frame(vec![egui::Event::PointerMoved(target)], false);
+            assert!(
+                egui::DragAndDrop::has_payload_of_type::<palette::PaletteDrag>(&context),
+                "preview mode {previews}, source {source:?}, dragged {:?}",
+                context.dragged_id()
+            );
+            frame(vec![button(target, false)], false);
+            let graph = editor.graph().unwrap();
+            assert_eq!(graph.nodes.len(), 1);
+            assert_eq!(graph.nodes[0].definition, intrinsic::ON_MANUAL);
+        }
+    }
+
+    #[test]
     fn sidebar_search_adds_the_highlighted_result_by_keyboard() {
         let (mut host, _events) = Host::new(orange_host::HostOptions::default()).unwrap();
         for (saved_tab, search) in [("nodes", "trigger"), ("conversions", "text")] {
             let mut editor = Editor::new();
             editor.restore_preferences(&serde_json::json!({"version": 1, "tab": saved_tab}));
             editor.open_untitled(&mut host, orange_host::new_document().unwrap());
-            editor.search = search.into();
+            *editor.catalogue.query_mut() = search.into();
             assert_eq!(editor.tab, Tab::Nodes);
             let results: Vec<_> = palette(&host, search)
                 .into_iter()
@@ -4972,11 +4984,15 @@ mod palette_keyboard_tests {
             }
             keys.push(Some(egui::Key::Enter));
             for key in keys {
-                if key == Some(egui::Key::ArrowDown) {
-                    editor.palette_highlighted = target - 1;
-                }
+                let repeats = if key == Some(egui::Key::ArrowDown) {
+                    target
+                } else {
+                    1
+                };
                 let events = key
                     .into_iter()
+                    .cycle()
+                    .take(repeats)
                     .map(|key| egui::Event::Key {
                         key,
                         physical_key: None,

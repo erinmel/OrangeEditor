@@ -6,7 +6,6 @@
 //! only when it is needed ([`Draft::text`]: saving, copying, handing the graph to a flow).
 //! [`Host::problems`] keeps an [`AnalysisSession`] beside the draft and gives it every
 //! committed change, so a small edit of a large graph re-checks what the edit touched.
-use super::organise::{comment_command, valid_comment_size};
 use super::*;
 use crate::view::ViewCache;
 use orange_model::validation::{AnalysisOptions, AnalysisSession};
@@ -206,26 +205,7 @@ impl Draft {
             })
             .map(|(node, at)| edit::place_command(*node, Some(*at)))
             .collect();
-        for comment in comments {
-            if self
-                .document()
-                .editor()
-                .get("comments")
-                .and_then(|saved| saved.get(&comment.id))
-                .is_none()
-            {
-                continue;
-            }
-            if !valid_comment_size(comment.size)
-                || !comment.at.iter().all(|value| value.is_finite())
-            {
-                return Err(HostError::Document("invalid comment geometry".into()));
-            }
-            moved.push(comment_command(
-                &comment.id,
-                Some(Self::comment_layout(comment)),
-            ));
-        }
+        self.append_comment_updates(comments, &mut moved)?;
         self.layout(moved)
     }
 

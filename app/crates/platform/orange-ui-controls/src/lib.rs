@@ -1,22 +1,36 @@
 //! Shared control roles. Colors follow the host theme and the surrounding surface.
 use egui::{Button, ComboBox, InnerResponse, Response, Stroke, Ui};
 
+mod animation;
+pub use animation::{AnimationConfig, Easing, Motion};
 pub mod audio_meter;
+pub mod catalogue;
 pub mod color_picker;
 pub mod components;
 mod desktop_style;
 pub mod drag_feedback;
 pub mod eq_plot;
+pub mod fields;
+pub mod file_picker;
 pub mod frequency;
 #[cfg(feature = "icons")]
 pub mod icons;
 pub mod shortcut_capture;
-pub use desktop_style::apply_desktop_style;
+pub use desktop_style::{apply_desktop_contrast, apply_desktop_style, apply_desktop_theme};
+pub mod layout;
+pub mod media;
 pub mod navigation;
 pub mod note;
+pub mod overlay;
 pub mod patterns;
+pub mod scroll_view;
+pub mod service_status;
+pub mod table_filter;
+pub mod tabs;
 pub mod theme;
-pub use theme::{Density, Divider, SpacingScale, ThemeMode, UiTokens};
+pub use theme::{
+    BorderPolicy, Density, Divider, RadiusTokens, SpacingScale, SurfaceLayer, ThemeMode, UiTokens,
+};
 mod selection;
 mod theme_preview;
 pub use theme_preview::paint_theme_preview;
@@ -25,9 +39,9 @@ pub mod waveform;
 pub use selection::{
     BinaryChoice, ChoiceRow, DialFace, DialStyle, KnobStyle, NotchStyle, NotebookOrientation,
     NotebookPadding, NotebookWidth, SliderBehavior, SliderGuide, SliderMarks, SliderStyle,
-    StepLabels, ThumbStyle, continuous_marked_slider, continuous_slider, dial, dial_preview,
-    guided_slider, knob, logarithmic_slider, marked_slider, marked_slider_preview, notebook,
-    notebook_flex, notebook_styled, pill_segmented, rotary, rotary_preview, segmented,
+    StepLabels, ThumbStyle, TrackStyle, continuous_marked_slider, continuous_slider, dial,
+    dial_preview, guided_slider, knob, logarithmic_slider, marked_slider, marked_slider_preview,
+    notebook, notebook_flex, notebook_styled, pill_segmented, rotary, rotary_preview, segmented,
     step_buttons, stepped_slider, styled_dial, styled_dial_preview,
 };
 pub use visualizations::{
@@ -123,19 +137,19 @@ impl Theme {
     pub fn from_palette(t: theme::Theme) -> Self {
         Self {
             panel: t.surface,
-            dialog: t.surface_elevated,
-            inset: t.surface_elevated,
+            dialog: t.layer(SurfaceLayer::Overlay),
+            inset: t.layer(SurfaceLayer::Control),
             text: t.text,
             muted_text: t.text_muted,
             border: t.border.color,
             primary: t.primary,
-            on_primary: t.on_primary,
+            on_primary: theme::ensure_contrast(t.on_primary, t.primary, theme::TEXT_CONTRAST),
             secondary: t.surface_elevated,
             on_secondary: t.text,
             focus: t.focus_ring.color,
             danger: t.danger,
             danger_fill: t.surface_elevated,
-            on_danger: t.danger,
+            on_danger: theme::ensure_contrast(t.danger, t.surface_elevated, theme::TEXT_CONTRAST),
         }
     }
 
@@ -209,8 +223,6 @@ pub enum Action {
     Primary,
     /// An ordinary command with a neutral fill.
     Secondary,
-    /// A secondary action with a border and the surrounding surface fill.
-    Outline,
     /// A quiet inline command.
     Tertiary,
     /// A command that removes data.
@@ -230,14 +242,21 @@ pub enum ButtonStyle {
     Outline,
     /// A quiet action with no persistent border.
     Ghost,
-    /// A subdued action for menus and toolbars.
-    Subtle,
+    /// A semantic tint over the control surface.
+    Tonal,
+    /// An inline action with feedback in its text.
+    Link,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Semantic emphasis for a button without coupling meaning to visual filling.
 pub enum ButtonTone {
     Neutral,
+    Secondary,
+    Tertiary,
+    Cancel,
+    Menu,
+    Primary,
     Info,
     Success,
     Warning,
@@ -288,6 +307,7 @@ pub struct ButtonSpec {
     pub geometry: ButtonGeometry,
     pub enabled: bool,
     pub active: bool,
+    pub loading: bool,
 }
 
 impl ButtonSpec {
@@ -298,6 +318,7 @@ impl ButtonSpec {
             geometry: ButtonGeometry::ROUNDED,
             enabled: true,
             active: false,
+            loading: false,
         }
     }
 
@@ -311,6 +332,11 @@ impl ButtonSpec {
         self
     }
 
+    pub const fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
     pub const fn active(mut self, active: bool) -> Self {
         self.active = active;
         self
@@ -318,6 +344,19 @@ impl ButtonSpec {
 }
 
 impl ButtonGeometry {
+    fn resolved_radius(self, ctx: &egui::Context) -> u8 {
+        let Some(tokens) = UiTokens::installed(ctx) else {
+            return self.radius;
+        };
+        let radii = tokens.theme.radii();
+        match self.radius {
+            CONTROL_RADIUS => control_radius(ctx),
+            4 => radii.radius_sm,
+            u8::MAX => radii.radius_pill,
+            custom => custom,
+        }
+    }
+
     pub const ROUNDED: Self = Self {
         radius: CONTROL_RADIUS,
         border_width: 1.0,
@@ -425,6 +464,36 @@ fn paint_chevron(ui: &Ui, center: egui::Pos2, angle: f32, color: egui::Color32) 
         .add(egui::Shape::line(points.to_vec(), Stroke::new(1.25, color)));
 }
 
+/// Opens a dropdown from a button with the same style and geometry as other actions.
+pub fn dropdown_button<R>(
+    ui: &mut Ui,
+    surface: Surface,
+    spec: ButtonSpec,
+    label: &str,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<Option<R>> {
+    let width = ui.available_width();
+    let chevron = egui::Atom::paint(egui::Vec2::splat(12.0), |ui, args| {
+        paint_chevron(ui, args.rect.center(), 0.0, args.fallback_text_color);
+    });
+    let response = button_with(
+        ui,
+        surface,
+        spec,
+        Button::new((label, egui::Atom::grow(), chevron))
+            .truncate()
+            .min_size(egui::vec2(width, 0.0)),
+    );
+    let popup = overlay::show(
+        ui,
+        &response,
+        response.id.with("dropdown"),
+        Some(width),
+        contents,
+    );
+    InnerResponse::new(popup.map(|popup| popup.inner), response)
+}
+
 /// Presentation choices for expandable tree branches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TreeStyle {
@@ -463,54 +532,56 @@ pub fn tree_section_styled<R>(
 ) -> egui::CollapsingResponse<R> {
     let theme = Theme::of(ui);
     let body_style = ui.style().clone();
-    with_style(ui, surface, Action::Menu, |ui| {
-        let spacing = ui.spacing_mut();
-        spacing.interact_size.y = 26.0;
-        spacing.button_padding = egui::vec2(SPACE_MEDIUM, 3.0);
-        spacing.indent_ends_with_horizontal_line = false;
-        spacing.indent = if tree.arrows || tree.guides {
-            20.0
-        } else {
-            9.0
-        };
-        spacing.item_spacing.x = SPACE_SMALL;
-        let visuals = ui.visuals_mut();
-        visuals.collapsing_header_frame = true;
-        visuals.indent_has_left_vline = tree.guides;
-        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, theme.border);
-        let radius = visuals.widgets.inactive.corner_radius;
-        let background = visuals.faint_bg_color;
-        for state in widget_states(&mut visuals.widgets) {
-            state.bg_stroke = Stroke::NONE;
-            state.corner_radius = radius;
-            state.expansion = 0.0;
-        }
-        visuals.widgets.inactive.weak_bg_fill = if tree.branch_background {
-            background
-        } else {
-            egui::Color32::TRANSPARENT
-        };
-        visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme.focus);
-        header
-            .icon(move |ui, openness, response| {
-                if tree.arrows {
-                    let angle = (openness - 1.0) * std::f32::consts::FRAC_PI_2;
-                    paint_chevron(ui, response.rect.center(), angle, theme.muted_text);
-                }
-            })
-            .show(ui, |ui| {
-                ui.set_style(body_style);
-                if tree.branch_background {
-                    egui::Frame::new()
-                        .fill(background)
-                        .corner_radius(radius)
-                        .inner_margin(3)
-                        .show(ui, contents)
-                        .inner
-                } else {
-                    contents(ui)
-                }
-            })
+    AnimationConfig::with_native_selection(ui, |ui| {
+        with_style(ui, surface, Action::Menu, |ui| {
+            let spacing = ui.spacing_mut();
+            spacing.interact_size.y = 26.0;
+            spacing.button_padding = egui::vec2(SPACE_MEDIUM, 3.0);
+            spacing.indent_ends_with_horizontal_line = false;
+            spacing.indent = if tree.arrows || tree.guides {
+                20.0
+            } else {
+                9.0
+            };
+            spacing.item_spacing.x = SPACE_SMALL;
+            let visuals = ui.visuals_mut();
+            visuals.collapsing_header_frame = true;
+            visuals.indent_has_left_vline = tree.guides;
+            visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, theme.border);
+            let radius = visuals.widgets.inactive.corner_radius;
+            let background = visuals.faint_bg_color;
+            for state in widget_states(&mut visuals.widgets) {
+                state.bg_stroke = Stroke::NONE;
+                state.corner_radius = radius;
+                state.expansion = 0.0;
+            }
+            visuals.widgets.inactive.weak_bg_fill = if tree.branch_background {
+                background
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme.focus);
+            header
+                .icon(move |ui, openness, response| {
+                    if tree.arrows {
+                        let angle = (openness - 1.0) * std::f32::consts::FRAC_PI_2;
+                        paint_chevron(ui, response.rect.center(), angle, theme.muted_text);
+                    }
+                })
+                .show(ui, |ui| {
+                    ui.set_style(body_style);
+                    if tree.branch_background {
+                        egui::Frame::new()
+                            .fill(background)
+                            .corner_radius(radius)
+                            .inner_margin(3)
+                            .show(ui, contents)
+                            .inner
+                    } else {
+                        contents(ui)
+                    }
+                })
+        })
     })
 }
 
@@ -532,7 +603,9 @@ fn control_radius_id() -> egui::Id {
 
 fn control_radius(ctx: &egui::Context) -> u8 {
     ctx.data(|data| data.get_temp(control_radius_id()))
-        .unwrap_or(CONTROL_RADIUS)
+        .unwrap_or_else(|| {
+            UiTokens::installed(ctx).map_or(CONTROL_RADIUS, |tokens| tokens.theme.radii().radius_md)
+        })
 }
 
 /// Draws an action with the shared theme for `surface`.
@@ -561,12 +634,18 @@ pub fn button(
         } else {
             fill
         };
+        let palette = UiTokens::installed(ui.ctx()).map(|tokens| tokens.theme);
         let stroke = if response.has_focus() {
-            Stroke::new(1.0, theme.focus)
+            let ring = palette.map_or_else(
+                || Stroke::new(1.0, theme.focus),
+                |palette| palette.focus_ring,
+            );
+            focus_against(ring, fill)
         } else if quiet {
             Stroke::NONE
         } else {
-            Stroke::new(1.0, border)
+            let width = palette.map_or(1.0, |palette| palette.control_outline().width);
+            focus_against(Stroke::new(width, border), fill)
         };
         let fade = if response.enabled() { 1.0 } else { 0.45 };
         ui.painter().set(
@@ -593,36 +672,78 @@ pub fn button_with(
     let style = spec.style;
     let tone = spec.tone;
     let geometry = spec.geometry;
-    let enabled = spec.enabled;
+    let enabled = spec.enabled && !spec.loading;
     let active = spec.active;
-    let mut role = match tone {
-        ButtonTone::Neutral => match style {
-            ButtonStyle::Solid => Action::Secondary,
-            ButtonStyle::Outline => Action::Outline,
-            ButtonStyle::Ghost => Action::Tertiary,
-            ButtonStyle::Subtle => Action::Menu,
-        },
-        ButtonTone::Info => Action::Primary,
-        ButtonTone::Success => Action::Primary,
-        ButtonTone::Warning => Action::Secondary,
-        ButtonTone::Danger => Action::Destructive,
+    let role = match (active, style) {
+        (true, _) => Action::Toggle(true),
+        (_, ButtonStyle::Solid | ButtonStyle::Tonal) => Action::Secondary,
+        (_, ButtonStyle::Outline) => Action::Secondary,
+        (_, ButtonStyle::Ghost | ButtonStyle::Link) => Action::Tertiary,
     };
-    if active {
-        role = Action::Toggle(true);
-    }
     let theme = Theme::of(ui);
-    let (fill, border, ink) = role_colors(theme, surface, role);
-    let fill = match tone {
-        ButtonTone::Info => theme.primary,
-        ButtonTone::Success => theme.primary,
-        ButtonTone::Warning => theme.secondary.lerp_to_gamma(theme.text, 0.12),
-        ButtonTone::Danger => theme.danger_fill,
-        ButtonTone::Neutral => fill,
+    let (mut base, border, mut ink) = role_colors(theme, surface, role);
+    if style == ButtonStyle::Outline && !active {
+        base = theme.background(surface);
+        ink = theme.text;
+    }
+    let palette = UiTokens::for_surface(ui, surface).theme;
+    let accent = match tone {
+        ButtonTone::Neutral
+        | ButtonTone::Secondary
+        | ButtonTone::Tertiary
+        | ButtonTone::Cancel
+        | ButtonTone::Menu => None,
+        ButtonTone::Primary => Some(theme.primary),
+        ButtonTone::Info => Some(palette.info),
+        ButtonTone::Success => Some(palette.tip),
+        ButtonTone::Warning => Some(palette.warning),
+        ButtonTone::Danger => Some(theme.danger),
     };
-    let border = if geometry.border {
-        border
+    let (fill, border, ink) = match (accent, style, active) {
+        (Some(accent), ButtonStyle::Solid, false) => (
+            accent,
+            accent,
+            theme::ensure_contrast(ink, accent, theme::TEXT_CONTRAST),
+        ),
+        (Some(accent), _, _) => {
+            let fill = if active || style == ButtonStyle::Tonal {
+                base.lerp_to_gamma(accent, 0.12)
+            } else {
+                base
+            };
+            (
+                fill,
+                accent,
+                theme::ensure_contrast(accent, fill, theme::TEXT_CONTRAST),
+            )
+        }
+        (None, _, _) => (base, border, ink),
+    };
+    let ink = if enabled || spec.loading {
+        ink
     } else {
-        Stroke::NONE.color
+        palette.text_muted
+    };
+    let egui_button = if spec.loading {
+        egui_button.right_text(egui::Atom::paint(
+            egui::Vec2::splat(12.0),
+            move |ui, args| {
+                if AnimationConfig::is_disabled(ui) {
+                    ui.painter().circle_stroke(
+                        args.rect.center(),
+                        3.5,
+                        Stroke::new(1.0, palette.text_muted),
+                    );
+                } else {
+                    egui::Spinner::new()
+                        .size(8.0)
+                        .color(palette.text_muted)
+                        .paint_at(ui, args.rect.shrink(2.0));
+                }
+            },
+        ))
+    } else {
+        egui_button
     };
     let background = ui.painter().add(egui::Shape::Noop);
     let response = with_style(ui, surface, role, |ui| {
@@ -630,16 +751,27 @@ pub fn button_with(
     });
     let (hover, press) = motion(ui, &response);
     if ui.is_rect_visible(response.rect) {
-        let base = if active {
-            theme.selected_fill(surface)
-        } else {
-            fill
+        let muted = match (style, active) {
+            (ButtonStyle::Link, _) => egui::Color32::TRANSPARENT,
+            (ButtonStyle::Ghost, false) => {
+                button_feedback_fill(fill, ink, hover * 0.07 + press * 0.09)
+                    .gamma_multiply(hover.max(press))
+            }
+            _ => button_feedback_fill(fill, ink, hover * 0.07 + press * 0.09),
         };
-        let muted = button_feedback_fill(base, ink, hover * 0.07 + press * 0.09);
         let stroke = if response.has_focus() {
-            Stroke::new(2.0, theme.focus)
-        } else if geometry.border {
-            Stroke::new(geometry.border_width, border)
+            focus_against(
+                palette.focus_ring,
+                if muted.is_opaque() { muted } else { fill },
+            )
+        } else if geometry.border
+            && (style == ButtonStyle::Outline
+                || (palette.control_outline() != Stroke::NONE && style != ButtonStyle::Link))
+        {
+            Stroke::new(
+                geometry.border_width.max(palette.control_border().width),
+                theme::ensure_contrast(border, fill, theme::UI_CONTRAST),
+            )
         } else {
             Stroke::NONE
         };
@@ -648,12 +780,23 @@ pub fn button_with(
             background,
             egui::epaint::RectShape::new(
                 response.rect,
-                geometry.radius,
+                geometry.resolved_radius(ui.ctx()),
                 muted.gamma_multiply(fade),
                 Stroke::new(stroke.width, stroke.color.gamma_multiply(fade)),
                 egui::StrokeKind::Inside,
             ),
         );
+    }
+    if style == ButtonStyle::Link
+        && response.enabled()
+        && (response.hovered() || response.has_focus())
+        && ui.is_rect_visible(response.rect)
+    {
+        let inner = response.rect.shrink2(ui.spacing().button_padding);
+        if inner.is_positive() {
+            ui.painter()
+                .hline(inner.x_range(), inner.bottom(), Stroke::new(1.0, ink));
+        }
     }
     response
 }
@@ -694,13 +837,35 @@ pub fn button_styled(
     enabled: bool,
     egui_button: Button<'_>,
 ) -> Response {
-    let role = match style {
-        ButtonStyle::Solid => role,
-        ButtonStyle::Outline => Action::Outline,
-        ButtonStyle::Ghost => Action::Tertiary,
-        ButtonStyle::Subtle => Action::Menu,
+    let (tone, active) = match role {
+        Action::Primary => (ButtonTone::Primary, false),
+        Action::Secondary => (ButtonTone::Secondary, false),
+        Action::Tertiary => (ButtonTone::Tertiary, false),
+        Action::Destructive => (ButtonTone::Danger, false),
+        Action::Menu => (ButtonTone::Menu, false),
+        Action::Toggle(active) => (ButtonTone::Primary, active),
     };
-    button(ui, surface, role, enabled, egui_button)
+    button_with(
+        ui,
+        surface,
+        ButtonSpec::new(style, tone).active(active).enabled(enabled),
+        egui_button,
+    )
+}
+
+/// Draws the secondary outline treatment.
+pub fn outline_button(
+    ui: &mut Ui,
+    surface: Surface,
+    enabled: bool,
+    button: Button<'_>,
+) -> Response {
+    button_with(
+        ui,
+        surface,
+        ButtonSpec::new(ButtonStyle::Outline, ButtonTone::Secondary).enabled(enabled),
+        button,
+    )
 }
 
 /// A persistent on/off button that updates its boolean value and exposes hover,
@@ -755,14 +920,14 @@ pub fn multi_select<T: Copy + PartialEq>(
 }
 
 fn motion(ui: &Ui, response: &Response) -> (f32, f32) {
-    let duration = ui.style().animation_time;
+    let config = AnimationConfig::from_ui(ui);
     let animate = |key, target| {
-        if duration > 0.0 {
-            ui.ctx()
-                .animate_bool_with_time(response.id.with(key), target, duration)
-        } else {
-            f32::from(target)
-        }
+        config.animate(
+            ui,
+            response.id.with(key),
+            f32::from(response.enabled() && target),
+            Motion::Micro,
+        )
     };
     (
         animate("hover", response.hovered()),
@@ -829,16 +994,26 @@ fn role_colors(
                 theme::ensure_contrast(theme.text, fill, theme::TEXT_CONTRAST),
             )
         }
-        Action::Outline => (background, theme.border, theme.text),
         Action::Destructive => (theme.danger_fill, theme.danger, theme.on_danger),
         Action::Tertiary => (background, theme.border, theme.muted_text),
         Action::Toggle(false) | Action::Menu => (background, theme.border, theme.text),
     }
 }
 
+fn focus_against(stroke: Stroke, fill: egui::Color32) -> Stroke {
+    if stroke.is_empty() {
+        Stroke::NONE
+    } else {
+        Stroke::new(
+            stroke.width,
+            theme::ensure_contrast(stroke.color, fill, theme::UI_CONTRAST),
+        )
+    }
+}
+
 fn button_feedback_fill(fill: egui::Color32, ink: egui::Color32, amount: f32) -> egui::Color32 {
     let feedback = fill.lerp_to_gamma(ink, amount);
-    if theme::contrast(ink, feedback) >= 4.5 {
+    if theme::contrast(ink, feedback) >= theme::TEXT_CONTRAST {
         feedback
     } else {
         fill
@@ -847,7 +1022,7 @@ fn button_feedback_fill(fill: egui::Color32, ink: egui::Color32, amount: f32) ->
 
 /// A Boolean option with a compact checkbox and quiet label.
 pub fn toggle(ui: &mut Ui, surface: Surface, value: &mut bool, label: &str) -> Response {
-    with_style(ui, surface, Action::Outline, |ui| {
+    with_style(ui, surface, Action::Secondary, |ui| {
         ControlSize::Compact.apply(ui.spacing_mut());
         ui.checkbox(value, label)
     })
@@ -971,13 +1146,7 @@ pub fn dialog_actions(
     ui.add_space(SPACE_SMALL);
     footer(ui, theme.dialog.lerp_to_gamma(theme.inset, 0.5), |ui| {
         ui.horizontal_wrapped(|ui| {
-            let cancel = button(
-                ui,
-                Surface::Dialog,
-                Action::Outline,
-                true,
-                Button::new(cancel),
-            );
+            let cancel = outline_button(ui, Surface::Dialog, true, Button::new(cancel));
             let confirm = button(ui, Surface::Dialog, role, enabled, confirm);
             (cancel, confirm)
         })
@@ -987,10 +1156,10 @@ pub fn dialog_actions(
 
 /// A full-width action area with the same border and insets in windows and dialogs.
 pub fn footer<R>(ui: &mut Ui, fill: egui::Color32, contents: impl FnOnce(&mut Ui) -> R) -> R {
-    let theme = Theme::of(ui);
+    let theme = UiTokens::for_surface(ui, Surface::Dialog).theme;
     egui::Frame::new()
         .fill(fill)
-        .stroke(Stroke::new(1.0, theme.border))
+        .stroke(theme.container_border())
         .corner_radius(control_radius(ui.ctx()))
         .inner_margin(SPACE_MEDIUM)
         .show(ui, |ui| {
@@ -1014,16 +1183,17 @@ pub fn list_row(ui: &Ui, surface: Surface, row: &Response, selected: bool) {
     };
     let (hover, press) = motion(ui, row);
     let fill = base.lerp_to_gamma(theme.text, hover * 0.06 + press * 0.06);
-    let border = if selected || row.has_focus() {
-        theme.focus
+    let tokens = UiTokens::for_surface(ui, surface);
+    let stroke = if row.has_focus() {
+        tokens.theme.focus_ring
     } else {
-        theme.border
+        tokens.theme.control_outline()
     };
     ui.painter().rect(
         row.rect,
-        5,
+        tokens.theme.radii().radius_sm,
         fill,
-        Stroke::new(1.0, border),
+        stroke,
         egui::StrokeKind::Inside,
     );
 }
@@ -1041,22 +1211,26 @@ fn style(ui: &mut Ui, surface: Surface, action: Action) {
     let theme = Theme::of(ui);
     let (fill, outline, text) = role_colors(theme, surface, action);
     let accent = theme.focus;
+    let palette = UiTokens::installed(ui.ctx()).map(|tokens| tokens.theme);
+    let idle_width = palette.map_or(1.0, |palette| palette.control_outline().width);
+    let focus_width = palette.map_or(1.0, |palette| palette.focus_ring.width);
     let visuals = ui.visuals_mut();
     visuals.button_frame = true;
     let widgets = &mut visuals.widgets;
-    for (state, tint, border) in [
-        (&mut widgets.inactive, 0.0, outline),
+    for (state, tint, border, width) in [
+        (&mut widgets.inactive, 0.0, outline, idle_width),
         (
             &mut widgets.hovered,
             0.07,
             outline.lerp_to_gamma(text, 0.12),
+            idle_width,
         ),
-        (&mut widgets.active, 0.10, accent),
-        (&mut widgets.open, 0.10, accent),
+        (&mut widgets.active, 0.10, accent, focus_width),
+        (&mut widgets.open, 0.10, accent, focus_width),
     ] {
-        state.bg_fill = fill.lerp_to_gamma(text, tint);
+        state.bg_fill = button_feedback_fill(fill, text, tint);
         state.weak_bg_fill = state.bg_fill;
-        state.bg_stroke = Stroke::new(1.0, border);
+        state.bg_stroke = Stroke::new(width, border);
         state.fg_stroke.color = text;
     }
     widgets.open.expansion = 0.0;
@@ -1108,11 +1282,18 @@ pub fn search_sized(
     let theme = Theme::of(ui);
     let show_clear = !query.is_empty();
     let width = width.min((ui.clip_rect().right() - ui.next_widget_position().x - 2.0).max(0.0));
-    let mut field = with_style(ui, Surface::Panel, Action::Outline, |ui| {
+    let mut field = with_style(ui, Surface::Panel, Action::Secondary, |ui| {
         let mut edit = egui::TextEdit::singleline(query)
             .id(id)
             .char_limit(MAX_SEARCH_CHARS)
-            .frame(input_frame(ui, Surface::Panel, 255))
+            .frame(input_frame(
+                ui,
+                Surface::Panel,
+                UiTokens::for_surface(ui, Surface::Panel)
+                    .theme
+                    .radii()
+                    .radius_pill,
+            ))
             .align(egui::Align2::LEFT_CENTER)
             .min_size(egui::vec2(
                 0.0,
@@ -1223,8 +1404,12 @@ pub fn notice(ui: &mut Ui, tone: ButtonTone, text: impl Into<egui::WidgetText>) 
         ButtonTone::Danger => theme.danger,
         ButtonTone::Warning => ui.visuals().warn_fg_color,
         ButtonTone::Success => egui::Color32::from_rgb(64, 154, 108),
-        ButtonTone::Info => theme.focus,
-        ButtonTone::Neutral => theme.border,
+        ButtonTone::Info | ButtonTone::Primary => theme.focus,
+        ButtonTone::Neutral
+        | ButtonTone::Secondary
+        | ButtonTone::Tertiary
+        | ButtonTone::Cancel
+        | ButtonTone::Menu => theme.border,
     };
     egui::Frame::new()
         .fill(theme.dialog.lerp_to_gamma(accent, 0.11))
@@ -1246,7 +1431,7 @@ pub fn text_field(
     text: &mut String,
     hint: &str,
 ) -> Response {
-    with_style(ui, surface, Action::Outline, |ui| {
+    with_style(ui, surface, Action::Secondary, |ui| {
         let theme = Theme::of(ui);
         let response = egui::TextEdit::singleline(text)
             .id(id)
@@ -1271,7 +1456,7 @@ pub fn text_area(
     text: &mut String,
     hint: &str,
 ) -> Response {
-    with_style(ui, surface, Action::Outline, |ui| {
+    with_style(ui, surface, Action::Secondary, |ui| {
         let theme = Theme::of(ui);
         let response = egui::TextEdit::multiline(text)
             .id(id)
@@ -1289,16 +1474,23 @@ pub fn text_area(
 
 pub(crate) fn input_frame(ui: &Ui, surface: Surface, radius: u8) -> egui::Frame {
     let theme = Theme::of(ui);
-    let (fill, ink) = if UiTokens::configured(ui.ctx()) {
+    let (fill, stroke) = if UiTokens::configured(ui.ctx()) {
         let palette = UiTokens::resolve(ui.ctx()).theme;
-        (palette.bg_input(), palette.control_border().color)
+        (palette.bg_input(), palette.control_outline())
     } else {
-        (theme.inset, theme.border)
+        (theme.inset, Stroke::new(1.0, theme.border))
     };
-    let border = theme::ensure_contrast(ink, theme.background(surface), theme::UI_CONTRAST);
+    let stroke = if stroke.is_empty() {
+        Stroke::NONE
+    } else {
+        Stroke::new(
+            stroke.width,
+            theme::ensure_contrast(stroke.color, theme.background(surface), theme::UI_CONTRAST),
+        )
+    };
     egui::Frame::new()
         .fill(fill)
-        .stroke(Stroke::new(1.0, border))
+        .stroke(stroke)
         .corner_radius(radius)
         .inner_margin(egui::Margin::symmetric(9, 4))
 }
@@ -1409,9 +1601,15 @@ pub fn text_area_with_options(
     if let Some(fill) = options.background {
         frame = frame.fill(fill);
     }
-    if let Some(padding) = options.padding {
-        frame = frame.inner_margin(padding);
+    let mut padding = options.padding.unwrap_or(frame.inner_margin);
+    let grip_gutter = if axes.x && axes.y { 18 } else { 14 };
+    if axes.x {
+        padding.right = padding.right.max(grip_gutter);
     }
+    if axes.y {
+        padding.bottom = padding.bottom.max(grip_gutter);
+    }
+    frame = frame.inner_margin(padding);
     let before = options.max_words.map(|_| text.clone());
     let response = frame
         .show(&mut child, |ui| {
@@ -1477,23 +1675,23 @@ pub fn text_area_with_options(
     }
     let (center, cursor) = match (axes.x, axes.y) {
         (false, true) => (
-            rect.center_bottom() - egui::vec2(0.0, 4.0),
+            rect.center_bottom() - egui::vec2(0.0, 7.0),
             egui::CursorIcon::ResizeVertical,
         ),
         (true, false) => (
-            rect.right_center() - egui::vec2(4.0, 0.0),
+            rect.right_center() - egui::vec2(7.0, 0.0),
             egui::CursorIcon::ResizeHorizontal,
         ),
         (true, true) => (
-            rect.right_bottom() - egui::Vec2::splat(6.0),
+            rect.right_bottom() - egui::Vec2::splat(9.0),
             egui::CursorIcon::ResizeNwSe,
         ),
         _ => return response,
     };
     let target = match (axes.x, axes.y) {
-        (true, false) => egui::vec2(20.0, 48.0),
-        (false, true) => egui::vec2(48.0, 20.0),
-        _ => egui::Vec2::splat(22.0),
+        (true, false) => egui::vec2(14.0, 48.0),
+        (false, true) => egui::vec2(48.0, 14.0),
+        _ => egui::Vec2::splat(18.0),
     };
     let hit = egui::Rect::from_center_size(center, target).intersect(rect);
     let grip = ui
@@ -1520,27 +1718,41 @@ pub fn text_area_with_options(
             navigation::Grip::Corner { lines: 3 },
             egui::Vec2::splat(12.0),
         ),
-        (true, false) => (navigation::Grip::Vertical, egui::vec2(1.0, 32.0)),
-        _ => (navigation::Grip::Horizontal, egui::vec2(32.0, 1.0)),
+        (true, false) => (navigation::Grip::Vertical, egui::vec2(5.0, 15.0)),
+        _ => (navigation::Grip::Horizontal, egui::vec2(15.0, 5.0)),
     };
     mark.paint(
         ui.painter(),
         egui::Rect::from_center_size(center, size),
-        Stroke::new(2.0, theme.muted_text),
+        Stroke::new(1.25, theme.muted_text),
     );
     response
 }
 
-fn surface_frame(frame: egui::Frame, theme: Theme) -> egui::Frame {
-    frame
-        .fill(theme.dialog)
-        .stroke(Stroke::new(1.0, theme.border))
-        .inner_margin(SPACE_MEDIUM)
+fn surface_frame(ctx: &egui::Context, frame: egui::Frame, theme: Theme) -> egui::Frame {
+    if let Some(tokens) = UiTokens::installed(ctx) {
+        let corner_radius = if UiTokens::desktop_active(ctx) {
+            frame.corner_radius
+        } else {
+            tokens.theme.radii().radius_lg.into()
+        };
+        frame
+            .fill(theme.dialog)
+            .stroke(tokens.theme.container_border())
+            .corner_radius(corner_radius)
+            .shadow(tokens.theme.elevation)
+            .inner_margin(tokens.density.spacing().md)
+    } else {
+        frame
+            .fill(theme.dialog)
+            .stroke(Stroke::new(1.0, theme.border))
+            .inner_margin(SPACE_MEDIUM)
+    }
 }
 
 /// The shared frame for settings, confirmation and form windows.
 pub fn dialog_frame(ui: &Ui) -> egui::Frame {
-    surface_frame(egui::Frame::window(ui.style()), Theme::of(ui))
+    surface_frame(ui.ctx(), egui::Frame::window(ui.style()), Theme::of(ui))
 }
 
 /// Builds a window using the same surface and insets as modal dialogs.
@@ -1550,19 +1762,19 @@ pub fn dialog_window(
 ) -> egui::Window<'static> {
     let style = ctx.style_of(ctx.theme());
     let theme = Theme::resolve(ctx, &style.visuals);
-    egui::Window::new(title).frame(surface_frame(egui::Frame::window(&style), theme))
+    egui::Window::new(title).frame(surface_frame(ctx, egui::Frame::window(&style), theme))
 }
 
 /// Builds a modal with the shared dialog surface.
 pub fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
     let style = ctx.style_of(ctx.theme());
     let theme = Theme::resolve(ctx, &style.visuals);
-    egui::Modal::new(id).frame(surface_frame(egui::Frame::window(&style), theme))
+    egui::Modal::new(id).frame(surface_frame(ctx, egui::Frame::window(&style), theme))
 }
 
 /// The shared frame for menus, popups and anchored editors.
 pub fn popup_frame(ui: &Ui) -> egui::Frame {
-    surface_frame(egui::Frame::popup(ui.style()), Theme::of(ui))
+    surface_frame(ui.ctx(), egui::Frame::popup(ui.style()), Theme::of(ui))
 }
 
 /// Draws a foreground popup with the shared screen inset and preferred content width.
@@ -1629,7 +1841,9 @@ pub fn icon_button(
                 .gamma_multiply(hover.max(press)),
         };
         let stroke = if response.has_focus() {
-            ui.visuals().selection.stroke
+            UiTokens::installed(ui.ctx()).map_or(ui.visuals().selection.stroke, |tokens| {
+                tokens.theme.focus_ring
+            })
         } else {
             Stroke::NONE
         };
@@ -1996,7 +2210,6 @@ mod tests {
                 for (role, expected) in [
                     (Action::Primary, theme.primary),
                     (Action::Secondary, theme.secondary),
-                    (Action::Outline, theme.panel),
                     (Action::Destructive, theme.danger_fill),
                 ] {
                     assert_eq!(role_colors(supplied, Surface::Panel, role).0, expected);
@@ -2151,8 +2364,13 @@ fn gallery_palettes_have_readable_input_and_toggle_boundaries() {
         UiTokens::install(&context, ThemeMode::Custom(palette), Density::Comfy);
         let output = context.run_ui(egui::RawInput::default(), |ui| {
             let input = input_frame(ui, Surface::Card, CONTROL_RADIUS);
-            assert!(theme::contrast(input.stroke.color, palette.bg_surface()) >= 3.0);
-            assert!(theme::contrast(input.stroke.color, input.fill) >= 3.0);
+            if palette.border_policy == BorderPolicy::HighContrast {
+                assert!(theme::contrast(input.stroke.color, palette.bg_surface()) >= 3.0);
+                assert!(theme::contrast(input.stroke.color, input.fill) >= 3.0);
+            } else {
+                assert_eq!(input.stroke, Stroke::NONE);
+                assert_ne!(input.fill, palette.bg_surface());
+            }
             assert!(theme::contrast(palette.text_muted, input.fill) >= 4.5);
             let (fill, _, ink) = role_colors(Theme::of(ui), Surface::Card, Action::Toggle(true));
             for amount in [0.0, 0.07, 0.16] {

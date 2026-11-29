@@ -409,6 +409,7 @@ appearance = Appearance
 appearance-system = System
 appearance-light = Light
 appearance-dark = Dark
+appearance-high-contrast = High contrast
 for-each-list = List items
 for-each-map = Map entries
 for-each-switch-mode = Switch loop mode
@@ -1066,3 +1067,7 @@ package-unavailable = Unavailable
 dock-resize = Resize dock
 
 select-visible-problems = Select all visible problems
+
+toolbar-move-action = Move
+toolbar-more-commands = More commands
+toolbar-move-action-name = Move { $command }

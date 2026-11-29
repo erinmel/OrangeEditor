@@ -231,8 +231,8 @@ impl Canvas {
             }
             if dismiss_menu {
                 let popup_id = egui::Popup::default_response_id(&touched);
-                if egui::Popup::is_id_open(ui.ctx(), popup_id) {
-                    egui::Popup::close_id(ui.ctx(), popup_id);
+                if orange_ui_controls::overlay::is_open(ui.ctx(), popup_id) {
+                    orange_ui_controls::overlay::close_id(ui.ctx(), popup_id);
                     ui.memory_mut(|memory| memory.surrender_focus(touched.id.with("group-name")));
                     self.renaming = None;
                 }
@@ -243,9 +243,8 @@ impl Canvas {
                 self.renaming = Some((group.id.clone(), group.name.clone(), true));
             }
             let touched = touched.on_hover_text_at_pointer(&group.name);
-            let popup = egui::Popup::context_menu(&touched)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            let _ = popup.show(|ui| {
+            let popup_id = egui::Popup::default_response_id(&touched);
+            orange_ui_controls::overlay::context_menu(ui, &touched, popup_id, |ui| {
                 ui.set_width(244.0);
                 let renaming = self
                     .renaming

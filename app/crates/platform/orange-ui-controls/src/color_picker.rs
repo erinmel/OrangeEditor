@@ -1,7 +1,7 @@
 //! A reusable sRGB picker with straight alpha. The caller owns the committed color.
+use crate::overlay::{self, MenuCloseBehavior};
 use egui::{
-    Color32, Id, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-    Vec2,
+    Color32, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
     ecolor::{Hsva, HsvaGamma, linear_u8_from_linear_f32},
     epaint::{Mesh, Vertex, WHITE_UV},
     pos2, vec2,
@@ -99,7 +99,167 @@ fn checkers(ui: &Ui, rect: Rect, theme: super::Theme) {
     ui.painter().add(mesh);
 }
 
+const RECENTS: &str = "orange-recent-colors";
+const FAVORITES: &str = "orange-favorite-colors";
+
+/// Saved swatches for hosts that persist their interface settings.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PaletteHistory {
+    pub recent: Vec<[u8; 4]>,
+    pub favorites: Vec<[u8; 4]>,
+}
+
+impl PaletteHistory {
+    pub fn read(ctx: &egui::Context) -> Self {
+        ctx.data(|data| Self {
+            recent: data.get_temp(Id::unique(RECENTS)).unwrap_or_default(),
+            favorites: data.get_temp(Id::unique(FAVORITES)).unwrap_or_default(),
+        })
+    }
+
+    pub fn restore(self, ctx: &egui::Context) {
+        ctx.data_mut(|data| {
+            for (key, source, limit) in [(RECENTS, self.recent, 8), (FAVORITES, self.favorites, 16)]
+            {
+                let mut colors = Vec::with_capacity(limit);
+                for color in source {
+                    if !colors.contains(&color) {
+                        colors.push(color);
+                    }
+                    if colors.len() == limit {
+                        break;
+                    }
+                }
+                data.insert_temp(Id::unique(key), colors);
+            }
+        });
+    }
+}
+
 const DEFAULT_FORMATS: &[Format] = &[Format::Hex, Format::Rgb, Format::Hsl, Format::Cmyk];
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Mode {
+    Inline,
+    #[default]
+    SwatchPopover,
+    CompactInput,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PickerShape {
+    #[default]
+    Square,
+    Triangle,
+    Wheel,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EyedropperLabels<'a> {
+    pub trigger: &'a str,
+    pub loading: &'a str,
+    pub select_pixel: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ColorPickerConfig<'a> {
+    pub mode: Mode,
+    pub allow_alpha: bool,
+    pub shape: PickerShape,
+    pub eyedropper: Option<EyedropperLabels<'a>>,
+    pub formats: &'a [Format],
+    pub show_recents: bool,
+    pub favorites: Option<FavoriteLabels<'a>>,
+    pub show_actions: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FavoriteLabels<'a> {
+    pub heading: &'a str,
+    pub add: &'a str,
+    pub remove: &'a str,
+}
+
+impl Default for ColorPickerConfig<'_> {
+    fn default() -> Self {
+        Self {
+            mode: Mode::SwatchPopover,
+            allow_alpha: true,
+            shape: PickerShape::Square,
+            eyedropper: None,
+            formats: DEFAULT_FORMATS,
+            show_recents: true,
+            favorites: None,
+            show_actions: true,
+        }
+    }
+}
+
+impl ColorPickerConfig<'_> {
+    pub fn show(self, ui: &mut Ui, id: Id, color: &mut [u8; 4], labels: Labels<'_>) {
+        if !self.allow_alpha {
+            color[3] = 255;
+        }
+        if self.mode == Mode::Inline {
+            if let Some(next) = picker_body(ui, id, *color, labels, self, false) {
+                *color = next;
+            }
+            return;
+        }
+        let trigger = ui
+            .horizontal(|ui| {
+                let height = ui.spacing().interact_size.y;
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(height * 1.65, height), Sense::click());
+                swatch(ui, rect.shrink(2.0), *color);
+                let response = response
+                    .accessible_name(labels.value)
+                    .on_hover_text(labels.value);
+                if self.mode == Mode::CompactInput {
+                    let format = ui
+                        .data(|data| data.get_temp(id.with("selected-format")))
+                        .filter(|format| self.formats.contains(format))
+                        .or_else(|| self.formats.first().copied())
+                        .unwrap_or(Format::Hex);
+                    let mut text = ui
+                        .data(|data| data.get_temp::<String>(id.with("edit")))
+                        .unwrap_or_else(|| format.encode(*color, self.allow_alpha));
+                    let width = (ui.available_width() - 12.0).clamp(35.0, 152.0);
+                    let field = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut text)
+                                .id(id.with("compact-value"))
+                                .char_limit(96)
+                                .desired_width(width),
+                        )
+                        .accessible_name(labels.value);
+                    if field.changed()
+                        && let Some(mut edited) = parse(&text)
+                    {
+                        if !self.allow_alpha {
+                            edited[3] = 255;
+                        }
+                        *color = edited;
+                    }
+                    let editing = field.has_focus();
+                    ui.data_mut(|data| {
+                        if editing {
+                            data.insert_temp(id.with("edit"), text);
+                        } else {
+                            data.remove::<String>(id.with("edit"));
+                        }
+                    });
+                } else {
+                    ui.add(egui::Label::new(hex(*color, self.allow_alpha)).truncate());
+                }
+                response
+            })
+            .inner;
+        if let Some(next) = picker_popup(ui, &trigger, id, *color, labels, self) {
+            *color = next;
+        }
+    }
+}
 
 /// Attach a picker to any clickable response. Returns a color when Apply is clicked.
 /// Recent colors are shared by all pickers in this egui context for its lifetime.
@@ -123,28 +283,42 @@ pub fn popup_with_formats(
     formats: &[Format],
 ) -> Option<[u8; 4]> {
     let id = anchor.id.with("orange-color-picker");
-    if !anchor.clicked() && !Popup::is_id_open(&anchor.ctx, id) {
+    picker_popup(
+        parent,
+        anchor,
+        id,
+        current,
+        labels,
+        ColorPickerConfig {
+            allow_alpha: show_alpha,
+            formats,
+            ..Default::default()
+        },
+    )
+}
+
+fn picker_popup(
+    parent: &Ui,
+    anchor: &Response,
+    id: Id,
+    current: [u8; 4],
+    labels: Labels<'_>,
+    config: ColorPickerConfig<'_>,
+) -> Option<[u8; 4]> {
+    if !anchor.clicked() && !overlay::is_open(&anchor.ctx, id) {
         return None;
     }
-    let current = if show_alpha {
-        current
-    } else {
-        [current[0], current[1], current[2], 255]
-    };
-    if anchor.clicked() {
-        anchor
-            .ctx
-            .data_mut(|data| data.insert_temp(id, Some(Draft::new(current, show_alpha))));
+    let mut current = current;
+    if !config.allow_alpha {
+        current[3] = 255;
     }
-    let mut applied = None;
-    Popup::from_toggle_button_response(anchor)
-        .id(id)
-        .frame(super::popup_frame(parent))
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            applied = inline_with_formats(ui, id, current, show_alpha, labels, formats);
-        });
-    applied
+    if anchor.clicked() {
+        anchor.ctx.data_mut(|data| reset(data, id));
+    }
+    overlay::show(parent, anchor, id, None, |ui| {
+        picker_body(ui, id, current, labels, config, true)
+    })
+    .and_then(|popup| popup.inner)
 }
 
 /// Discards uncommitted changes in an inline color picker.
@@ -172,7 +346,31 @@ pub fn inline_with_formats(
     labels: Labels<'_>,
     formats: &[Format],
 ) -> Option<[u8; 4]> {
-    let recent_id = Id::unique("orange-recent-colors");
+    picker_body(
+        ui,
+        id,
+        current,
+        labels,
+        ColorPickerConfig {
+            allow_alpha: show_alpha,
+            formats,
+            ..Default::default()
+        },
+        true,
+    )
+}
+
+fn picker_body(
+    ui: &mut Ui,
+    id: Id,
+    current: [u8; 4],
+    labels: Labels<'_>,
+    config: ColorPickerConfig<'_>,
+    close_on_action: bool,
+) -> Option<[u8; 4]> {
+    let show_alpha = config.allow_alpha;
+    let formats = config.formats;
+    let recent_id = Id::unique(RECENTS);
     let theme = super::Theme::of(ui);
     let mut applied = None;
     let mut draft = ui
@@ -197,7 +395,16 @@ pub fn inline_with_formats(
         draft.color[3] = 255;
         draft.refresh_text(false);
     }
-    let width = (ui.ctx().content_rect().width() - 28.0).clamp(176.0, 280.0);
+    if !config.show_actions && draft.color != current {
+        draft.set_color(current);
+        draft.refresh_text(show_alpha);
+    }
+    let available = if config.mode == Mode::Inline {
+        ui.available_width()
+    } else {
+        ui.ctx().content_rect().width() - 28.0
+    };
+    let width = available.clamp(136.0, 280.0);
     let track = 18.0;
     let gap = super::SPACE_MEDIUM;
     let bars = if show_alpha { 2.0 } else { 1.0 };
@@ -208,48 +415,58 @@ pub fn inline_with_formats(
     ui.add_space(super::SPACE_SMALL);
     ui.horizontal(|ui| {
         let area = target(ui, sizes, labels.saturation_value);
-        let hue = target(ui, vec2(track, sizes.y), labels.hue);
+        let wheel = config.shape == PickerShape::Wheel;
+        let tone = target(
+            ui,
+            vec2(track, sizes.y),
+            if wheel {
+                labels.saturation_value
+            } else {
+                labels.hue
+            },
+        );
         let alpha = show_alpha.then(|| target(ui, vec2(track, sizes.y), labels.channels[3]));
-        if let Some(at) = pointer(&area) {
-            draft.hsv.s = at.x;
-            draft.hsv.v = 1.0 - at.y;
+        let field = if config.shape != PickerShape::Triangle {
+            Rect::from_center_size(
+                area.rect.center(),
+                Vec2::splat(area.rect.width().min(area.rect.height())),
+            )
+        } else {
+            area.rect
+        };
+        if let Some(pos) = area.interact_pointer_pos() {
+            let at = ((pos - field.min) / field.size()).clamp(Vec2::ZERO, Vec2::splat(1.0));
+            config.shape.update(&mut draft.hsv, at);
             draft.sample_rgb();
         }
-        if let Some(at) = pointer(&hue) {
-            draft.hsv.h = at.y;
+        if let Some(at) = pointer(&tone) {
+            if wheel {
+                draft.hsv.v = 1.0 - at.y;
+            } else {
+                draft.hsv.h = at.y;
+            }
             draft.sample_rgb();
         }
         if let Some(at) = alpha.as_ref().and_then(pointer) {
             draft.color[3] = linear_u8_from_linear_f32(1.0 - at.y);
         }
-        let h = draft.hsv.h;
-        gradient(ui, area.rect, 8, |x, y| {
-            HsvaGamma {
-                h,
-                s: x,
-                v: 1.0 - y,
-                a: 1.0,
-            }
-            .into()
+        let hsv = draft.hsv;
+        config.shape.paint(ui, field, hsv);
+        gradient(ui, tone.rect, 24, |_, y| {
+            let (h, s, v) = if wheel {
+                (hsv.h, hsv.s, 1.0 - y)
+            } else {
+                (y, 1.0, 1.0)
+            };
+            picker_color(h, s, v)
         });
-        gradient(ui, hue.rect, 24, |_, y| {
-            HsvaGamma {
-                h: y,
-                s: 1.0,
-                v: 1.0,
-                a: 1.0,
-            }
-            .into()
-        });
-        let marker = area
-            .rect
-            .shrink(4.5)
-            .clamp(area.rect.lerp_inside(vec2(draft.hsv.s, 1.0 - draft.hsv.v)));
+        let mark = config.shape.marker(hsv);
+        let marker = field.shrink(4.5).clamp(field.lerp_inside(mark));
         ui.painter()
             .circle_stroke(marker, 4.5, Stroke::new(2.5, Color32::BLACK));
         ui.painter()
             .circle_stroke(marker, 4.5, Stroke::new(1.0, Color32::WHITE));
-        bar_mark(ui, hue.rect, draft.hsv.h);
+        bar_mark(ui, tone.rect, if wheel { 1.0 - hsv.v } else { hsv.h });
         if let Some(alpha) = alpha {
             checkers(ui, alpha.rect, theme);
             let [r, g, b, _] = draft.color;
@@ -259,25 +476,47 @@ pub fn inline_with_formats(
             bar_mark(ui, alpha.rect, 1.0 - f32::from(draft.color[3]) / 255.0);
         }
     });
+    if let Some(tool) = config.eyedropper
+        && let Some(mut color) = eyedropper(ui, id, tool)
+    {
+        if !show_alpha {
+            color[3] = 255;
+        }
+        draft.set_color(color);
+    }
     if draft.color != old {
         draft.refresh_text(show_alpha);
     }
     ui.add_space(super::SPACE_SMALL);
     let format = draft.format;
-    let label = ui
-        .horizontal_wrapped(|ui| {
-            let label = ui.strong(labels.value);
-
-            super::segmented(
+    let format_picker = ui
+        .push_id(id.with("format"), |ui| {
+            let chevron = egui::Atom::paint(Vec2::splat(12.0), |ui, args| {
+                super::paint_chevron(ui, args.rect.center(), 0.0, args.fallback_text_color);
+            });
+            super::outline_button(
                 ui,
                 super::Surface::Dialog,
-                &label,
-                &mut draft.format,
-                &choices,
-            );
-            label
+                true,
+                egui::Button::new((format.label(show_alpha), chevron)),
+            )
+            .accessible_name(labels.value)
         })
         .inner;
+    overlay::show(
+        ui,
+        &format_picker,
+        id.with("format-popup"),
+        Some(96.0),
+        |ui| {
+            for (mode, name) in choices {
+                if ui.selectable_label(draft.format == mode, name).clicked() {
+                    draft.format = mode;
+                    overlay::close(ui, MenuCloseBehavior::CloseSelf);
+                }
+            }
+        },
+    );
     if draft.format != format {
         draft.refresh_text(show_alpha);
     }
@@ -330,7 +569,12 @@ pub fn inline_with_formats(
                 .desired_width(f32::INFINITY)
                 .font(egui::TextStyle::Monospace),
         )
-        .labelled_by(label.id);
+        .labelled_by(format_picker.id)
+        .accessible_name(format!(
+            "{} ({})",
+            labels.value,
+            draft.format.label(show_alpha)
+        ));
     super::paint_input_focus(ui, &response, radius);
     if response.changed() {
         let color = parse(&draft.text);
@@ -348,34 +592,48 @@ pub fn inline_with_formats(
     if draft.invalid {
         ui.colored_label(theme.danger, labels.invalid_value);
     }
-    let recent = ui
-        .data_mut(|data| data.get_temp::<Vec<[u8; 4]>>(recent_id))
-        .unwrap_or_default();
-    if !recent.is_empty() {
-        ui.label(labels.recent);
+    if let Some(favorites) = config.favorites {
+        let favorites_id = Id::unique(FAVORITES);
+        let mut colors = ui
+            .data(|data| data.get_temp::<Vec<[u8; 4]>>(favorites_id))
+            .unwrap_or_default();
+        let current_favorite = colors.contains(&draft.color);
         ui.horizontal_wrapped(|ui| {
-            for color in recent {
-                let color = if show_alpha {
-                    color
+            ui.strong(favorites.heading);
+            if ui
+                .add_enabled(
+                    !draft.invalid,
+                    egui::Button::new(if current_favorite {
+                        favorites.remove
+                    } else {
+                        favorites.add
+                    }),
+                )
+                .clicked()
+            {
+                if current_favorite {
+                    colors.retain(|color| *color != draft.color);
                 } else {
-                    [color[0], color[1], color[2], 255]
-                };
-                let response = ui
-                    .add(egui::Button::new("").min_size(vec2(18.0, 18.0)))
-                    .on_hover_text(hex(color, show_alpha));
-                swatch(ui, response.rect.shrink(2.0), color);
-                if response.clicked() {
-                    draft.set_color(color);
-                    draft.refresh_text(show_alpha);
+                    colors.insert(0, draft.color);
+                    colors.truncate(16);
                 }
+                ui.data_mut(|data| data.insert_temp(favorites_id, colors.clone()));
             }
         });
+        color_history(ui, &colors, &mut draft, show_alpha);
     }
-    ui.add_space(super::SPACE_SMALL);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), ui.spacing().interact_size.y),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
+    if config.show_recents {
+        let recent = ui
+            .data(|data| data.get_temp::<Vec<[u8; 4]>>(recent_id))
+            .unwrap_or_default();
+        if !recent.is_empty() {
+            ui.label(labels.recent);
+            color_history(ui, &recent, &mut draft, show_alpha);
+        }
+    }
+    if config.show_actions {
+        ui.add_space(super::SPACE_SMALL);
+        ui.horizontal_wrapped(|ui| {
             if super::button(
                 ui,
                 super::Surface::Dialog,
@@ -386,30 +644,65 @@ pub fn inline_with_formats(
             .clicked()
             {
                 applied = Some(draft.color);
-                ui.data_mut(|data| {
-                    let mut colors = data.get_temp::<Vec<[u8; 4]>>(recent_id).unwrap_or_default();
-                    colors.retain(|color| *color != draft.color);
-                    colors.insert(0, draft.color);
-                    colors.truncate(8);
-                    data.insert_temp(recent_id, colors);
-                });
-                ui.close();
+                if close_on_action {
+                    ui.close();
+                }
             }
             if super::button(
                 ui,
                 super::Surface::Dialog,
                 super::Action::Tertiary,
                 true,
-                egui::Button::new(labels.cancel).min_size(vec2(76.0, 0.0)),
+                egui::Button::new(labels.cancel),
             )
             .clicked()
             {
-                ui.close();
+                let format = draft.format;
+                draft = Draft::new(current, show_alpha);
+                draft.format = format;
+                draft.refresh_text(show_alpha);
+                if close_on_action {
+                    ui.close();
+                }
             }
-        },
-    );
-    ui.data_mut(|data| *data.get_temp_mut_or_default::<Option<Draft>>(id) = Some(draft));
+        });
+    } else if !draft.invalid && draft.color != current {
+        applied = Some(draft.color);
+    }
+    if config.show_recents
+        && let Some(color) = applied
+    {
+        ui.data_mut(|data| {
+            let colors = data.get_temp_mut_or_default::<Vec<[u8; 4]>>(recent_id);
+            colors.retain(|item| *item != color);
+            colors.insert(0, color);
+            colors.truncate(8);
+        });
+    }
+    ui.data_mut(|data| {
+        data.insert_temp(id.with("selected-format"), draft.format);
+        *data.get_temp_mut_or_default::<Option<Draft>>(id) = Some(draft);
+    });
     applied
+}
+
+fn color_history(ui: &mut Ui, colors: &[[u8; 4]], draft: &mut Draft, alpha: bool) {
+    ui.horizontal_wrapped(|ui| {
+        for &color in colors {
+            let [r, g, b, a] = color;
+            let color = [r, g, b, if alpha { a } else { 255 }];
+            let label = hex(color, alpha);
+            let response = ui
+                .add(egui::Button::new("").min_size(vec2(18.0, 18.0)))
+                .accessible_name(&label)
+                .on_hover_text(label);
+            swatch(ui, response.rect.shrink(2.0), color);
+            if response.clicked() {
+                draft.set_color(color);
+                draft.refresh_text(alpha);
+            }
+        }
+    });
 }
 
 fn hex([r, g, b, a]: [u8; 4], alpha: bool) -> String {
@@ -617,6 +910,173 @@ fn parse_rgb(body: &str) -> Option<[u8; 4]> {
     ])
 }
 
+fn picker_color(h: f32, s: f32, v: f32) -> Color32 {
+    HsvaGamma { h, s, v, a: 1.0 }.into()
+}
+
+impl PickerShape {
+    fn update(self, hsv: &mut HsvaGamma, at: Vec2) {
+        match self {
+            Self::Square => {
+                hsv.s = at.x;
+                hsv.v = 1.0 - at.y;
+            }
+            Self::Triangle => {
+                hsv.v = 1.0 - at.y;
+                if hsv.v > 0.0 {
+                    hsv.s = ((at.x - at.y * 0.5) / hsv.v).clamp(0.0, 1.0);
+                }
+            }
+            Self::Wheel => {
+                let delta = (at - Vec2::splat(0.5)) * 2.0;
+                hsv.s = delta.length().min(1.0);
+                if hsv.s > 0.0 {
+                    hsv.h = (delta.y.atan2(delta.x) / std::f32::consts::TAU).rem_euclid(1.0);
+                }
+            }
+        }
+    }
+
+    fn marker(self, hsv: HsvaGamma) -> Vec2 {
+        match self {
+            Self::Square => vec2(hsv.s, 1.0 - hsv.v),
+            Self::Triangle => vec2(0.5 * (1.0 - hsv.v) + hsv.s * hsv.v, 1.0 - hsv.v),
+            Self::Wheel => {
+                Vec2::splat(0.5) + Vec2::angled(hsv.h * std::f32::consts::TAU) * (hsv.s * 0.5)
+            }
+        }
+    }
+
+    fn paint(self, ui: &Ui, rect: Rect, hsv: HsvaGamma) {
+        match self {
+            Self::Square => gradient(ui, rect, 8, |x, y| picker_color(hsv.h, x, 1.0 - y)),
+            Self::Triangle => {
+                // Barycentric weights correspond to white, fully saturated hue, and black.
+                let mut mesh = Mesh::default();
+                for (pos, color) in [
+                    (rect.left_top(), Color32::WHITE),
+                    (rect.right_top(), picker_color(hsv.h, 1.0, 1.0)),
+                    (rect.center_bottom(), Color32::BLACK),
+                ] {
+                    mesh.vertices.push(Vertex {
+                        pos,
+                        uv: WHITE_UV,
+                        color,
+                    });
+                }
+                mesh.add_triangle(0, 1, 2);
+                ui.painter().add(mesh);
+            }
+            Self::Wheel => {
+                const SEGMENTS: u16 = 72;
+                let mut mesh = Mesh::default();
+                mesh.vertices.push(Vertex {
+                    pos: rect.center(),
+                    uv: WHITE_UV,
+                    color: picker_color(0.0, 0.0, hsv.v),
+                });
+                for index in 0..=SEGMENTS {
+                    let h = f32::from(index) / f32::from(SEGMENTS);
+                    let delta = Vec2::angled(h * std::f32::consts::TAU) * (rect.width() * 0.5);
+                    mesh.vertices.push(Vertex {
+                        pos: rect.center() + delta,
+                        uv: WHITE_UV,
+                        color: picker_color(h, 1.0, hsv.v),
+                    });
+                    if index > 0 {
+                        mesh.add_triangle(0, u32::from(index), u32::from(index + 1));
+                    }
+                }
+                ui.painter().add(mesh);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PixelCapture {
+    image: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<egui::ColorImage>>>,
+    texture: Option<egui::TextureHandle>,
+}
+
+fn eyedropper(ui: &mut Ui, id: Id, labels: EyedropperLabels<'_>) -> Option<[u8; 4]> {
+    let id = id.with("eyedropper");
+    let trigger = ui.button(labels.trigger);
+    if trigger.clicked() && !overlay::is_open(ui.ctx(), id) {
+        let image = std::sync::Arc::new(std::sync::OnceLock::new());
+        let reply = image.clone();
+        let ctx = ui.ctx().clone();
+        ui.ctx().request_screenshot(move |pixels| {
+            let _ = reply.set(pixels);
+            ctx.request_repaint();
+        });
+        ui.data_mut(|data| {
+            data.insert_temp(
+                id,
+                PixelCapture {
+                    image,
+                    texture: None,
+                },
+            )
+        });
+    }
+    let result = overlay::show(ui, &trigger, id, None, |ui| {
+        let mut capture = ui.data(|data| data.get_temp::<PixelCapture>(id))?;
+        let Some(image) = capture.image.get() else {
+            ui.label(labels.loading);
+            return None;
+        };
+        if image.size.contains(&0) {
+            return None;
+        }
+        ui.label(labels.select_pixel);
+        if capture.texture.is_none() {
+            capture.texture = Some(ui.ctx().load_texture(
+                "color-eyedropper",
+                image.clone(),
+                egui::TextureOptions::NEAREST,
+            ));
+            ui.data_mut(|data| data.insert_temp(id, capture.clone()));
+        }
+        let texture = capture.texture.as_ref()?;
+        let bounds = ui.ctx().content_rect().size() * 0.68;
+        let size = texture.size_vec2();
+        let scale = (bounds.x / size.x).min(bounds.y / size.y).min(1.0);
+        let (rect, _) = ui.allocate_exact_size(size * scale, Sense::hover());
+        ui.painter().image(
+            texture.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        let response = ui
+            .interact(rect, id.with("pixels"), Sense::click())
+            .accessible_name(labels.select_pixel)
+            .on_hover_cursor(egui::CursorIcon::Crosshair);
+        let at = pointer(&response).filter(|_| response.clicked())?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the normalized pointer is clamped to the image"
+        )]
+        let point = [
+            ((at.x * size.x) as usize).min(image.size[0] - 1),
+            ((at.y * size.y) as usize).min(image.size[1] - 1),
+        ];
+        let color = image
+            .pixels
+            .get(point[1] * image.size[0] + point[0])?
+            .to_srgba_unmultiplied();
+        overlay::close(ui, MenuCloseBehavior::CloseSelf);
+        Some(color)
+    })
+    .and_then(|response| response.inner);
+    if !overlay::is_open(ui.ctx(), id) {
+        ui.data_mut(|data| data.remove::<PixelCapture>(id));
+    }
+    result
+}
+
 fn target(ui: &mut Ui, size: Vec2, help: &str) -> Response {
     ui.allocate_exact_size(size, Sense::click_and_drag())
         .1
@@ -780,7 +1240,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        assert!(square.width() > square.height());
+        assert!((square.width() - square.height()).abs() < 0.01);
         output.drop_without_applying_deltas();
         let (_, picked, output) = click(square.center());
         assert!(picked.is_none());
@@ -817,6 +1277,17 @@ mod tests {
         assert!(output.platform_output.commands.iter().any(|command| {
             matches!(command, egui::OutputCommand::CopyText(text) if text == pasted)
         }));
+        let format_pos = orange_testkit::ui::text_center(&output.shapes, "Hex").unwrap();
+        output.drop_without_applying_deltas();
+        click(format_pos).2.drop_without_applying_deltas();
+        let (_, _, output) = frame(vec![]);
+        let hsl = orange_testkit::ui::text_center(&output.shapes, "HSL").unwrap();
+        output.drop_without_applying_deltas();
+        click(hsl).2.drop_without_applying_deltas();
+        let (_, _, output) = frame(vec![]);
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape, egui::Shape::Text(text) if text.galley.text().starts_with("hsl")
+        )));
         let apply = output
             .shapes
             .iter()
@@ -833,8 +1304,94 @@ mod tests {
         let picked = picked.unwrap();
         assert_eq!(picked, [16, 155, 224, 0]);
         assert_eq!(
-            ctx.data_mut(|data| data.get_temp::<Vec<[u8; 4]>>(Id::unique("orange-recent-colors"))),
+            ctx.data_mut(|data| data.get_temp::<Vec<[u8; 4]>>(Id::unique(RECENTS))),
             Some(vec![picked])
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn picker_markers_round_trip_each_shape() {
+    for shape in [
+        PickerShape::Square,
+        PickerShape::Triangle,
+        PickerShape::Wheel,
+    ] {
+        let original = HsvaGamma {
+            h: 0.72,
+            s: 0.62,
+            v: 0.44,
+            a: 1.0,
+        };
+        let mut selected = HsvaGamma { s: 0.0, ..original };
+        shape.update(&mut selected, shape.marker(original));
+        assert!((selected.h - original.h).abs() < 1e-6);
+        assert!((selected.s - original.s).abs() < 1e-6);
+        assert!((selected.v - original.v).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn eyedropper_samples_a_captured_viewport_pixel() {
+    use orange_testkit::ui::{click, text_center};
+    let ctx = egui::Context::default();
+    let id = Id::unique("pixel-capture-test");
+    let expected = [41, 131, 229, 255];
+    let frame = |events| {
+        let mut picked = None;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                picked = eyedropper(
+                    ui,
+                    id,
+                    EyedropperLabels {
+                        trigger: "Sample viewport",
+                        loading: "Capturing",
+                        select_pixel: "Choose pixel",
+                    },
+                );
+            },
+        );
+        for viewport in output.viewport_output.values() {
+            for command in &viewport.commands {
+                if let egui::ViewportCommand::Screenshot(callback) = command {
+                    let pixels = egui::ColorImage::filled(
+                        [100, 60],
+                        Color32::from_rgba_unmultiplied(
+                            expected[0],
+                            expected[1],
+                            expected[2],
+                            expected[3],
+                        ),
+                    );
+                    callback.clone().complete(std::sync::Arc::new(pixels));
+                }
+            }
+        }
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        (shapes, picked)
+    };
+    let trigger = text_center(&frame(vec![]).0, "Sample viewport").unwrap();
+    click(trigger, egui::PointerButton::Primary, |events| {
+        frame(events);
+    });
+    frame(vec![]);
+    let center = ctx
+        .read_response(id.with("eyedropper").with("pixels"))
+        .expect("viewport sample image")
+        .rect
+        .center();
+    let mut picked = None;
+    click(center, egui::PointerButton::Primary, |events| {
+        picked = frame(events).1.or(picked);
+    });
+    assert_eq!(picked, Some(expected));
+    assert!(!overlay::is_open(&ctx, id.with("eyedropper")));
 }

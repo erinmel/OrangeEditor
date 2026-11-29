@@ -1,0 +1,221 @@
+use egui::{Button, Direction, Rect, Sense, Ui, pos2, vec2};
+use orange_ui_controls::{UiTokens, drag_feedback, layout};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Item {
+    Open,
+    Save,
+    Undo,
+    Fit,
+    Run,
+}
+
+impl Item {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::Save => "Save",
+            Self::Undo => "Undo",
+            Self::Fit => "Fit",
+            Self::Run => "Run",
+        }
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Run => 2,
+            Self::Save => 1,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Workspace {
+    toolbar_width: f32,
+    areas: [Vec<Item>; 2],
+    active: Option<Item>,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            toolbar_width: 248.0,
+            areas: [
+                vec![Item::Open, Item::Save, Item::Undo, Item::Fit, Item::Run],
+                Vec::new(),
+            ],
+            active: None,
+        }
+    }
+}
+
+impl Workspace {
+    fn move_item(&mut self, item: Item, area: usize, before: Option<Item>) {
+        if before == Some(item) {
+            return;
+        }
+        for items in &mut self.areas {
+            items.retain(|&current| current != item);
+        }
+        let items = &mut self.areas[area];
+        let index = before
+            .and_then(|target| items.iter().position(|&current| current == target))
+            .unwrap_or(items.len());
+        items.insert(index, item);
+    }
+}
+
+pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
+    let id = ui.scope_id().with("example-workspace");
+    let mut workspace = ui
+        .data(|data| data.get_temp::<Workspace>(id))
+        .unwrap_or_default();
+    ui.add(egui::Slider::new(&mut workspace.toolbar_width, 112.0..=400.0).text("Toolbar width"));
+    ui.scope(|ui| {
+        ui.set_width(workspace.toolbar_width.min(ui.available_width()));
+        layout::toolbar(ui, tokens, |ui| toolbar(ui, &mut workspace));
+    });
+    ui.label(workspace.active.map_or("No command selected", Item::label));
+    let reorder = drag_feedback::Reorder::new(id);
+    let mut zones = [Rect::NOTHING; 2];
+    let mut slots = Vec::new();
+    let mut pending_move = None;
+    ui.columns(2, |columns| {
+        for (area, (ui, label)) in columns
+            .iter_mut()
+            .zip(["Toolbar", "Available commands"])
+            .enumerate()
+        {
+            zones[area] = layout::island(tokens, tokens.theme.radii().radius_lg)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.set_min_height(154.0);
+                    ui.strong(label);
+                    for &item in &workspace.areas[area] {
+                        let row = ui.push_id(item, |ui| {
+                            ui.horizontal(|ui| {
+                                let grip = ui.add(Button::new("Drag").sense(Sense::drag()));
+                                reorder.source(&grip, item);
+                                let move_button = ui.button(item.label());
+                                egui::Popup::menu(&move_button).show(|ui| {
+                                    let label = if area == 0 {
+                                        "Remove from toolbar"
+                                    } else {
+                                        "Add to toolbar"
+                                    };
+                                    if ui.button(label).clicked() {
+                                        pending_move = Some((item, 1 - area));
+                                        ui.close();
+                                    }
+                                });
+                            })
+                        });
+                        slots.push((area, item, row.response.rect));
+                    }
+                })
+                .response
+                .rect;
+        }
+    });
+    if let Some((item, pointer)) = reorder.hover::<Item>(ui) {
+        drag_feedback::preview(
+            ui,
+            id.with("preview"),
+            pointer,
+            tokens.theme.radius,
+            item.label(),
+            |_, _, _| {},
+        );
+        if let Some((area, bounds)) = zones
+            .iter()
+            .enumerate()
+            .find(|(_, bounds)| ui.rect_contains_pointer(**bounds))
+        {
+            let before = drag_feedback::insertion(
+                slots
+                    .iter()
+                    .filter_map(|&(region, item, rect)| (region == area).then_some((item, rect))),
+                Direction::TopDown,
+                pointer,
+            );
+            let y = before.map_or(bounds.bottom() - 4.0, |(_, rect)| rect.top());
+            drag_feedback::Marker::CappedLine.paint(
+                ui,
+                id.with(("marker", area)),
+                ui.clip_rect(),
+                Rect::from_min_max(pos2(bounds.left() + 6.0, y), pos2(bounds.right() - 6.0, y)),
+            );
+            if let Some(item) = reorder.release::<Item>(ui, *bounds) {
+                workspace.move_item(*item, area, before.map(|(item, _)| item));
+            }
+        }
+    }
+    if let Some((item, area)) = pending_move {
+        workspace.move_item(item, area, None);
+    }
+    ui.data_mut(|data| data.insert_temp(id, workspace));
+}
+
+fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let size = ui.spacing().interact_size;
+    let gap = ui.spacing().item_spacing.x;
+    let padding = ui.spacing().button_padding.x * 2.0;
+    let items = &workspace.areas[0];
+    let widths = ui.fonts_mut(|fonts| {
+        items
+            .iter()
+            .map(|item| {
+                let title = fonts.layout_no_wrap(
+                    item.label().to_owned(),
+                    font.clone(),
+                    egui::Color32::WHITE,
+                );
+                (title.size().x + padding).max(size.x) + gap
+            })
+            .collect::<Vec<_>>()
+    });
+    let priorities = items
+        .iter()
+        .copied()
+        .map(Item::priority)
+        .collect::<Vec<_>>();
+    let visible = layout::fit_toolbar(ui.available_width(), size.y + gap, &priorities, |show| {
+        widths
+            .iter()
+            .zip(show)
+            .filter_map(|(&width, &show)| show.then_some(width))
+            .sum()
+    });
+    let mut active = None;
+    let mut overflow = Vec::new();
+    for (&item, shown) in items.iter().zip(visible) {
+        if shown {
+            if ui
+                .add_sized(vec2(0.0, size.y), Button::new(item.label()))
+                .clicked()
+            {
+                active = Some(item);
+            }
+        } else {
+            overflow.push(item);
+        }
+    }
+    if !overflow.is_empty() {
+        layout::toolbar_overflow(ui, "More commands", |ui| {
+            for item in overflow {
+                if ui.button(item.label()).clicked() {
+                    active = Some(item);
+                    orange_ui_controls::overlay::close(
+                        ui,
+                        orange_ui_controls::overlay::MenuCloseBehavior::CloseAll,
+                    );
+                }
+            }
+        });
+    }
+    if let Some(item) = active {
+        workspace.active = Some(item);
+    }
+}

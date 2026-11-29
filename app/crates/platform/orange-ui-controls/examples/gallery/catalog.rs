@@ -88,6 +88,11 @@ pub const ENTRIES: &[Entry] = &[
         widget: Widget::Text,
     },
     Entry {
+        id: "3.1.1",
+        title: "Password field",
+        widget: Widget::Password,
+    },
+    Entry {
         id: "3.3.1",
         title: "Color picker",
         widget: Widget::Color,
@@ -116,11 +121,6 @@ pub const ENTRIES: &[Entry] = &[
         id: "1.2.4",
         title: "Danger Note",
         widget: Widget::Note(NoteTone::Danger),
-    },
-    Entry {
-        id: "3.1.1",
-        title: "Password field",
-        widget: Widget::Password,
     },
     Entry {
         id: "3.2.1",
@@ -160,6 +160,7 @@ pub struct Fixture {
     segment: u8,
     checked: bool,
     password: String,
+    masked_password: String,
     revealed: bool,
     activated: bool,
     modal: bool,
@@ -175,15 +176,22 @@ pub struct Fixture {
     pan: f32,
     phase: f32,
     hold: f32,
-    styled: [u16; 3],
+    styled: [u16; 5],
     reset: f32,
     tab: u8,
     text: String,
     email: String,
+    stepper: f64,
+    recorder: orange_ui_controls::fields::KeybindRecorder,
+    shortcut: Option<egui::KeyboardShortcut>,
+    track_showcase: [f32; 3],
     areas: [String; 3],
     segment_examples: [u8; 4],
     color: [u8; 4],
+    opaque_color: [u8; 4],
+    picker_shape: orange_ui_controls::color_picker::PickerShape,
     picked: Option<(String, String)>,
+    files: Vec<std::path::PathBuf>,
 }
 
 impl Fixture {
@@ -199,10 +207,13 @@ impl Fixture {
             knob: 35.0,
             trim: -4.0,
             phase: 350.0,
+            stepper: 12.0,
+            track_showcase: [-0.32, 0.82, 0.54],
             hold: 150.0,
-            styled: [50, 25, 75],
+            styled: [50, 25, 75, 50, 75],
             reset: 4.0,
             color: [225, 134, 82, 255],
+            opaque_color: [225, 134, 82, 255],
             ..Self::default()
         }
     }
@@ -286,53 +297,52 @@ fn render(
             )
         }
         Widget::Text => {
+            use orange_ui_controls::fields::{TextField, Validation, numeric_stepper};
             let label = ui.label("Name");
             let id = ui.scope_id().with("name");
-            orange_ui_controls::text_field(
-                ui,
-                Surface::Card,
-                id,
-                &mut fixture.text,
-                "Project name",
-            )
+            TextField {
+                placeholder: "Project name",
+                clear_label: Some("Clear project name"),
+                char_limit: Some(64),
+                counter_label: Some("characters"),
+                ..Default::default()
+            }
+            .show(ui, id, &mut fixture.text)
             .labelled_by(label.id);
-            let label = ui
-                .horizontal(|ui| {
-                    #[cfg(feature = "icons")]
-                    {
-                        let (slot, _) =
-                            ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-                        orange_ui_controls::icons::draw_centered_icon(
-                            ui,
-                            slot,
-                            orange_ui_controls::icons::UiIcon::Material('\u{e0be}'),
-                            tokens.theme.text_muted,
-                        );
-                    }
-                    ui.label("Contact email")
-                })
-                .inner;
-            orange_ui_controls::text_field(
-                ui,
-                Surface::Card,
-                id.with("email"),
-                &mut fixture.email,
-                "name@example.com",
-            )
-            .labelled_by(label.id);
-            if !fixture.email.is_empty()
+            let label = ui.label("Contact email");
+            let invalid = !fixture.email.is_empty()
                 && !fixture.email.split_once('@').is_some_and(|(name, domain)| {
                     !name.is_empty()
                         && domain.contains('.')
                         && !domain.ends_with('.')
                         && !fixture.email.contains(char::is_whitespace)
-                })
-            {
-                ui.colored_label(
-                    tokens.theme.danger,
-                    "Enter an address like name@example.com.",
-                );
+                });
+            TextField {
+                placeholder: "name@example.com",
+                leading: Some(super::advanced::Glyph::Edit.atom()),
+                validation: if invalid {
+                    Validation::Error("Enter an address like name@example.com.")
+                } else {
+                    Validation::Default
+                },
+                ..Default::default()
             }
+            .show(ui, id.with("email"), &mut fixture.email)
+            .labelled_by(label.id);
+            numeric_stepper(
+                ui,
+                &mut fixture.stepper,
+                0.0..=120.0,
+                1.0,
+                "Count",
+                ["Decrease count", "Increase count"],
+            );
+            fixture.recorder.show(
+                ui,
+                &mut fixture.shortcut,
+                "Record shortcut",
+                "Press a shortcut, then Enter",
+            );
             for (index, (name, options)) in [
                 ("Vertical resize", egui::Vec2b::new(false, true)),
                 ("Horizontal resize", egui::Vec2b::new(true, false)),
@@ -372,29 +382,74 @@ fn render(
             return None;
         }
         Widget::Color => {
-            use orange_ui_controls::color_picker::{Labels, popup, swatch};
-            let response = ui.button("Edit color");
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 22.0), egui::Sense::hover());
-            swatch(ui, rect, fixture.color);
-            if let Some(color) = popup(
+            use orange_ui_controls::color_picker::{
+                ColorPickerConfig, EyedropperLabels, FavoriteLabels, Labels, Mode, PickerShape,
+            };
+            let shape = ui.label("Picker shape");
+            pill_segmented(
                 ui,
-                &response,
-                fixture.color,
-                true,
-                Labels {
-                    channels: ["Red", "Green", "Blue", "Alpha"],
-                    hue: "Hue",
-                    saturation_value: "Saturation and value",
-                    recent: "Recent colors",
-                    value: "Hex color",
-                    invalid_value: "Enter a valid hex color",
-                    apply: "Apply",
-                    cancel: "Cancel",
-                },
-            ) {
-                fixture.color = color;
-            }
-            response
+                tokens,
+                &shape,
+                &mut fixture.picker_shape,
+                &[
+                    (PickerShape::Square, "Square"),
+                    (PickerShape::Triangle, "Triangle"),
+                    (PickerShape::Wheel, "Wheel"),
+                ],
+            );
+            let eyedropper = Some(EyedropperLabels {
+                trigger: "Eyedropper",
+                loading: "Capturing this window…",
+                select_pixel: "Choose a pixel from this window",
+            });
+            let labels = Labels {
+                channels: ["Red", "Green", "Blue", "Alpha"],
+                hue: "Hue",
+                saturation_value: "Saturation and value",
+                recent: "Recent colors",
+                value: "Color value",
+                invalid_value: "Enter a valid Hex, RGB, HSL, or CMYK value.",
+                apply: "Apply",
+                cancel: "Cancel",
+            };
+            let color = ui
+                .push_id("inline-color", |ui| {
+                    ui.weak("Inline · live");
+                    ColorPickerConfig {
+                        mode: Mode::Inline,
+                        shape: fixture.picker_shape,
+                        eyedropper,
+                        show_actions: false,
+                        show_recents: false,
+                        ..Default::default()
+                    }
+                    .show(ui, ui.scope_id(), &mut fixture.color, labels);
+                })
+                .response;
+            ui.push_id("popup-color", |ui| {
+                ui.weak("Swatch popover · Apply / Cancel");
+                ColorPickerConfig {
+                    shape: fixture.picker_shape,
+                    eyedropper,
+                    favorites: Some(FavoriteLabels {
+                        heading: "Favorites",
+                        add: "Add favorite",
+                        remove: "Remove favorite",
+                    }),
+                    ..Default::default()
+                }
+                .show(ui, ui.scope_id(), &mut fixture.color, labels);
+            });
+            ui.push_id("compact-color", |ui| {
+                ui.weak("Compact · opaque");
+                ColorPickerConfig {
+                    mode: Mode::CompactInput,
+                    allow_alpha: false,
+                    ..Default::default()
+                }
+                .show(ui, ui.scope_id(), &mut fixture.opaque_color, labels);
+            });
+            color
         }
         Widget::Card => {
             components::card(ui, tokens, |ui| {
@@ -457,13 +512,23 @@ fn render(
                     continue;
                 }
                 let label = ui.label(name);
-                pill_segmented(
-                    ui,
-                    tokens,
-                    &label,
-                    &mut fixture.segment_examples[index],
-                    options,
-                );
+                if index % 2 == 0 {
+                    pill_segmented(
+                        ui,
+                        tokens,
+                        &label,
+                        &mut fixture.segment_examples[index],
+                        options,
+                    );
+                } else {
+                    orange_ui_controls::segmented(
+                        ui,
+                        Surface::Card,
+                        &label,
+                        &mut fixture.segment_examples[index],
+                        options,
+                    );
+                }
             }
             return None;
         }
@@ -472,7 +537,7 @@ fn render(
         }
         Widget::Password => {
             let label = ui.label("Password");
-            components::password(
+            let response = components::password(
                 ui,
                 tokens,
                 &mut fixture.password,
@@ -484,106 +549,75 @@ fn render(
                 },
                 error.then_some("Enter a password"),
             )
-            .labelled_by(label.id)
+            .labelled_by(label.id);
+            if !error {
+                ui.label("Always private");
+                components::password_with_reveal(
+                    ui,
+                    tokens,
+                    &mut fixture.masked_password,
+                    None,
+                    PasswordLabels {
+                        field: "Always private",
+                        reveal: "",
+                        hide: "",
+                    },
+                    None,
+                );
+            }
+            response
         }
+        Widget::Files if !error => components::file_drop_list(
+            ui,
+            &mut fixture.files,
+            components::FileDropLabels {
+                prompt: "Drop files here or browse",
+                browse: "Browse for files",
+                remove: "Remove",
+            },
+            || rfd::FileDialog::new().pick_files(),
+            |ui, path| {
+                ui.weak(path.extension().unwrap_or_default().to_string_lossy());
+            },
+        ),
         Widget::File | Widget::Files | Widget::Folder => {
-            let (name, display, full) = match widget {
-                Widget::File => (
-                    "Browse for a file",
-                    "rehearsal.wav",
-                    "C:/Projects/Audio/rehearsal.wav",
-                ),
-                Widget::Files => (
-                    "Browse for files",
-                    "rehearsal.wav\nvoice.wav\nbackground.wav",
-                    "rehearsal.wav\nvoice.wav\nbackground.wav",
-                ),
-                _ => (
-                    "Browse for a folder",
-                    "C:/Projects/Audio/Archive",
-                    "C:/Projects/Audio/Archive",
-                ),
+            let (name, initial) = match widget {
+                Widget::File => ("Browse for a file", "C:/Projects/Audio/rehearsal.wav"),
+                Widget::Files => ("Browse for files", ""),
+                _ => ("Browse for a folder", "C:/Projects/Audio/Archive"),
             };
-            let group = ui.scope(|ui| {
-                if matches!(widget, Widget::Files) && !error {
-                    ui.weak("Drop files here or browse");
-                }
-                let (display, full) = fixture
-                    .picked
-                    .as_ref()
-                    .map_or((display, full), |(display, full)| {
-                        (display.as_str(), full.as_str())
-                    });
-                if !error && matches!(widget, Widget::File | Widget::Folder) {
-                    let result = ui.horizontal_wrapped(|ui| {
-                        let response = ui.button((
-                            super::advanced::Glyph::Browse.atom(),
-                            if matches!(widget, Widget::Folder) {
-                                "Choose folder"
-                            } else {
-                                "Choose file"
-                            },
-                        ));
-                        ui.add(Label::new(display).wrap()).on_hover_text(full);
-                        response
-                    });
-                    return result.inner;
-                }
-                PathPicker {
-                    name,
-                    display,
-                    full_selection: full,
-                    error: error.then_some("Selection unavailable"),
-                }
-                .show(ui, tokens)
-            });
-            let response = group.inner;
-            let paths = if response.clicked() {
+            let (display, full) = fixture
+                .picked
+                .as_ref()
+                .map_or((initial, initial), |(display, full)| {
+                    (display.as_str(), full.as_str())
+                });
+            let response = PathPicker {
+                name,
+                display,
+                full_selection: full,
+                error: error.then_some("Selection unavailable"),
+            }
+            .show(ui, tokens);
+            if response.clicked() {
                 let dialog = rfd::FileDialog::new().set_title(name);
-                match widget {
-                    Widget::File => dialog.pick_file().map(|path| vec![path]),
-                    Widget::Files => dialog.pick_files(),
-                    _ => dialog.pick_folder().map(|path| vec![path]),
-                }
-            } else if matches!(widget, Widget::Files)
-                && !error
-                && ui.rect_contains_pointer(group.response.rect)
-            {
-                ui.input(|input| {
-                    let paths: Vec<_> = input
-                        .raw
-                        .dropped_files
-                        .iter()
-                        .filter_map(|file| {
-                            let path = file.path();
-                            (!path.as_os_str().is_empty()).then(|| path.to_path_buf())
-                        })
-                        .collect();
-                    (!paths.is_empty()).then_some(paths)
-                })
-            } else {
-                None
-            };
-            if let Some(paths) = paths {
-                let full = paths
-                    .iter()
-                    .map(|path| path.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let display = if matches!(widget, Widget::Folder) {
-                    full.clone()
+                let path = if matches!(widget, Widget::Folder) {
+                    dialog.pick_folder()
                 } else {
-                    paths
-                        .iter()
-                        .map(|path| {
-                            path.file_name()
-                                .unwrap_or(path.as_os_str())
-                                .to_string_lossy()
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
+                    dialog.pick_file()
                 };
-                fixture.picked = Some((display, full));
+                if let Some(path) = path {
+                    let full = path.to_string_lossy().into_owned();
+                    let display = if matches!(widget, Widget::Folder) {
+                        full.clone()
+                    } else {
+                        path.file_name()
+                            .unwrap_or(path.as_os_str())
+                            .to_string_lossy()
+                            .into_owned()
+                    };
+                    fixture.picked = Some((display, full));
+                }
             }
             response
         }
@@ -678,10 +712,15 @@ fn render(
 
 fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
     ui.horizontal_wrapped(|ui| {
+        button_with(
+            ui,
+            Surface::Card,
+            ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Primary).loading(true),
+            Button::new("Loading"),
+        );
         for (label, action) in [
             ("Primary", Action::Primary),
             ("Secondary", Action::Secondary),
-            ("Outline", Action::Outline),
             ("Tertiary", Action::Tertiary),
             ("Destructive", Action::Destructive),
             ("Menu", Action::Menu),
@@ -707,23 +746,35 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
             Button::new("Disabled"),
         );
     });
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        for (label, style, geometry) in [
-            ("Solid", ButtonStyle::Solid, ButtonGeometry::ROUNDED),
-            ("Pill", ButtonStyle::Outline, ButtonGeometry::PILL),
-            ("Ghost", ButtonStyle::Ghost, ButtonGeometry::NO_BORDER),
-            ("Square", ButtonStyle::Subtle, ButtonGeometry::SQUARE),
-            ("Compact", ButtonStyle::Outline, ButtonGeometry::COMPACT),
-        ] {
-            button_with(
-                ui,
-                Surface::Card,
-                ButtonSpec::new(style, ButtonTone::Neutral).geometry(geometry),
-                Button::new(label),
-            );
-        }
-    });
+    for (label, tone) in [
+        ("Primary", ButtonTone::Primary),
+        ("Secondary", ButtonTone::Secondary),
+        ("Tertiary", ButtonTone::Tertiary),
+        ("Cancel", ButtonTone::Cancel),
+        ("Menu", ButtonTone::Menu),
+        ("Info", ButtonTone::Info),
+        ("Success", ButtonTone::Success),
+        ("Warning", ButtonTone::Warning),
+        ("Destructive", ButtonTone::Danger),
+    ] {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(label);
+            for (name, style, geometry) in [
+                ("Solid", ButtonStyle::Solid, ButtonGeometry::ROUNDED),
+                ("Outline", ButtonStyle::Outline, ButtonGeometry::PILL),
+                ("Ghost", ButtonStyle::Ghost, ButtonGeometry::SQUARE),
+                ("Tonal", ButtonStyle::Tonal, ButtonGeometry::COMPACT),
+                ("Link", ButtonStyle::Link, ButtonGeometry::NO_BORDER),
+            ] {
+                button_with(
+                    ui,
+                    Surface::Card,
+                    ButtonSpec::new(style, tone).geometry(geometry),
+                    Button::new(name),
+                );
+            }
+        });
+    }
 }
 
 fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
@@ -892,6 +943,8 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
         ("Pill · Capsule", NotchStyle::Pill, ThumbStyle::Capsule),
         ("Tick · Bar", NotchStyle::Tick, ThumbStyle::Bar),
         ("Dot · Round", NotchStyle::Dot, ThumbStyle::Round),
+        ("Diamond", NotchStyle::Tick, ThumbStyle::Diamond),
+        ("Tick thumb", NotchStyle::Dot, ThumbStyle::Tick),
     ]
     .into_iter()
     .enumerate()
@@ -907,6 +960,37 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
                 StepLabels::Values,
             )
             .labelled_by(label.id)
+        });
+    }
+    for (index, (label, track, range)) in [
+        (
+            "Bipolar",
+            orange_ui_controls::TrackStyle::BipolarCenter,
+            -1.0..=1.0,
+        ),
+        (
+            "Audio",
+            orange_ui_controls::TrackStyle::AudioGradient,
+            0.0..=1.0,
+        ),
+        (
+            "Percentage",
+            orange_ui_controls::TrackStyle::Percentage,
+            0.0..=1.0,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = ui.label(label);
+        track.scope(ui, |ui| {
+            orange_ui_controls::continuous_slider(
+                ui,
+                Surface::Card,
+                &mut fixture.track_showcase[index],
+                range,
+            )
+            .labelled_by(label.id);
         });
     }
     // Dials name themselves, so a card can place them without a label row.

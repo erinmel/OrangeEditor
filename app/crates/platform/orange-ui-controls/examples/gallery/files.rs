@@ -11,9 +11,12 @@ use super::{
 };
 use egui::Ui;
 use orange_ui_controls::{
-    Divider, UiTokens, components, navigation,
+    UiTokens, components, navigation,
     patterns::{self, CheckState},
-    waveform::{Waveform, WaveformPeak, waveform_envelope},
+    waveform::{
+        AudioTransport, AudioTransportEvent, AudioTransportLabels, Waveform, WaveformBand,
+        waveform_bands,
+    },
 };
 
 fn playback_gain(db: f32) -> f32 {
@@ -36,28 +39,56 @@ struct Clip {
     name: String,
     metadata: String,
     seconds: f32,
-    waveform: Vec<WaveformPeak>,
-    playback: Option<(Arc<[f32]>, u32)>,
+    waveform: Vec<WaveformBand>,
+    audio: Arc<[f32]>,
+    rate: u32,
 }
 
 impl Clip {
     fn fixture() -> Self {
-        Self {
-            name: "rehearsal.wav".into(),
-            metadata: "24-bit · 48 kHz · 01:42 · Example".into(),
-            seconds: 102.0,
-            playback: None,
-            waveform: waveform_envelope(
-                &(0..480u16)
-                    .map(|i| {
-                        let t = f32::from(i);
-                        let envelope = (t * 0.025).sin().abs() * (0.8 + 0.2 * (t * 0.43).sin());
-                        envelope * (t * 1.49).sin()
-                    })
-                    .collect::<Vec<_>>(),
-                480,
-            ),
+        let rate = 16_000_u32;
+        let hits = [
+            (0, 0.82, 78.0),
+            (5600, 0.35, 190.0),
+            (12_000, 0.64, 152.0),
+            (20_200, 0.44, 104.0),
+            (24_000, 0.79, 68.0),
+            (29_500, 0.27, 230.0),
+            (36_900, 0.66, 130.0),
+            (47_600, 0.53, 88.0),
+            (53_000, 0.40, 222.0),
+        ];
+        let mut frames = vec![0.0; 64_000];
+        let mut noise = 314_159_u32;
+        for (start, gain, pitch) in hits {
+            for (index, frame) in frames[start..][..4800].iter_mut().enumerate() {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let t = index as f32 / rate as f32;
+                let noise_sample = f32::from((noise >> 24) as u8) / 127.5 - 1.0;
+                let decay = (-t * (14.0 + pitch * 0.04)).exp();
+                let phase = t * pitch * (1.0 + 0.45 * (-17.0 * t).exp()) * std::f32::consts::TAU;
+                *frame += gain * decay * (0.72 * phase.sin() + 0.28 * noise_sample);
+            }
         }
+        Self {
+            name: "Percussion preview".into(),
+            metadata: "16 kHz · 00:04 · Generated PCM".into(),
+            seconds: 4.0,
+            waveform: waveform_bands(&frames, 2048),
+            audio: frames.into(),
+            rate,
+        }
+    }
+
+    fn detail_at(&self, position: f32, window_ms: u32) -> (&[f32], usize) {
+        let length =
+            (u64::from(self.rate) * u64::from(window_ms) / 1_000).clamp(2, 16_384) as usize;
+        let length = length.min(self.audio.len());
+        let center = (position.clamp(0.0, 1.0) * self.audio.len() as f32).round() as usize;
+        let start = center
+            .saturating_sub(length / 2)
+            .min(self.audio.len() - length);
+        (&self.audio[start..start + length], start)
     }
 
     fn read(path: &Path) -> Result<Self, String> {
@@ -68,18 +99,14 @@ impl Clip {
             return Err("The WAV has no audio samples.".into());
         }
         let channels = usize::from(spec.channels);
-        if channels == 0 || length as usize / channels > 16_000_000 {
+        if channels == 0 || (length as usize) < channels || length as usize / channels > 16_000_000
+        {
             return Err("The WAV exceeds the preview limit of 16 million frames.".into());
         }
         let frames = length as usize / channels;
         let mut audio = Vec::with_capacity(frames);
         let columns = frames.min(2048);
-        let empty = WaveformPeak {
-            min: f32::INFINITY,
-            max: f32::NEG_INFINITY,
-        };
-        let mut peaks = vec![empty; columns];
-        let mut peak = empty;
+        let mut peaks = vec![WaveformBand::default(); columns];
         let mut sum = 0.0;
         let mut push = |index: usize, sample: f32| {
             let sample = if sample.is_finite() {
@@ -87,16 +114,15 @@ impl Clip {
             } else {
                 0.0
             };
+            let frame = audio.len();
+            if frame >= frames {
+                return;
+            }
+            let slot = ((frame as u64 * columns as u64) / frames as u64) as usize;
+            peaks[slot].push(sample);
             sum += sample;
-            peak.min = peak.min.min(sample);
-            peak.max = peak.max.max(sample);
             if index % channels == channels - 1 {
-                let frame = audio.len();
-                let slot = ((frame as u64 * columns as u64) / frames as u64) as usize;
-                peaks[slot].min = peaks[slot].min.min(peak.min);
-                peaks[slot].max = peaks[slot].max.max(peak.max);
                 audio.push(sum / f32::from(spec.channels));
-                peak = empty;
                 sum = 0.0;
             }
         };
@@ -133,7 +159,8 @@ impl Clip {
             ),
             seconds,
             waveform: peaks,
-            playback: (!audio.is_empty()).then(|| (audio.into(), spec.sample_rate)),
+            audio: audio.into(),
+            rate: spec.sample_rate,
         })
     }
 }
@@ -143,12 +170,16 @@ pub(super) struct Files {
     loading: Option<mpsc::Receiver<Result<Clip, String>>>,
     error: Option<String>,
     position: f32,
-    playing: bool,
-    tick: Option<f64>,
+    sample_detail: bool,
+    detail_ms: u32,
+    playback_rate: f32,
+    muted: bool,
     playback: Option<Playback>,
     volume: f32,
     checked: [bool; 3],
     folder: PathBuf,
+    picker_kind: orange_ui_controls::file_picker::SelectionKind,
+    selected_paths: Vec<PathBuf>,
     browsed_folder: bool,
     folders: HashMap<PathBuf, Option<Arc<[FolderEntry]>>>,
     pending_folder: Option<(PathBuf, DirectoryReply)>,
@@ -169,11 +200,15 @@ impl Default for Files {
             loading: None,
             error: None,
             position: 0.0,
-            playing: false,
-            tick: None,
+            sample_detail: true,
+            detail_ms: 12,
+            playback_rate: 1.0,
+            muted: false,
             playback: None,
             volume: -2.0,
             checked: [true, false, false],
+            picker_kind: orange_ui_controls::file_picker::SelectionKind::MixedFilesAndFolders,
+            selected_paths: Vec::new(),
             folder: PathBuf::from("Projects/Audio/Session 01"),
             browsed_folder: false,
             folders: HashMap::new(),
@@ -219,7 +254,6 @@ impl Files {
                     Ok(clip) => {
                         self.clip = Some(clip);
                         self.position = 0.0;
-                        self.playing = false;
                         self.playback = None;
                     }
                     Err(error) => self.error = Some(error),
@@ -235,16 +269,12 @@ impl Files {
 
     pub(super) fn show(&mut self, ui: &mut Ui, tokens: UiTokens) {
         self.update();
-        let theme = tokens.theme;
         ui.heading("Audio files and folders");
         let dropzone = components::card(ui, tokens, |ui| {
             ui.set_min_width(ui.available_width());
             ui.strong("Drop a local WAV here");
             if self.loading.is_some() {
                 patterns::progress(ui, tokens, None, "Loading WAV");
-            }
-            if let Some(error) = &self.error {
-                ui.colored_label(theme.danger, error);
             }
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -257,9 +287,8 @@ impl Files {
                     self.load(ui.ctx(), path);
                 }
                 if ui.button("Clear").clicked() {
-                    self.clip = None;
-                    self.playing = false;
-                    self.playback = None;
+                    self.loading = None;
+                    self.clear_player();
                 }
             });
         })
@@ -278,112 +307,143 @@ impl Files {
             self.load(ui.ctx(), path);
         }
 
+        self.show_player(ui, tokens);
+    }
+
+    pub(super) fn clear_player(&mut self) {
+        self.clip = None;
+        self.playback = None;
+        self.position = 0.0;
+        self.error = None;
+    }
+
+    pub(super) fn set_recording(&mut self, audio: Arc<[f32]>, rate: u32) {
+        self.clear_player();
+        if !audio.is_empty() && rate > 0 {
+            self.clip = Some(Clip {
+                name: "Recorded take".into(),
+                metadata: format!("{rate} Hz · Mono PCM"),
+                seconds: audio.len() as f32 / rate as f32,
+                waveform: waveform_bands(&audio, 2048),
+                audio,
+                rate,
+            });
+        }
+    }
+
+    pub(super) fn show_player(&mut self, ui: &mut Ui, tokens: UiTokens) {
         if let Some(clip) = &self.clip {
             ui.strong(&clip.name);
             ui.weak(&clip.metadata);
-            if clip.playback.is_none() {
-                ui.weak("Waveform demo · Load a WAV for audio playback");
-            }
             if let Some(playback) = &self.playback {
                 self.position = playback.position();
                 if playback.fault() {
                     self.error = Some("The audio output was interrupted.".into());
                     self.playback = None;
-                    self.playing = false;
                 } else if self.position >= 1.0 {
                     self.playback = None;
-                    self.playing = false;
                 }
             }
-            let prior = self.position;
-            super::audio::waveform(
+            let event = AudioTransport {
+                waveform: Waveform::Bands(&clip.waveform),
+                position: self.position * clip.seconds,
+                duration: clip.seconds,
+                playing: self.playback.is_some(),
+            }
+            .show(
                 ui,
                 tokens,
-                Waveform::Envelope(&clip.waveform),
-                Some(&mut self.position),
+                AudioTransportLabels {
+                    play: "Play",
+                    pause: "Pause",
+                    stop: "Stop",
+                    seek: "Playback position",
+                    seek_hint: "Click or drag to seek. Use Left/Right or Home/End when focused.",
+                },
             );
-            if self.position != prior
-                && let Some(playback) = &self.playback
-            {
-                playback.seek(self.position);
-            }
-            ui.horizontal_wrapped(|ui| {
-                let now = ui.input(|input| input.time);
-                if icon_button(
-                    ui,
-                    if self.playing {
-                        Glyph::Pause
-                    } else {
-                        Glyph::Play
-                    },
-                    if self.playing {
-                        "Pause preview"
-                    } else {
-                        "Play preview"
-                    },
-                )
-                .clicked()
-                {
-                    self.playing = !self.playing;
+            match event {
+                Some(AudioTransportEvent::Play) => {
                     if self.position >= 1.0 {
                         self.position = 0.0;
                     }
-                    self.tick = None;
-                    if self.playing
-                        && let Some((audio, rate)) = &clip.playback
-                    {
-                        match Playback::start(
-                            audio.clone(),
-                            *rate,
-                            self.position,
-                            playback_gain(self.volume),
-                        ) {
-                            Ok(playback) => {
-                                self.playback = Some(playback);
-                                self.error = None;
-                            }
-                            Err(error) => {
-                                self.error = Some(error);
-                                self.playing = false;
-                            }
+                    match Playback::start(
+                        clip.audio.clone(),
+                        clip.rate,
+                        self.position,
+                        if self.muted {
+                            0.0
+                        } else {
+                            playback_gain(self.volume)
+                        },
+                        self.playback_rate,
+                    ) {
+                        Ok(playback) => {
+                            self.playback = Some(playback);
+                            self.error = None;
                         }
-                    } else if !self.playing {
-                        self.playback = None;
+                        Err(error) => self.error = Some(error),
                     }
                 }
-                if ui.button("Stop").clicked() {
+                Some(AudioTransportEvent::Pause) => self.playback = None,
+                Some(AudioTransportEvent::Stop) => {
                     self.playback = None;
-                    self.playing = false;
                     self.position = 0.0;
                 }
-                for (label, seconds) in [("-5 s", -5.0), ("+5 s", 5.0)] {
+                Some(AudioTransportEvent::Seek(seconds)) => {
+                    self.position = (seconds / clip.seconds).clamp(0.0, 1.0);
+                    if let Some(playback) = &self.playback {
+                        playback.seek(self.position);
+                    }
+                }
+                None => {}
+            }
+            if self.playback.is_some() {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+            }
+            if self.sample_detail {
+                let (samples, start) = clip.detail_at(self.position, self.detail_ms);
+                let millis = start as f32 * 1000.0 / clip.rate as f32;
+                ui.weak(format!(
+                    "Sample detail · {millis:.1} ms · {} samples",
+                    samples.len()
+                ));
+                super::audio::waveform(ui, tokens, Waveform::Samples(samples));
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (label, offset) in [("-5 s", -5.0), ("+5 s", 5.0)] {
                     if ui.button(label).clicked() {
-                        self.position = (self.position + seconds / clip.seconds).clamp(0.0, 1.0);
+                        self.position = (self.position + offset / clip.seconds).clamp(0.0, 1.0);
                         if let Some(playback) = &self.playback {
                             playback.seek(self.position);
                         }
                     }
                 }
-                if self.playing && clip.playback.is_none() {
-                    let dt = self
-                        .tick
-                        .replace(now)
-                        .map_or(0.0, |then| (now - then).max(0.0));
-                    self.position = (self.position + dt as f32 / clip.seconds.max(0.01)).min(1.0);
-                    self.playing = self.position < 1.0;
+                ui.checkbox(&mut self.sample_detail, "Sample detail");
+                if self.sample_detail {
+                    ui.add(
+                        egui::Slider::new(&mut self.detail_ms, 2..=200)
+                            .logarithmic(true)
+                            .suffix(" ms")
+                            .text("Detail window"),
+                    );
                 }
-                if self.playing {
-                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                let before = self.playback_rate;
+                egui::ComboBox::from_id_salt("playback-rate")
+                    .selected_text(format!("{:.2}x", self.playback_rate))
+                    .show_ui(ui, |ui| {
+                        for speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
+                            ui.selectable_value(
+                                &mut self.playback_rate,
+                                speed,
+                                format!("{speed:.2}x"),
+                            );
+                        }
+                    });
+                if self.playback_rate != before
+                    && let Some(playback) = &self.playback
+                {
+                    playback.set_rate(self.playback_rate);
                 }
-                let display = |time: f32| {
-                    let time = time as u32;
-                    format!("{:02}:{:02}", time / 60, time % 60)
-                };
-                ui.monospace(format!(
-                    "{} / {}",
-                    display(self.position * clip.seconds),
-                    display(clip.seconds)
-                ));
             });
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width().min(280.0));
@@ -392,17 +452,23 @@ impl Files {
                 } else {
                     format!("Volume · {:.1} dB", self.volume)
                 });
-                if orange_ui_controls::continuous_slider(
+                let mute_changed = ui.checkbox(&mut self.muted, "Mute").changed();
+                let volume_changed = orange_ui_controls::continuous_slider(
                     ui,
                     orange_ui_controls::Surface::Card,
                     &mut self.volume,
                     -60.0..=0.0,
                 )
                 .labelled_by(label.id)
-                .changed()
+                .changed();
+                if (mute_changed || volume_changed)
                     && let Some(playback) = &self.playback
                 {
-                    playback.set_volume(playback_gain(self.volume));
+                    playback.set_volume(if self.muted {
+                        0.0
+                    } else {
+                        playback_gain(self.volume)
+                    });
                 }
             });
         } else {
@@ -413,11 +479,94 @@ impl Files {
                 "Drop a WAV to preview its waveform.",
             );
         }
-        Divider::Section.show(ui, tokens);
-        self.folder(ui, tokens);
+        if let Some(error) = &self.error {
+            ui.colored_label(tokens.theme.danger, error);
+        }
     }
 
-    fn folder(&mut self, ui: &mut Ui, tokens: UiTokens) {
+    pub(super) fn picker(&mut self, ui: &mut Ui, tokens: UiTokens) {
+        use orange_ui_controls::file_picker::{
+            FilePicker, FilePickerLabels, Presentation, SelectionKind,
+        };
+        ui.heading("File and folder selection");
+        const KINDS: [(SelectionKind, &str); 5] = [
+            (SelectionKind::SingleFile, "Single file"),
+            (SelectionKind::SingleFolder, "Single folder"),
+            (SelectionKind::MultiFile, "Multiple files"),
+            (SelectionKind::MultiFolder, "Multiple folders"),
+            (SelectionKind::MixedFilesAndFolders, "Files and folders"),
+        ];
+        let kind = KINDS
+            .iter()
+            .find(|(kind, _)| *kind == self.picker_kind)
+            .map_or("", |(_, label)| *label);
+        egui::ComboBox::from_id_salt("selection-kind")
+            .selected_text(kind)
+            .show_ui(ui, |ui| {
+                for (kind, label) in KINDS {
+                    if ui
+                        .selectable_value(&mut self.picker_kind, kind, label)
+                        .changed()
+                    {
+                        self.selected_paths.clear();
+                    }
+                }
+            });
+        let labels = FilePickerLabels {
+            empty: "No selection",
+            browse: "Browse",
+            copy: "Copy path",
+            reveal: "Reveal folder",
+            drop_prompt: "Drop files or folders here",
+            clear: "Clear all",
+            remove: "Remove",
+        };
+        for presentation in [
+            Presentation::CompactButton,
+            Presentation::PathBar,
+            Presentation::DropZone,
+        ] {
+            ui.push_id(presentation as u8, |ui| {
+                FilePicker {
+                    selection_kind: self.picker_kind,
+                    presentation,
+                    ..Default::default()
+                }
+                .show(
+                    ui,
+                    tokens,
+                    &mut self.selected_paths,
+                    labels,
+                    |kind| {
+                        let dialog = rfd::FileDialog::new();
+                        match kind {
+                            SelectionKind::SingleFile => dialog.pick_file().map(|path| vec![path]),
+                            SelectionKind::SingleFolder => {
+                                dialog.pick_folder().map(|path| vec![path])
+                            }
+                            SelectionKind::MultiFile => dialog.pick_files(),
+                            SelectionKind::MultiFolder => dialog.pick_folders(),
+                            SelectionKind::MixedFilesAndFolders => dialog.pick_files(),
+                        }
+                    },
+                    |path| std::fs::metadata(path).ok().map(|entry| entry.is_dir()),
+                    reveal_folder,
+                );
+            });
+        }
+        if self.picker_kind == SelectionKind::MixedFilesAndFolders
+            && ui.button("Add folders").clicked()
+            && let Some(folders) = rfd::FileDialog::new().pick_folders()
+        {
+            for path in folders {
+                if !self.selected_paths.contains(&path) {
+                    self.selected_paths.push(path);
+                }
+            }
+        }
+    }
+
+    pub(super) fn folder(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Project folder");
             if ui.button((Glyph::Browse.atom(), "Browse folder")).clicked()
@@ -497,8 +646,6 @@ impl Files {
                 clip.name = name.into();
                 self.clip = Some(clip);
                 self.position = 0.0;
-                self.playing = true;
-                self.tick = None;
                 self.playback = None;
             }
         });
@@ -621,11 +768,33 @@ mod tests {
         assert!(
             clip.waveform
                 .iter()
-                .all(|peak| peak.min == -0.25 && peak.max == 0.5)
+                .all(|peak| peak.peak().min == -0.25 && peak.peak().max == 0.5)
         );
-        let (playback, rate) = clip.playback.unwrap();
-        assert_eq!(rate, 48_000);
-        assert_eq!(playback.len(), 480);
-        assert!(playback.iter().all(|&sample| sample == 0.125));
+        assert_eq!(clip.rate, 48_000);
+        assert_eq!(clip.audio.len(), 480);
+        assert!(clip.audio.iter().all(|&sample| sample == 0.125));
+        let (detail, start) = clip.detail_at(1.0, 2);
+        assert_eq!(start, 384);
+        assert_eq!(detail, &clip.audio[384..]);
+        assert_eq!(clip.detail_at(0.0, 200).0.len(), 480);
     }
+}
+
+fn reveal_folder(path: &Path) {
+    let folder = if path.is_dir() {
+        Some(path)
+    } else {
+        path.parent()
+    };
+    let Some(folder) = folder.filter(|path| path.is_absolute()) else {
+        return;
+    };
+    let command = if cfg!(target_os = "windows") {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(command).arg(folder).spawn();
 }

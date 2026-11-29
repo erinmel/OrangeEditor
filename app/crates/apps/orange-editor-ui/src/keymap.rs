@@ -448,6 +448,7 @@ impl crate::Editor {
               "corners":{"docks":self.corners.docks,"windows":self.corners.windows,"menus":self.corners.menus,"controls":self.corners.controls},
               "tree":{"guides":self.tree_style.guides,"arrows":self.tree_style.arrows,"background":self.tree_style.branch_background},
               "appearance":self.preferred_theme.map(egui::ThemePreference::name),
+              "high_contrast": self.high_contrast,
               "node_search_previews":self.node_search_previews,
               "recent_comment_colors":self.recent_comment_colors,
               "wireless_opacity":self.canvas.wireless_opacity})
@@ -471,6 +472,7 @@ impl crate::Editor {
             .filter(|scale| scale.is_finite() && (0.75..=2.0).contains(scale))
             .map(|scale| scale as f32);
         self.scale_applied = false;
+        self.high_contrast = value["high_contrast"].as_bool().unwrap_or(false);
         self.preferred_theme = match value["appearance"].as_str() {
             Some("light") => Some(egui::ThemePreference::Light),
             Some("dark") => Some(egui::ThemePreference::Dark),
@@ -609,10 +611,9 @@ impl crate::Editor {
                 )
                 .on_hover_text(t("settings-shortcuts-help"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    controls::button(
+                    controls::outline_button(
                         ui,
                         Surface::Dialog,
-                        ButtonRole::Outline,
                         true,
                         egui::Button::new(t("restore-default-shortcuts")).truncate(),
                     )
@@ -787,10 +788,9 @@ impl crate::Editor {
         );
         binding_ui.spacing_mut().interact_size.y = cell.height();
         binding_ui.spacing_mut().button_padding.y = 2.0;
-        let shortcut = controls::button(
+        let shortcut = controls::outline_button(
             &mut binding_ui,
             Surface::Card,
-            ButtonRole::Outline,
             true,
             egui::Button::new(())
                 .left_text(egui::RichText::new(&keys).monospace())

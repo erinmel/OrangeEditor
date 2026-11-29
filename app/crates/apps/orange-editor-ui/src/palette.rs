@@ -40,23 +40,27 @@ pub(crate) fn result_row(
     let height = preview.map_or(if comment_preview { 84.0 } else { 28.0 }, |(_, size, _)| {
         size.y + 12.0
     });
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
-    let response = response.on_hover_ui(|ui| {
+    let response = orange_ui_controls::catalogue::result_row(
+        ui,
+        crate::controls::Surface::Panel,
+        height,
+        name,
+        highlighted,
+        egui::Sense::click_and_drag(),
+    )
+    .on_hover_ui(|ui| {
         ui.set_max_width(280.0);
         ui.strong(name);
         if !detail.is_empty() {
             ui.label(detail);
         }
     });
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::accesskit::Role::Button,
-            ui.is_enabled(),
-            highlighted,
-            name,
-        )
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        if !detail.is_empty() {
+            node.set_description(detail);
+        }
     });
+    let rect = response.rect;
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -76,7 +80,6 @@ pub(crate) fn result_row(
         crate::comments::preview(ui, &ui.painter_at(card), card);
         return response;
     }
-    orange_ui_controls::list_row(ui, crate::controls::Surface::Panel, &response, highlighted);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = visuals.text_color();
     let mut job = egui::text::LayoutJob::default();
@@ -1050,7 +1053,37 @@ pub(crate) fn catalog_section(definition: &str) -> Option<(&'static str, &'stati
     })
 }
 
-pub(crate) fn category_heading(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn category_branch(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    category: &str,
+    definition: &str,
+    language: &str,
+    searching: bool,
+    style: orange_ui_controls::TreeStyle,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let (heading, help) = category_heading(category, definition, language);
+    let response = orange_ui_controls::catalogue::branch(
+        ui,
+        crate::controls::Surface::Panel,
+        salt,
+        heading,
+        false,
+        searching,
+        style,
+        contents,
+    )
+    .header_response
+    .on_hover_text(t(help));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(category);
+        node.set_description(t(help));
+    });
+}
+
+fn category_heading(
     category: &str,
     definition: &str,
     language: &str,

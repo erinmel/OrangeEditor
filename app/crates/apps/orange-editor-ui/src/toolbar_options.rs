@@ -1,6 +1,7 @@
 //! Main toolbar actions and persistent customization.
 use super::*;
 use crate::bar_spacing::Spacing;
+use orange_ui_controls::drag_feedback;
 
 const GROUP_GAP: f32 = 4.0;
 
@@ -104,6 +105,15 @@ impl Action {
 
     fn title(self) -> &'static str {
         t(self.spacing().map_or(self.details().0, Spacing::key))
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::Run => 3,
+            Self::Check | Self::Save => 2,
+            action if action.spacing().is_some() => 0,
+            _ => 1,
+        }
     }
 
     fn default_group(self) -> usize {
@@ -263,6 +273,17 @@ impl Toolbar {
     }
 }
 
+fn close_toolbar_overflow(ui: &mut egui::Ui) {
+    orange_ui_controls::overlay::close(
+        ui,
+        orange_ui_controls::overlay::MenuCloseBehavior::CloseAll,
+    );
+}
+
+fn toolbar_reorder(ui: &egui::Ui) -> drag_feedback::Reorder {
+    drag_feedback::Reorder::new(ui.scope_id().with("toolbar-reorder"))
+}
+
 impl Editor {
     pub(super) fn toolbar_search_rank(
         &self,
@@ -294,8 +315,17 @@ impl Editor {
             ui.add_space(4.0);
         }
         if full {
+            let reorder = toolbar_reorder(ui);
             let mut zones = Vec::new();
             let mut rows = Vec::new();
+            let move_title = t("toolbar-move-action");
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let move_width = ui.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(move_title.to_owned(), font, egui::Color32::WHITE)
+                    .size()
+                    .x
+            }) + 2.0 * ui.spacing().button_padding.x;
             for (group, label) in ["toolbar-left", "toolbar-center", "toolbar-right"]
                 .into_iter()
                 .enumerate()
@@ -324,19 +354,21 @@ impl Editor {
                             let (label, icon, _, _) = action.details();
                             let title = action.title();
                             let mut visible = self.toolbar_options.visible(action);
+                            let mut action_label = None;
+                            let mut move_button = None;
                             let rect = ui
                                 .push_id(label, |ui| {
                                     orange_ui_controls::navigation::settings_row(
                                         ui,
                                         34.0,
-                                        84.0,
+                                        move_width + 50.0,
                                         |ui| {
                                             let grip = orange_ui_controls::navigation::drag_grip(
                                                 ui,
                                                 icons::DRAG,
                                                 t("toolbar-drag-action"),
                                             );
-                                            grip.dnd_set_drag_payload(action);
+                                            reorder.source(&grip, action);
                                             let (rect, _) = ui.allocate_exact_size(
                                                 egui::Vec2::splat(16.0),
                                                 egui::Sense::hover(),
@@ -345,39 +377,47 @@ impl Editor {
                                                 ui,
                                                 rect,
                                                 icon,
-                                                ui.visuals().text_color(),
+                                                ui.visuals().selection.stroke.color,
                                             );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(title).size(14.0),
-                                                )
-                                                .truncate(),
+                                            action_label = Some(
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(title).size(14.0),
+                                                    )
+                                                    .sense(egui::Sense::click())
+                                                    .truncate(),
+                                                ),
                                             );
                                         },
                                         |ui| {
-                                            let options = icons::button(
-                                                ui,
-                                                true,
-                                                icons::MORE,
-                                                t("toolbar-action-options"),
-                                                "",
-                                            );
-                                            self.toolbar_action_menu(
-                                                &options, action, group, &actions,
-                                            );
-                                            orange_ui_controls::checkbox(
-                                                ui,
-                                                Surface::Dialog,
-                                                orange_ui_controls::CheckStyle::Toggle,
-                                                &mut visible,
-                                                "",
-                                            )
-                                            .accessible_name(title);
+                                            move_button =
+                                                Some(ui.button(move_title).accessible_name(tf(
+                                                    "toolbar-move-action-name",
+                                                    &[("command", title.into())],
+                                                )));
+                                            if action.spacing().is_none() {
+                                                orange_ui_controls::checkbox(
+                                                    ui,
+                                                    Surface::Dialog,
+                                                    orange_ui_controls::CheckStyle::Toggle,
+                                                    &mut visible,
+                                                    "",
+                                                )
+                                                .accessible_name(title);
+                                            }
                                         },
                                     )
                                 })
                                 .inner;
                             self.toolbar_options.set_visible(action, visible);
+                            if let Some(move_button) = move_button {
+                                egui::Popup::menu(&move_button).show(|ui| {
+                                    self.toolbar_action_menu_contents(ui, action, group, &actions);
+                                });
+                            }
+                            if let Some(label) = action_label {
+                                self.toolbar_action_menu(&label, action, group, &actions);
+                            }
                             rows.push((group, action, rect));
                         }
                     });
@@ -429,59 +469,79 @@ impl Editor {
         group: usize,
         actions: &[Action],
     ) {
-        egui::Popup::menu(options).show(|ui| {
-            let index = actions.iter().position(|item| *item == action);
-            if let Some(index) = index {
-                for (offset, label) in [(-1, "toolbar-move-earlier"), (1, "toolbar-move-later")] {
-                    let other = index
-                        .checked_add_signed(offset)
-                        .and_then(|target| actions.get(target));
-                    if ui
-                        .add_enabled(
-                            other.is_some(),
-                            egui::Button::new((
-                                icons::centered(if offset < 0 {
-                                    icons::MOVE_UP
-                                } else {
-                                    icons::MOVE_DOWN
-                                }),
-                                t(label),
-                            )),
-                        )
-                        .clicked()
-                        && let Some(other) = other
-                    {
-                        let before = if offset < 0 {
-                            Some(*other)
-                        } else {
-                            actions.get(index + 2).copied()
-                        };
-                        self.toolbar_options.place(action, group, before);
-                        ui.close();
-                    }
-                }
-            }
-            ui.separator();
-            for (target, label) in ["toolbar-left", "toolbar-center", "toolbar-right"]
-                .into_iter()
-                .enumerate()
-            {
-                if ui
-                    .add_enabled(group != target, egui::Button::new(t(label)))
-                    .clicked()
-                {
-                    self.toolbar_options.place(action, target, None);
-                    ui.close();
-                }
-            }
-            if action.spacing().is_some() {
-                ui.separator();
-                if ui.button(t("bar-remove-spacing")).clicked() {
-                    self.toolbar_options.set_visible(action, false);
-                    ui.close();
-                }
-            }
+        egui::Popup::context_menu(options).show(|ui| {
+            self.toolbar_action_menu_contents(ui, action, group, actions);
         });
+    }
+
+    fn toolbar_action_menu_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: Action,
+        group: usize,
+        actions: &[Action],
+    ) {
+        let index = actions.iter().position(|item| *item == action);
+        if let Some(index) = index {
+            for (offset, label) in [(-1, "toolbar-move-earlier"), (1, "toolbar-move-later")] {
+                let other = index
+                    .checked_add_signed(offset)
+                    .and_then(|target| actions.get(target));
+                if ui
+                    .add_enabled(
+                        other.is_some(),
+                        egui::Button::new((
+                            icons::centered(if offset < 0 {
+                                icons::MOVE_UP
+                            } else {
+                                icons::MOVE_DOWN
+                            }),
+                            t(label),
+                        )),
+                    )
+                    .clicked()
+                    && let Some(other) = other
+                {
+                    let before = if offset < 0 {
+                        Some(*other)
+                    } else {
+                        actions.get(index + 2).copied()
+                    };
+                    self.toolbar_options.place(action, group, before);
+                    ui.close();
+                }
+            }
+        }
+        ui.separator();
+        for (target, (glyph, label)) in [
+            (icons::LEFT_CLOSE, "toolbar-left"),
+            (icons::ARRANGE, "toolbar-center"),
+            (icons::RIGHT_CLOSE, "toolbar-right"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if ui
+                .add_enabled(
+                    group != target,
+                    egui::Button::new((icons::centered(glyph), t(label))),
+                )
+                .clicked()
+            {
+                self.toolbar_options.place(action, target, None);
+                ui.close();
+            }
+        }
+        if action.spacing().is_some() {
+            ui.separator();
+            if ui
+                .button((icons::centered(icons::DELETE), t("bar-remove-spacing")))
+                .clicked()
+            {
+                self.toolbar_options.set_visible(action, false);
+                ui.close();
+            }
+        }
     }
 
     fn toolbar_drop(
@@ -490,40 +550,28 @@ impl Editor {
         zones: &[(usize, egui::Rect)],
         rows: &[(usize, Action, egui::Rect)],
     ) {
-        let payload = egui::DragAndDrop::payload::<Action>(ui.ctx());
-        let Some(action) = payload else {
-            return;
-        };
-        let Some(pointer) = ui.input(|input| input.pointer.interact_pos()) else {
+        let reorder = toolbar_reorder(ui);
+        let Some((action, pointer)) = reorder.hover::<Action>(ui) else {
             return;
         };
         self.toolbar_drag_preview(ui, *action, pointer);
         let clip = ui.clip_rect();
-        if !clip.contains(pointer) {
-            return;
-        }
-        if ui.input(|input| input.pointer.primary_down()) {
-            let edge = 28.0;
-            let top = (clip.top() + edge - pointer.y).clamp(0.0, edge);
-            let bottom = (pointer.y - clip.bottom() + edge).clamp(0.0, edge);
-            if top != bottom {
-                ui.scroll_with_delta_animation(
-                    egui::vec2(0.0, (top - bottom) * 0.48),
-                    egui::style::ScrollAnimation::none(),
-                );
-                ui.request_repaint();
-            }
-        }
-        let Some(&(group, zone)) = zones
-            .iter()
-            .find(|(_, rect)| rect.intersect(clip).contains(pointer))
-        else {
+        drag_feedback::edge_scroll(ui, clip, pointer, true);
+        let Some(&(group, zone)) = zones.iter().find(|(_, rect)| {
+            rect.intersect(clip).contains(pointer) && ui.rect_contains_pointer(*rect)
+        }) else {
             return;
         };
-        let before = rows
-            .iter()
-            .find(|(index, _, rect)| *index == group && pointer.y < rect.center().y);
-        let target = before.map_or(zone.bottom() - 3.0, |(_, _, rect)| rect.top());
+        let before = drag_feedback::insertion(
+            rows.iter()
+                .filter_map(|&(index, action, rect)| (index == group).then_some((action, rect))),
+            egui::Direction::TopDown,
+            pointer,
+        );
+        let visible = zone.intersect(clip);
+        let target = before
+            .map_or(zone.bottom() - 3.0, |(_, rect)| rect.top())
+            .clamp(visible.top(), visible.bottom());
         orange_ui_controls::drag_feedback::Marker::Line.paint(
             ui,
             ui.scope_id().with(("toolbar-drop-marker", group)),
@@ -533,10 +581,9 @@ impl Editor {
                 egui::pos2(zone.right() - 12.0, target),
             ),
         );
-        if ui.input(|input| input.pointer.primary_released()) {
-            let _ = egui::DragAndDrop::take_payload::<Action>(ui.ctx());
+        if let Some(action) = reorder.release::<Action>(ui, zone) {
             self.toolbar_options
-                .place(*action, group, before.map(|(_, action, _)| *action));
+                .place(*action, group, before.map(|(action, _)| action));
             ui.request_repaint();
         }
     }
@@ -567,9 +614,43 @@ impl Editor {
             self.toolbar_options
                 .actions(group, self.file_dialogs, false)
         });
-        let base = groups
-            .each_ref()
-            .map(|actions| Toolbar::group_width(actions, button));
+        let available = (ui.available_width() - trailing).max(1.0);
+        let priorities = groups
+            .iter()
+            .flatten()
+            .map(|action| action.priority())
+            .collect::<Vec<_>>();
+        let filter_groups = |visible: &[bool]| {
+            let mut included = visible.iter().copied();
+            groups.each_ref().map(|items| {
+                items
+                    .iter()
+                    .copied()
+                    .filter(|_| included.next() == Some(true))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let base_widths = |groups: &[Vec<Action>; 3]| {
+            groups
+                .each_ref()
+                .map(|actions| Toolbar::group_width(actions, button))
+        };
+        let overflow_width = ui.spacing().interact_size.y + gap;
+        let visible = orange_ui_controls::layout::fit_toolbar(
+            available,
+            overflow_width,
+            &priorities,
+            |visible| base_widths(&filter_groups(visible)).iter().sum(),
+        );
+        let overflow = groups
+            .iter()
+            .flatten()
+            .copied()
+            .zip(&visible)
+            .filter_map(|(action, &shown)| (!shown && action.spacing().is_none()).then_some(action))
+            .collect::<Vec<_>>();
+        let groups = filter_groups(&visible);
+        let base = base_widths(&groups);
         let spacers = groups.each_ref().map(|actions| {
             actions
                 .iter()
@@ -577,41 +658,45 @@ impl Editor {
                 .map(|_| 1.0)
                 .sum::<f32>()
         });
-        let available = (ui.available_width() - trailing).max(1.0);
-        let measured = base.iter().sum::<f32>();
-        let spacer =
-            ((available - measured).max(0.0) / spacers.iter().sum::<f32>().max(1.0)).min(96.0);
-        let widths: [f32; 3] = std::array::from_fn(|index| base[index] + spacer * spacers[index]);
-        let render = |editor: &mut Self, ui: &mut egui::Ui, host: &mut Host| {
-            let origin = ui.cursor().left();
-            let right = (available - widths[2]).max(widths[0] + widths[1]);
-            let center = ((available - widths[1]) / 2.0)
-                .clamp(widths[0], (right - widths[1]).max(widths[0]));
-            let starts = [0.0, center, right];
-            if measured <= available {
-                editor.toolbar_open_space(ui, available, starts, widths, &groups);
-            }
-            for (index, actions) in groups.iter().enumerate() {
-                if actions.is_empty() {
-                    continue;
-                }
-                let distance = origin + starts[index] - ui.cursor().left();
-                if distance > gap {
-                    ui.add_space(distance - gap);
-                }
-                editor.toolbar_edit_commands(ui, host, open, actions, spacer);
-            }
-        };
-        if measured > available {
-            egui::ScrollArea::horizontal()
-                .id_salt("toolbar-edit-commands")
-                .max_width(available)
-                .min_scrolled_width(1.0)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| render(self, ui, host));
-                });
+        let command_width = if overflow.is_empty() {
+            available
         } else {
-            render(self, ui, host);
+            (available - overflow_width).max(0.0)
+        };
+        let spacer = ((command_width - base.iter().sum::<f32>()).max(0.0)
+            / spacers.iter().sum::<f32>().max(1.0))
+        .min(96.0);
+        let widths: [f32; 3] = std::array::from_fn(|index| base[index] + spacer * spacers[index]);
+        let origin = ui.cursor().left();
+        let right = (command_width - widths[2]).max(widths[0] + widths[1]);
+        let center = ((command_width - widths[1]) / 2.0)
+            .clamp(widths[0], (right - widths[1]).max(widths[0]));
+        let starts = [0.0, center, right];
+        self.toolbar_open_space(ui, command_width, starts, widths, &groups);
+        for (index, actions) in groups.iter().enumerate() {
+            if actions.is_empty() {
+                continue;
+            }
+            let distance = origin + starts[index] - ui.cursor().left();
+            if distance > gap {
+                ui.add_space(distance - gap);
+            }
+            self.toolbar_edit_commands(ui, host, open, actions, spacer, false);
+        }
+        if !overflow.is_empty() {
+            let distance = origin + command_width - ui.cursor().left();
+            if distance > gap {
+                ui.add_space(distance - gap);
+            }
+            ui.push_id("toolbar-command-overflow", |ui| {
+                orange_ui_controls::layout::toolbar_overflow(
+                    ui,
+                    t("toolbar-more-commands"),
+                    |ui| {
+                        self.toolbar_edit_commands(ui, host, open, &overflow, 0.0, true);
+                    },
+                );
+            });
         }
     }
 
@@ -677,6 +762,44 @@ impl Editor {
         }
     }
 
+    fn toolbar_run(&mut self, ui: &mut egui::Ui, host: &mut Host, open: bool, in_menu: bool) {
+        let running = self.is_running();
+        let blocked = self
+            .document
+            .as_ref()
+            .is_some_and(|document| document.run_blocked);
+        let enabled = running || open && !blocked;
+        let (hint, key) = if running {
+            ("stop-with-key", "stop")
+        } else {
+            ("run-with-key", "run")
+        };
+        let response = if in_menu {
+            ui.add_enabled(enabled, egui::Button::new(t(key)))
+        } else {
+            icons::run_button(ui, enabled, running)
+        };
+        if response
+            .on_hover_text(tf(hint, &[("key", self.canvas.keys.label(key).into())]))
+            .on_disabled_hover_text(t(if blocked {
+                "run-blocked-hint"
+            } else {
+                "run-hint"
+            }))
+            .clicked()
+        {
+            if in_menu {
+                close_toolbar_overflow(ui);
+            }
+            if running {
+                self.stop(host);
+            } else {
+                ui.memory_mut(egui::Memory::stop_text_input);
+                self.run_asked = true;
+            }
+        }
+    }
+
     fn toolbar_edit_commands(
         &mut self,
         ui: &mut egui::Ui,
@@ -684,6 +807,7 @@ impl Editor {
         open: bool,
         actions: &[Action],
         spacer: f32,
+        in_menu: bool,
     ) {
         let mut previous = None;
         let selection = self.canvas.selection();
@@ -704,17 +828,29 @@ impl Editor {
             }
             let (label, icon, key, category) = action.details();
             if previous.is_some_and(|group| group != category) {
-                ui.add_space(GROUP_GAP);
+                if in_menu {
+                    ui.separator();
+                } else {
+                    ui.add_space(GROUP_GAP);
+                }
             }
             previous = Some(category);
             match action {
                 Action::Run => {
-                    self.toolbar_run(ui, host, open);
+                    self.toolbar_run(ui, host, open, in_menu);
                     continue;
                 }
                 Action::Check => {
-                    if icons::button(ui, open, icons::CHECK, t("check-graph-hint"), "").clicked() {
+                    let response = if in_menu {
+                        ui.add_enabled(open, egui::Button::new((icons::centered(icon), t(label))))
+                    } else {
+                        icons::button(ui, open, icons::CHECK, t("check-graph-hint"), "")
+                    };
+                    if response.clicked() {
                         self.check(host);
+                        if in_menu {
+                            close_toolbar_overflow(ui);
+                        }
                     }
                     continue;
                 }
@@ -726,6 +862,17 @@ impl Editor {
                 self.canvas.keys.label(key)
             };
             if action == Action::Grid {
+                if in_menu {
+                    let trigger = ui.button(t(label));
+                    orange_ui_controls::overlay::show(
+                        ui,
+                        &trigger,
+                        trigger.id.with("toolbar-overflow-grid"),
+                        None,
+                        |ui| self.grid_menu(ui),
+                    );
+                    continue;
+                }
                 let grid = icons::button(ui, true, icon, t(label), "");
                 egui::Popup::menu(&grid)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -745,13 +892,23 @@ impl Editor {
                 Action::Unlink => wire.is_some(),
                 _ => open,
             };
-            let response = if action == Action::Snap {
+            let response = if in_menu {
+                ui.add_enabled(
+                    enabled,
+                    egui::Button::new((icons::centered(icon), t(label)))
+                        .selected(action == Action::Snap && self.canvas.snap),
+                )
+                .on_hover_text(shortcut)
+            } else if action == Action::Snap {
                 icons::toggle_button(ui, icon, self.canvas.snap, t(label), &shortcut)
                     .on_hover_text(t("snap-grid-hint"))
             } else {
                 icons::button(ui, enabled, icon, t(label), &shortcut)
             };
             if response.clicked() {
+                if in_menu {
+                    close_toolbar_overflow(ui);
+                }
                 match action {
                     Action::New => self.ask(FileRequest::New),
                     Action::Open => self.ask(FileRequest::Open),
@@ -802,6 +959,58 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_toolbar_overflow_invokes_the_same_command_without_reordering() {
+        use orange_testkit::ui::{click, text_center};
+
+        let mut editor = Editor::new();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let before = editor.toolbar_options.preferences();
+        let snap = editor.canvas.snap;
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(250.0, 350.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.spacing_mut().interact_size.y = 28.0;
+                    ui.horizontal(|ui| editor.toolbar_groups(ui, &mut host, true, 54.0));
+                },
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        frame(vec![]);
+        let shapes = frame(vec![]);
+        let dots = shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Circle(dot) if (dot.radius - 1.25).abs() < 0.01 => Some(dot.center),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(dots.len(), 3);
+        click(dots[1], egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+        let command = text_center(&frame(vec![]), Action::Snap.title())
+            .expect("snap can be reached on the overflow menu");
+        click(command, egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+        assert!(text_center(&frame(vec![]), Action::Snap.title()).is_none());
+        assert_ne!(editor.canvas.snap, snap);
+        assert_eq!(editor.toolbar_options.preferences(), before);
+    }
 
     #[test]
     fn toolbar_settings_and_preview_use_the_toolbar_command_painter() {
@@ -945,6 +1154,64 @@ mod tests {
             "the insertion marker follows the target row"
         );
         assert_eq!(editor.toolbar_options.group(Action::New), 1);
+    }
+
+    #[test]
+    fn removing_a_spacer_from_the_row_menu_stays_removed() {
+        let mut editor = Editor::new();
+        editor
+            .toolbar_options
+            .place(Action::Spacer, 0, Some(Action::New));
+        editor.toolbar_options.set_visible(Action::Spacer, true);
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(820.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| editor.toolbar_options(ui, true),
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let text_at = |shapes: Vec<egui::epaint::ClippedShape>, label: &str| {
+            shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().contains(label) => {
+                        Some(text.pos + text.galley.rect.center().to_vec2())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        let event = |pos, button, pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![]);
+        let spacer = text_at(frame(vec![]), Action::Spacer.title());
+        let mut click = |pos, button| {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                event(pos, button, true),
+            ]);
+            frame(vec![event(pos, button, false)]);
+            frame(vec![])
+        };
+        let menu = click(spacer, egui::PointerButton::Secondary);
+        let remove = text_at(menu, t("bar-remove-spacing"));
+        click(remove, egui::PointerButton::Primary);
+        assert!(!editor.toolbar_options.visible(Action::Spacer));
     }
 
     #[test]

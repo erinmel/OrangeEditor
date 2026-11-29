@@ -26,7 +26,7 @@ fn theme_tile_and_density_apply_to_the_gallery() {
             |ui| gallery.canvas(ui),
         )
     };
-    for label in ["Bubblegum", "Comfy"] {
+    for label in ["Bubblegum", "Appearance options", "Comfy"] {
         let output = frame(vec![]);
         let position = output.shapes.iter().find_map(|clipped| {
             if let egui::Shape::Text(text) = &clipped.shape
@@ -100,7 +100,7 @@ fn canvas_shows_every_component_and_palette_without_input() {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(width, 12000.0),
+                egui::vec2(width, 20000.0),
             )),
             ..Default::default()
         };
@@ -121,10 +121,12 @@ fn canvas_shows_every_component_and_palette_without_input() {
             .chain(PALETTES.map(|(label, _)| label))
             .chain([
                 "Parametric EQ and trumpet spectrum",
-                "Session track order",
                 "Sortable track table",
                 "Audio files and folders",
-                "Navigation, menus and search",
+                "Video player",
+                "Audio recorder",
+                "Camera preview",
+                "Menus and searchable dropdowns",
                 "Selection controls",
                 "Feedback and loading",
             ])

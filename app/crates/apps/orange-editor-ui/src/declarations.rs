@@ -2106,10 +2106,9 @@ pub(super) fn text_fields(
                         {
                             secrets.values.insert(field.clone(), String::new());
                         }
-                        button(
+                        controls::outline_button(
                             ui,
                             Surface::Dialog,
-                            Action::Outline,
                             true,
                             egui::Button::new(t("connection-credential-remove")),
                         )

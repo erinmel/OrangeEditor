@@ -191,10 +191,9 @@ impl Editor {
                         ui.label(error);
                     }
                     return (
-                        controls::button(
+                        controls::outline_button(
                             ui,
                             Surface::Dialog,
-                            Action::Outline,
                             true,
                             egui::Button::new(t("close")),
                         )
@@ -439,10 +438,9 @@ impl Editor {
             .show(ctx, |ui| match &extracting.preview {
                 Err(why) => {
                     ui.label(tf("not-a-function", &[("why", why.to_string().into())]));
-                    if controls::button(
+                    if controls::outline_button(
                         ui,
                         Surface::Dialog,
-                        Action::Outline,
                         true,
                         egui::Button::new(t("close")),
                     )

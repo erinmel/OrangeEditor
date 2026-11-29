@@ -1,6 +1,7 @@
 //! Portless, editor-only canvas comments.
 use super::*;
 use orange_host::CanvasComment;
+use orange_ui_controls::overlay;
 
 pub(super) const DEFINITION: &str = "editor/comment";
 
@@ -329,7 +330,8 @@ pub(super) fn card(
         moved.at[1] += move_delta.y / zoom;
         result = Some(Action::Move(moved));
     }
-    response.context_menu(|ui| {
+    let menu_id = response.id.with("comment-menu");
+    overlay::context_menu(ui, &response, menu_id, |ui| {
         let name_id = ui.scope_id().with(("comment-name", current.id.as_str()));
         let mut name = ui
             .data(|data| data.get_temp::<String>(name_id))
@@ -374,8 +376,8 @@ pub(super) fn card(
             result = Some(Action::Duplicate(current.clone()));
             ui.close();
         }
-        ui.menu_button(t("canvas-comment-properties"), |ui| {
-            ui.menu_button(t("canvas-comment-icon"), |ui| {
+        comment_submenu(ui, t("canvas-comment-properties"), |ui| {
+            comment_submenu(ui, t("canvas-comment-icon"), |ui| {
                 egui::Grid::new("comment-icons")
                     .num_columns(6)
                     .show(ui, |ui| {
@@ -398,7 +400,7 @@ pub(super) fn card(
                         }
                     });
             });
-            ui.menu_button(t("canvas-comment-color"), |ui| {
+            comment_submenu(ui, t("canvas-comment-color"), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for (key, label) in [
                         ("note-info", "canvas-comment-color-info"),
@@ -458,7 +460,7 @@ pub(super) fn card(
                         }
                     });
                 }
-                ui.menu_button(t("canvas-comment-custom-color"), |ui| {
+                comment_submenu(ui, t("canvas-comment-custom-color"), |ui| {
                     let id = ui
                         .scope_id()
                         .with(("comment-color-picker", current.id.as_str()));
@@ -474,7 +476,7 @@ pub(super) fn card(
                     }
                 });
             });
-            ui.menu_button(t("canvas-comment-group"), |ui| {
+            comment_submenu(ui, t("canvas-comment-group"), |ui| {
                 let current_group = groups
                     .iter()
                     .find(|group| group.comments.contains(&current.id));
@@ -1016,4 +1018,9 @@ mod tests {
             [comment]
         );
     }
+}
+
+fn comment_submenu(ui: &mut egui::Ui, label: &str, show: impl FnOnce(&mut egui::Ui)) {
+    let trigger = ui.button(label);
+    overlay::show(ui, &trigger, trigger.id.with("submenu"), None, show);
 }

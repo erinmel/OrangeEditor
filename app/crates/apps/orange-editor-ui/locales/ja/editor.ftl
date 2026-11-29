@@ -29,6 +29,7 @@ appearance = 外観
 appearance-system = システムに合わせる
 appearance-light = ライト
 appearance-dark = ダーク
+appearance-high-contrast = ハイコントラスト
 snap-grid = グリッドにスナップ
 snap-grid-hint = ノードをグリッドに揃えます。
 grid-type = グリッドの種類
@@ -462,3 +463,7 @@ canvas-comment-color-success = 成功
 canvas-comment-color-warning = 警告
 canvas-comment-color-important = 重要
 canvas-comment-color-neutral = 標準
+
+toolbar-move-action = 移動
+toolbar-more-commands = その他のコマンド
+toolbar-move-action-name = { $command }を移動

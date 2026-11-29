@@ -13,6 +13,7 @@ const catalogue = await readJson('nodes.json');
 const search = await readJson('search.json');
 const spanishSearch = await readJson('es/search.json');
 const sitemap = await read('sitemap.xml');
+assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
 const home = await read('index.html');
 const canonical = html => html.match(/rel="canonical" href="([^"]+)"/)?.[1];
 const base = new URL(canonical(home));

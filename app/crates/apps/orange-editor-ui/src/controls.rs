@@ -3,7 +3,7 @@ use crate::{i18n::t, icons};
 
 pub use orange_ui_controls::{
     Action, ButtonGeometry, ButtonSpec, ButtonStyle, ButtonTone, ControlState, Dropdown, Surface,
-    button, consume_plain_keys,
+    button, consume_plain_keys, outline_button,
 };
 
 pub(crate) fn dialog_actions(

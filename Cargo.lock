@@ -2411,6 +2411,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3704,6 +3705,7 @@ dependencies = [
  "egui_extras",
  "egui_material_icons",
  "hound",
+ "jiff",
  "orange-audio",
  "orange-testkit",
  "rfd",

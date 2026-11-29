@@ -77,7 +77,7 @@ impl BinaryChoice<'_> {
             rect,
             5.0 * zoom,
             fill,
-            theme.control_border(),
+            theme.control_outline(),
             StrokeKind::Inside,
         );
         let (no, yes) = rect.split_left_right_at_fraction(0.5);
@@ -199,7 +199,7 @@ impl ChoiceRow<'_> {
             rect,
             5.0 * zoom,
             fill,
-            theme.control_border(),
+            theme.control_outline(),
             StrokeKind::Inside,
         );
         for (index, part) in self.parts(rect).into_iter().enumerate() {
@@ -281,7 +281,7 @@ pub fn step_buttons(ui: &Ui, rect: Rect, id: egui::Id, surface: Surface, zoom: f
                 button,
                 5.0 * zoom,
                 fill,
-                theme.control_border(),
+                theme.control_outline(),
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -328,7 +328,8 @@ pub fn pill_segmented<T: Copy + PartialEq>(
         reason = "the group contains a small number of options"
     )]
     let columns = columns as f32;
-    let body_width = (width - 2.0 * (spacing + theme.border.width)).max(0.0);
+    let outline = theme.control_outline();
+    let body_width = (width - 2.0 * (spacing + outline.width)).max(0.0);
     let single_row = (natural + spacing) * columns - spacing <= body_width;
     let segment_width = natural.min(body_width);
     let mut next = None;
@@ -337,9 +338,13 @@ pub fn pill_segmented<T: Copy + PartialEq>(
     let mut group = ui
         .push_id(label.id, |ui| {
             egui::Frame::new()
-                .fill(theme.surface_elevated)
-                .stroke(theme.border_strong)
-                .corner_radius(if single_row { 255 } else { theme.radius })
+                .fill(theme.bg_input())
+                .stroke(outline)
+                .corner_radius(if single_row {
+                    theme.radii().radius_pill
+                } else {
+                    theme.radii().radius_md
+                })
                 .inner_margin(egui::Margin::same(spacing as i8))
                 .show(ui, |ui| {
                     highlight = Some(ui.painter().add(egui::Shape::Noop));
@@ -631,9 +636,11 @@ pub fn notebook_sized<T: Copy + PartialEq>(
             let painter = ui.painter_at(outer);
             painter.rect(
                 outer,
-                CONTROL_RADIUS,
+                crate::control_radius(ui.ctx()),
                 theme.background(surface).lerp_to_gamma(theme.inset, 0.35),
-                Stroke::new(1.0, theme.border),
+                crate::UiTokens::for_surface(ui, surface)
+                    .theme
+                    .control_outline(),
                 StrokeKind::Inside,
             );
             let mut left = inner.left();
@@ -715,8 +722,12 @@ pub fn notebook_sized<T: Copy + PartialEq>(
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
             egui::Frame::new()
                 .fill(theme.background(surface).lerp_to_gamma(theme.inset, 0.35))
-                .stroke(Stroke::new(1.0, theme.border))
-                .corner_radius(CONTROL_RADIUS)
+                .stroke(
+                    crate::UiTokens::for_surface(ui, surface)
+                        .theme
+                        .control_outline(),
+                )
+                .corner_radius(crate::control_radius(ui.ctx()))
                 .inner_margin(2)
                 .show(ui, |ui| {
                     ui.set_min_width(ui.available_width().max(0.0));
@@ -771,10 +782,11 @@ fn paint_selection(
         reason = "the group contains a small number of options"
     )]
     let target = index as f32;
-    let position = ui.ctx().animate_value_with_time(
+    let position = crate::AnimationConfig::from_ui(ui).animate(
+        ui,
         label.id.with("segment-selection"),
         target,
-        ui.style().animation_time,
+        crate::Motion::Selection,
     );
     #[expect(
         clippy::cast_possible_truncation,
@@ -1787,6 +1799,8 @@ pub enum ThumbStyle {
     Round,
     /// A narrow upright bar, for precise reading of the position.
     Bar,
+    Diamond,
+    Tick,
 }
 
 /// The look of every slider drawn in a scope. Set it for the whole application with
@@ -1831,6 +1845,36 @@ impl SliderStyle {
         ui.data_mut(|data| data.insert_temp(Self::id(), style));
         let result = add(ui);
         ui.data_mut(|data| data.insert_temp(Self::id(), previous));
+        result
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrackStyle {
+    #[default]
+    Standard,
+    Stepped,
+    Logarithmic,
+    BipolarCenter,
+    AudioGradient,
+    Percentage,
+}
+
+impl TrackStyle {
+    fn id() -> egui::Id {
+        egui::Id::unique("orange-ui-slider-track")
+    }
+
+    pub fn scope<R>(self, ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+        let before = ui.data(|data| data.get_temp::<Self>(Self::id()));
+        ui.data_mut(|data| data.insert_temp(Self::id(), self));
+        let result = show(ui);
+        ui.data_mut(|data| match before {
+            Some(style) => {
+                data.insert_temp(Self::id(), style);
+            }
+            None => data.remove::<Self>(Self::id()),
+        });
         result
     }
 }
@@ -1930,11 +1974,50 @@ impl SliderTrack {
         .intersect(self.rect);
         let idle = theme.slider_idle(surface);
         painter.rect_filled(rail, 2, idle);
-        if enabled && self.thumb.x > self.travel.min {
-            painter.rect_filled(
-                Rect::from_min_max(rail.min, pos2(self.thumb.x, rail.bottom())),
-                2,
-                theme.primary,
+        let track = ui
+            .data(|data| data.get_temp::<TrackStyle>(TrackStyle::id()))
+            .unwrap_or_default();
+        let palette = crate::UiTokens::for_surface(ui, surface).theme;
+        let origin = if track == TrackStyle::BipolarCenter {
+            rail.center().x
+        } else {
+            rail.left()
+        };
+        if enabled {
+            let active = Rect::from_min_max(
+                pos2(origin.min(self.thumb.x), rail.top()),
+                pos2(origin.max(self.thumb.x), rail.bottom()),
+            );
+            if track == TrackStyle::AudioGradient {
+                let [safe, caution, peak] = palette.meter_zone_inks();
+                let steps = [(0.0, 0.72, safe), (0.72, 0.90, caution), (0.90, 1.0, peak)];
+                for (from, to, color) in steps {
+                    let zone = Rect::from_min_max(
+                        pos2(egui::lerp(rail.x_range(), from), rail.top()),
+                        pos2(egui::lerp(rail.x_range(), to), rail.bottom()),
+                    )
+                    .intersect(active);
+                    if zone.is_positive() {
+                        painter.rect_filled(zone, 0, color);
+                    }
+                }
+            } else if active.is_positive() {
+                painter.rect_filled(
+                    active,
+                    if track == TrackStyle::Percentage {
+                        5
+                    } else {
+                        2
+                    },
+                    theme.primary,
+                );
+            }
+        }
+        if track == TrackStyle::BipolarCenter {
+            painter.vline(
+                origin,
+                rail.expand(2.0).y_range(),
+                Stroke::new(1.0, theme.text),
             );
         }
         paint_stops(painter, theme.primary, idle);
@@ -1953,6 +2036,8 @@ impl SliderTrack {
             ThumbStyle::Capsule => (vec2((size * 1.5).min(self.rect.width()), size), 255),
             ThumbStyle::Round => (vec2(size * 1.15, size * 1.15), 255),
             ThumbStyle::Bar => (vec2((size * 0.45).max(4.0), size * 1.6), 2),
+            ThumbStyle::Diamond => (egui::Vec2::splat(size * 1.35), 0),
+            ThumbStyle::Tick => (vec2(2.5, size * 1.45), 1),
         };
         let thumb = Rect::from_center_size(self.thumb, shape.min(self.rect.size()));
         if response.is_some_and(Response::has_focus) {
@@ -1963,7 +2048,20 @@ impl SliderTrack {
                 StrokeKind::Outside,
             );
         }
-        painter.rect_filled(thumb, radius, fill);
+        if self.style.thumb == ThumbStyle::Diamond {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    thumb.center_top(),
+                    thumb.right_center(),
+                    thumb.center_bottom(),
+                    thumb.left_center(),
+                ],
+                fill,
+                Stroke::NONE,
+            ));
+        } else {
+            painter.rect_filled(thumb, radius, fill);
+        }
     }
 }
 

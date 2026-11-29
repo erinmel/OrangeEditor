@@ -27,6 +27,7 @@ workspace = true
 [dev-dependencies]
 cpal.workspace = true
 hound.workspace = true
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 rfd.workspace = true
 eframe.workspace = true
 orange-testkit = { path = "../../dev/orange-testkit", version = "=0.1.1-preview", features = ["ui"] }

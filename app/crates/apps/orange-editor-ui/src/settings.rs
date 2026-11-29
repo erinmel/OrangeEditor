@@ -149,6 +149,7 @@ impl Section {
                 "appearance-system",
                 "appearance-light",
                 "appearance-dark",
+                "appearance-high-contrast",
                 "corner-radius",
                 "radius-docks",
                 "radius-windows",
@@ -473,7 +474,7 @@ impl Editor {
                 preview,
                 Some(comments::DEFINITION),
             );
-            let definition = orange_host::intrinsic::BRANCH;
+            let definition = intrinsic::BRANCH;
             if let Some(card) = self.previews.card(host, None, definition) {
                 let preview = if self.node_search_previews {
                     palette::ResultPreview::Node(card)
@@ -871,11 +872,21 @@ impl Editor {
                     );
                     if response.clicked() {
                         self.preferred_theme = Some(choice);
-                        ctx.set_theme(choice);
+                        crate::theme::apply_preference(ctx, choice, self.high_contrast);
                     }
                 }
             });
         });
+        let previous = self.high_contrast;
+        orange_ui_controls::navigation::settings_toggle(
+            ui,
+            &mut self.high_contrast,
+            t("appearance-high-contrast"),
+        );
+        if self.high_contrast != previous {
+            let preference = ctx.options(|options| options.theme_preference);
+            crate::theme::apply_preference(ctx, preference, self.high_contrast);
+        }
     }
 
     fn interface_scale_picker(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

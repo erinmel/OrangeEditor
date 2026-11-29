@@ -37,10 +37,6 @@ impl Density {
         }
     }
 
-    fn apply(self, ui: &mut Ui) {
-        self.apply_style(ui.style_mut());
-    }
-
     pub(super) fn apply_style(self, style: &mut egui::Style) {
         let s = self.spacing();
         let (body, heading) = match self {
@@ -65,6 +61,10 @@ impl Density {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
+    pub border_policy: BorderPolicy,
+    pub container_policy_override: Option<BorderPolicy>,
+    pub control_outlines: bool,
+    pub radius_override: Option<RadiusTokens>,
     pub dark: bool,
     pub primary: Color32,
     pub on_primary: Color32,
@@ -84,6 +84,33 @@ pub struct Theme {
     pub elevation: Shadow,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BorderPolicy {
+    #[default]
+    TonalIslands,
+    HighContrast,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SurfaceLayer {
+    Base,
+    Raised,
+    Canvas,
+    Panel,
+    Control,
+    Elevated,
+    Overlay,
+}
+
+/// Shape roles shared by controls, cards, overlays and pill affordances.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RadiusTokens {
+    pub radius_sm: u8,
+    pub radius_md: u8,
+    pub radius_lg: u8,
+    pub radius_pill: u8,
+}
+
 const fn rgb(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
@@ -96,6 +123,45 @@ const fn stroke(width: f32, color: u32) -> Stroke {
 }
 
 impl Theme {
+    pub fn layer(self, layer: SurfaceLayer) -> Color32 {
+        match layer {
+            SurfaceLayer::Canvas | SurfaceLayer::Base => self.surface,
+            SurfaceLayer::Panel | SurfaceLayer::Raised => self.surface_elevated,
+            SurfaceLayer::Control => self.bg_input(),
+            SurfaceLayer::Elevated => self.bg_elevated(),
+            SurfaceLayer::Overlay => self.surface_elevated.lerp_to_gamma(self.text, 0.09),
+        }
+    }
+
+    pub fn radii(self) -> RadiusTokens {
+        self.radius_override.unwrap_or(RadiusTokens {
+            radius_sm: self.radius.saturating_sub(6),
+            radius_md: self.radius.saturating_sub(4),
+            radius_lg: self.radius,
+            radius_pill: u8::MAX,
+        })
+    }
+
+    /// Optional framing for ordinary controls. Explicit Outline uses control_border.
+    pub fn control_outline(self) -> Stroke {
+        if self.control_outlines || self.border_policy == BorderPolicy::HighContrast {
+            self.control_border()
+        } else {
+            Stroke::NONE
+        }
+    }
+
+    pub fn container_border(self) -> Stroke {
+        match self.container_policy() {
+            BorderPolicy::TonalIslands => Stroke::NONE,
+            BorderPolicy::HighContrast => Stroke::new(1.75, self.border_strong.color),
+        }
+    }
+
+    pub fn container_policy(self) -> BorderPolicy {
+        self.container_policy_override.unwrap_or(self.border_policy)
+    }
+
     pub const fn bg_canvas(self) -> Color32 {
         self.surface
     }
@@ -106,7 +172,7 @@ impl Theme {
         self.surface_elevated.lerp_to_gamma(self.text, 0.05)
     }
     pub fn bg_input(self) -> Color32 {
-        self.surface_elevated.lerp_to_gamma(self.surface, 0.88)
+        self.surface_elevated.lerp_to_gamma(self.surface, 0.65)
     }
 
     pub fn control_border(self) -> Stroke {
@@ -116,7 +182,10 @@ impl Theme {
             self.bg_input()
         };
         Stroke::new(
-            1.0,
+            match self.border_policy {
+                BorderPolicy::TonalIslands => 1.0,
+                BorderPolicy::HighContrast => 1.75,
+            },
             ensure_contrast(self.border_strong.color, fill, UI_CONTRAST),
         )
     }
@@ -144,6 +213,10 @@ impl Theme {
     }
 
     pub const DARK: Self = Self {
+        border_policy: BorderPolicy::TonalIslands,
+        container_policy_override: None,
+        control_outlines: false,
+        radius_override: None,
         dark: true,
         primary: rgb(0xFFC085),
         on_primary: rgb(0x2B1708),
@@ -247,6 +320,7 @@ impl Theme {
 
     pub const fn high_contrast_dark() -> Self {
         Self {
+            border_policy: BorderPolicy::HighContrast,
             primary: rgb(0xFFDF62),
             on_primary: Color32::BLACK,
             surface: Color32::BLACK,
@@ -268,6 +342,7 @@ impl Theme {
 
     pub const fn high_contrast_light() -> Self {
         Self {
+            border_policy: BorderPolicy::HighContrast,
             primary: rgb(0x182060),
             on_primary: Color32::WHITE,
             surface: Color32::WHITE,
@@ -291,7 +366,7 @@ impl Theme {
         if response.has_focus() {
             ui.painter().rect_stroke(
                 response.rect,
-                self.radius,
+                self.radii().radius_md,
                 self.focus_ring,
                 egui::StrokeKind::Inside,
             );
@@ -354,11 +429,22 @@ impl UiTokens {
         }
     }
     pub fn install(ctx: &Context, mode: ThemeMode, density: Density) {
-        if ctx.data(|data| data.get_temp::<(ThemeMode, Density)>(Self::id()))
-            == Some((mode, density))
-        {
-            return;
-        }
+        Self::set_mode(ctx, mode, density, None);
+    }
+
+    pub(super) fn install_desktop(ctx: &Context, mode: ThemeMode, high_contrast: bool) {
+        Self::set_mode(ctx, mode, Density::Compact, Some(high_contrast));
+    }
+
+    pub(super) fn desktop_active(ctx: &Context) -> bool {
+        ctx.data(|data| data.get_temp::<bool>(Self::contrast_id()).is_some())
+    }
+
+    fn contrast_id() -> Id {
+        Self::id().with("desktop-high-contrast")
+    }
+
+    fn set_mode(ctx: &Context, mode: ThemeMode, density: Density, high_contrast: Option<bool>) {
         let preference = match mode {
             ThemeMode::System => ThemePreference::System,
             ThemeMode::Light | ThemeMode::HighContrastLight => ThemePreference::Light,
@@ -366,8 +452,22 @@ impl UiTokens {
             ThemeMode::Custom(theme) if theme.dark => ThemePreference::Dark,
             ThemeMode::Custom(_) => ThemePreference::Light,
         };
+        if ctx.data(|data| data.get_temp::<(ThemeMode, Density)>(Self::id()))
+            == Some((mode, density))
+            && ctx.data(|data| data.get_temp(Self::contrast_id())) == high_contrast
+            && ctx.options(|options| options.theme_preference) == preference
+        {
+            return;
+        }
         ctx.set_theme(preference);
-        ctx.data_mut(|data| data.insert_temp(Self::id(), (mode, density)));
+        ctx.data_mut(|data| {
+            data.insert_temp(Self::id(), (mode, density));
+            if let Some(high_contrast) = high_contrast {
+                data.insert_temp(Self::contrast_id(), high_contrast);
+            } else {
+                data.remove::<bool>(Self::contrast_id());
+            }
+        });
         ctx.request_repaint();
     }
 
@@ -384,19 +484,141 @@ impl UiTokens {
     }
 
     fn from_mode(ctx: &Context, mode: ThemeMode, density: Density) -> Self {
-        let theme = match mode {
-            ThemeMode::System if ctx.system_theme() == Some(egui::Theme::Light) => Theme::LIGHT,
+        Self::for_appearance(
+            ctx,
+            mode,
+            density,
+            ctx.system_theme()
+                .unwrap_or_else(|| ctx.options(|options| options.fallback_theme)),
+        )
+    }
+
+    pub(super) fn for_appearance(
+        ctx: &Context,
+        mode: ThemeMode,
+        density: Density,
+        appearance: egui::Theme,
+    ) -> Self {
+        let mut theme = match mode {
+            ThemeMode::System if appearance == egui::Theme::Light => Theme::LIGHT,
             ThemeMode::System | ThemeMode::Dark => Theme::DARK,
             ThemeMode::Light => Theme::LIGHT,
             ThemeMode::HighContrastLight => Theme::high_contrast_light(),
             ThemeMode::HighContrastDark => Theme::high_contrast_dark(),
             ThemeMode::Custom(theme) => theme,
         };
+        if ctx.data(|data| data.get_temp(Self::contrast_id()).unwrap_or(false))
+            && theme.border_policy != BorderPolicy::HighContrast
+        {
+            theme = if theme.dark {
+                Theme::high_contrast_dark()
+            } else {
+                Theme::high_contrast_light()
+            };
+        }
+        if let Some(policy) = ctx.data(|data| data.get_temp(Self::id().with("border-policy"))) {
+            theme.container_policy_override = Some(policy);
+        }
+        if let Some(outlines) = ctx.data(|data| data.get_temp(Self::id().with("control-outlines")))
+        {
+            theme.control_outlines = outlines;
+        }
+        if let Some(radii) = ctx.data(|data| data.get_temp(Self::id().with("radii"))) {
+            theme.radius_override = Some(radii);
+        }
         Self { theme, density }
     }
 
     fn id() -> Id {
         Id::unique("orange-ui-controls/tokens")
+    }
+
+    /// Overrides container outlines independently of the selected palette.
+    pub fn set_container_outlines(ctx: &Context, policy: Option<BorderPolicy>) {
+        let id = Self::id().with("border-policy");
+        ctx.data_mut(|data| match policy {
+            Some(policy) => {
+                data.insert_temp(id, policy);
+            }
+            None => data.remove::<BorderPolicy>(id),
+        });
+        ctx.request_repaint();
+    }
+
+    /// High Contrast retains its stronger input boundaries with either setting.
+    pub fn set_control_outlines(ctx: &Context, outlines: Option<bool>) {
+        let id = Self::id().with("control-outlines");
+        ctx.data_mut(|data| match outlines {
+            Some(value) => {
+                data.insert_temp(id, value);
+            }
+            None => data.remove::<bool>(id),
+        });
+        ctx.request_repaint();
+    }
+
+    pub fn set_radii(ctx: &Context, radii: Option<RadiusTokens>) {
+        let id = Self::id().with("radii");
+        ctx.data_mut(|data| match radii {
+            Some(value) => {
+                data.insert_temp(id, value);
+            }
+            None => data.remove::<RadiusTokens>(id),
+        });
+        ctx.request_repaint();
+    }
+
+    pub(super) fn apply_style(self, style: &mut egui::Style) {
+        self.density.apply_style(style);
+        let theme = self.theme;
+        let control = theme.layer(SurfaceLayer::Control);
+        let state_layer = |opacity| control.lerp_to_gamma(theme.text, opacity);
+        let visuals = &mut style.visuals;
+        visuals.override_text_color = None;
+        visuals.dark_mode = theme.dark;
+        visuals.weak_text_color = Some(theme.text_muted);
+        visuals.warn_fg_color = theme.warning;
+        visuals.error_fg_color = theme.danger;
+        visuals.faint_bg_color = theme.layer(SurfaceLayer::Panel);
+        visuals.panel_fill = theme.bg_canvas();
+        visuals.window_fill = theme.layer(SurfaceLayer::Overlay);
+        visuals.extreme_bg_color = control;
+        visuals.text_edit_bg_color = Some(control);
+        visuals.indent_has_left_vline = false;
+        visuals.window_stroke = theme.container_border();
+        visuals.window_corner_radius = theme.radii().radius_lg.into();
+        visuals.menu_corner_radius = theme.radii().radius_lg.into();
+        visuals.window_shadow = theme.elevation;
+        visuals.popup_shadow = theme.elevation;
+        visuals.selection.bg_fill = theme.primary;
+        visuals.selection.stroke = Stroke::new(
+            1.0,
+            ensure_contrast(theme.on_primary, theme.primary, TEXT_CONTRAST),
+        );
+        visuals.text_cursor.stroke = theme.focus_ring;
+        let widgets = &mut visuals.widgets;
+        for (state, fill, stroke) in [
+            (
+                &mut widgets.noninteractive,
+                theme.layer(SurfaceLayer::Panel),
+                theme.container_border(),
+            ),
+            (&mut widgets.inactive, control, theme.control_outline()),
+            (
+                &mut widgets.hovered,
+                state_layer(0.08),
+                theme.control_outline(),
+            ),
+            (&mut widgets.active, state_layer(0.12), theme.focus_ring),
+            (&mut widgets.open, state_layer(0.12), theme.focus_ring),
+        ] {
+            state.fg_stroke.color = ensure_contrast(theme.text, fill, TEXT_CONTRAST);
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.bg_stroke = stroke;
+            state.expansion = 0.0;
+            state.corner_radius = theme.radii().radius_md.into();
+        }
     }
 
     pub fn scope<R>(
@@ -410,39 +632,7 @@ impl UiTokens {
             ..self
         };
         ui.scope(|ui| {
-            tokens.density.apply(ui);
-            let theme = tokens.theme;
-            let visuals = ui.visuals_mut();
-            visuals.override_text_color = Some(theme.text);
-            visuals.dark_mode = theme.dark;
-            visuals.weak_text_color = Some(theme.text_muted);
-            visuals.warn_fg_color = theme.warning;
-            visuals.error_fg_color = theme.danger;
-            visuals.faint_bg_color = theme.bg_elevated();
-            visuals.panel_fill = theme.surface;
-            visuals.window_fill = theme.surface_elevated;
-            visuals.extreme_bg_color = theme.surface_elevated;
-            visuals.text_edit_bg_color = Some(theme.bg_input());
-            visuals.indent_has_left_vline = false;
-            visuals.window_stroke = theme.border;
-            visuals.selection.bg_fill = theme.primary;
-            visuals.selection.stroke = Stroke::new(1.0, theme.on_primary);
-            for state in [
-                &mut visuals.widgets.noninteractive,
-                &mut visuals.widgets.inactive,
-                &mut visuals.widgets.hovered,
-                &mut visuals.widgets.active,
-                &mut visuals.widgets.open,
-            ] {
-                state.fg_stroke.color = theme.text;
-                state.bg_fill = theme.surface_elevated;
-                state.weak_bg_fill = theme.surface_elevated;
-                state.bg_stroke = theme.border;
-                state.expansion = 0.0;
-                state.corner_radius = theme.radius.into();
-            }
-            visuals.widgets.hovered.bg_stroke = theme.border_strong;
-            visuals.widgets.active.bg_stroke = theme.focus_ring;
+            tokens.apply_style(ui.style_mut());
             show(ui, tokens)
         })
         .inner
@@ -513,5 +703,31 @@ impl Divider {
             ui.painter().vline(rect.center().x, rect.y_range(), stroke);
         }
         rect
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn container_outlines_can_change_without_affecting_contrast_inputs() {
+    let ctx = Context::default();
+    for (mode, preset) in [
+        (ThemeMode::Dark, BorderPolicy::TonalIslands),
+        (ThemeMode::HighContrastLight, BorderPolicy::HighContrast),
+        (
+            ThemeMode::Custom(Theme::MIDNIGHT_CONTRAST),
+            BorderPolicy::HighContrast,
+        ),
+    ] {
+        UiTokens::install(&ctx, mode, Density::Compact);
+        let initial = UiTokens::resolve(&ctx).theme;
+        assert_eq!(initial.container_policy(), preset);
+        for policy in [BorderPolicy::TonalIslands, BorderPolicy::HighContrast] {
+            UiTokens::set_container_outlines(&ctx, Some(policy));
+            let theme = UiTokens::resolve(&ctx).theme;
+            assert_eq!(theme.container_policy(), policy);
+            assert_eq!(theme.control_border(), initial.control_border());
+        }
+        UiTokens::set_container_outlines(&ctx, None);
+        assert_eq!(UiTokens::resolve(&ctx).theme.container_policy(), preset);
     }
 }

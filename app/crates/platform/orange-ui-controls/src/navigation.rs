@@ -340,7 +340,7 @@ pub fn pagination(
                     if *page == index {
                         Action::Primary
                     } else {
-                        Action::Outline
+                        Action::Secondary
                     },
                     true,
                     Button::new((index + 1).to_string())
@@ -364,6 +364,181 @@ pub fn pagination(
     response
 }
 
+/// Compact pagination with an editable page number, suitable for large collections.
+/// The stored page index is zero-based. Labels are supplied by the host.
+pub fn pagination_jump(
+    ui: &mut Ui,
+    page: &mut usize,
+    pages: usize,
+    previous: &str,
+    next: &str,
+    page_label: &str,
+) -> Response {
+    let before = *page;
+    *page = (*page).min(pages.saturating_sub(1));
+    let mut row = ui
+        .horizontal_wrapped(|ui| {
+            if arrow_button(ui, false, *page > 0, previous).clicked() {
+                *page -= 1;
+            }
+            let caption = ui.label(page_label);
+            let mut one_based = if pages == 0 { 0 } else { *page + 1 };
+            if ui
+                .add_enabled(
+                    pages > 0,
+                    egui::DragValue::new(&mut one_based).range(1..=pages.max(1)),
+                )
+                .labelled_by(caption.id)
+                .changed()
+            {
+                *page = one_based - 1;
+            }
+            ui.weak(format!("/ {pages}"));
+            if arrow_button(ui, true, page.saturating_add(1) < pages, next).clicked() {
+                *page += 1;
+            }
+        })
+        .response;
+    if *page != before {
+        row.mark_changed();
+    }
+    row
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PageLabels<'a> {
+    pub first: &'a str,
+    pub previous: &'a str,
+    pub next: &'a str,
+    pub last: &'a str,
+    pub page: &'a str,
+    pub jump: &'a str,
+    pub of: &'a str,
+}
+
+pub fn pagination_full(
+    ui: &mut Ui,
+    page: &mut usize,
+    pages: usize,
+    labels: PageLabels<'_>,
+) -> Response {
+    let before = *page;
+    *page = (*page).min(pages.saturating_sub(1));
+    let mut row = ui
+        .horizontal_wrapped(|ui| {
+            if boundary_button(ui, false, *page > 0, labels.first).clicked() {
+                *page = 0;
+            }
+            if arrow_button(ui, false, *page > 0, labels.previous).clicked() {
+                *page -= 1;
+            }
+            let label = ui.label(labels.page);
+            let mut value = if pages == 0 { 0 } else { *page + 1 };
+            if ui
+                .add_enabled(
+                    pages > 0,
+                    egui::DragValue::new(&mut value).range(1..=pages.max(1)),
+                )
+                .labelled_by(label.id)
+                .changed()
+            {
+                *page = value - 1;
+            }
+            ui.weak(format!("{} {pages}", labels.of));
+            if arrow_button(ui, true, page.saturating_add(1) < pages, labels.next).clicked() {
+                *page += 1;
+            }
+            if boundary_button(ui, true, page.saturating_add(1) < pages, labels.last).clicked() {
+                *page = pages.saturating_sub(1);
+            }
+        })
+        .response;
+    ui.horizontal_wrapped(|ui| {
+        let mut previous = None;
+        for index in page_window(*page, pages) {
+            if let Some(before) = previous
+                && index > before + 1
+            {
+                let jump = before + (index - before) / 2;
+                if ui
+                    .button("...")
+                    .accessible_name(format!("{} {}", labels.jump, jump + 1))
+                    .clicked()
+                {
+                    *page = jump;
+                }
+            }
+            if button(
+                ui,
+                Surface::Panel,
+                if *page == index {
+                    Action::Primary
+                } else {
+                    Action::Tertiary
+                },
+                true,
+                Button::new((index + 1).to_string()),
+            )
+            .clicked()
+            {
+                *page = index;
+            }
+            previous = Some(index);
+        }
+    });
+    if before != *page {
+        row.mark_changed();
+    }
+    row
+}
+
+fn page_window(current: usize, pages: usize) -> impl Iterator<Item = usize> {
+    let start = current.saturating_sub(2).min(pages.saturating_sub(5));
+    let end = (start + 5).min(pages);
+    (0..usize::from(start > 0))
+        .chain(start..end)
+        .chain((end..pages).rev().take(1))
+}
+
+#[test]
+fn numbered_pages_stay_bounded_at_both_ends() {
+    assert!(page_window(0, 0).next().is_none());
+    assert_eq!(
+        page_window(0, 1000).collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4, 999]
+    );
+    assert_eq!(
+        page_window(501, 1000).collect::<Vec<_>>(),
+        [0, 499, 500, 501, 502, 503, 999]
+    );
+    assert_eq!(
+        page_window(999, 1000).collect::<Vec<_>>(),
+        [0, 995, 996, 997, 998, 999]
+    );
+}
+
+fn boundary_button(ui: &mut Ui, end: bool, enabled: bool, name: &str) -> Response {
+    let atom = egui::Atom::paint(egui::Vec2::splat(14.0), move |ui, args| {
+        let center = args.rect.center();
+        let side = if end { 1.0 } else { -1.0 };
+        let angle = -side * std::f32::consts::FRAC_PI_2;
+        crate::paint_chevron(
+            ui,
+            center - egui::vec2(side * 1.5, 0.0),
+            angle,
+            args.fallback_text_color,
+        );
+        ui.painter().vline(
+            center.x + side * 4.0,
+            center.y - 4.0..=center.y + 4.0,
+            egui::Stroke::new(1.25, args.fallback_text_color),
+        );
+    });
+    crate::outline_button(ui, Surface::Panel, enabled, Button::new(atom))
+        .accessible_name(name)
+        .on_hover_text(name)
+}
+
 fn arrow_button(ui: &mut Ui, forward: bool, enabled: bool, name: &str) -> Response {
     let atom = egui::Atom::paint(egui::Vec2::splat(14.0), move |ui, args| {
         let center = args.rect.center();
@@ -377,15 +552,9 @@ fn arrow_button(ui: &mut Ui, forward: bool, enabled: bool, name: &str) -> Respon
             egui::Stroke::new(1.6, args.fallback_text_color),
         ));
     });
-    button(
-        ui,
-        Surface::Panel,
-        Action::Outline,
-        enabled,
-        Button::new(atom),
-    )
-    .accessible_name(name)
-    .on_hover_text(name)
+    crate::outline_button(ui, Surface::Panel, enabled, Button::new(atom))
+        .accessible_name(name)
+        .on_hover_text(name)
 }
 
 pub fn stepper(ui: &mut Ui, tokens: UiTokens, labels: &[&str], active: &mut usize) -> Response {
@@ -408,11 +577,7 @@ pub fn stepper(ui: &mut Ui, tokens: UiTokens, labels: &[&str], active: &mut usiz
                     );
                 }
                 let marked = i < *active;
-                let display = if marked {
-                    label.to_owned()
-                } else {
-                    format!("{}  {label}", i + 1)
-                };
+                let display = format!("{}  {label}", i + 1);
                 let response = button(
                     ui,
                     Surface::Panel,
@@ -421,7 +586,7 @@ pub fn stepper(ui: &mut Ui, tokens: UiTokens, labels: &[&str], active: &mut usiz
                     } else if marked {
                         Action::Toggle(true)
                     } else {
-                        Action::Outline
+                        Action::Secondary
                     },
                     true,
                     Button::new(display),
@@ -446,6 +611,384 @@ pub fn stepper(ui: &mut Ui, tokens: UiTokens, labels: &[&str], active: &mut usiz
     }
     response
 }
+#[derive(Debug, Default)]
+pub struct SearchDropdown {
+    query: String,
+}
+
+impl SearchDropdown {
+    /// A single-choice dropdown. With a search hint it filters by words.
+    /// Without one, repeated letters cycle through options starting with that letter.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        id: egui::Id,
+        selected: &mut usize,
+        options: &[&str],
+        search_hint: Option<&str>,
+        matches: impl Fn(&str, &str) -> bool,
+    ) -> Response {
+        self.show_styled(
+            ui,
+            id,
+            selected,
+            options,
+            search_hint,
+            matches,
+            crate::ButtonSpec::new(crate::ButtonStyle::Outline, crate::ButtonTone::Neutral),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the host supplies localization, matching and button style"
+    )]
+    pub fn show_styled(
+        &mut self,
+        ui: &mut Ui,
+        id: egui::Id,
+        selected: &mut usize,
+        options: &[&str],
+        search_hint: Option<&str>,
+        matches: impl Fn(&str, &str) -> bool,
+        spec: crate::ButtonSpec,
+    ) -> Response {
+        let before = *selected;
+        let mut response = ui
+            .push_id(id, |ui| {
+                crate::dropdown_button(
+                    ui,
+                    Surface::Card,
+                    spec.enabled(spec.enabled && !options.is_empty()),
+                    options.get(*selected).copied().unwrap_or_default(),
+                    |ui| {
+                        if let Some(hint) = search_hint {
+                            ui.horizontal(|ui| {
+                                let width = (ui.available_width() - 34.0).max(30.0);
+                                let field = ui.add(
+                                    egui::TextEdit::singleline(&mut self.query)
+                                        .hint_text(hint)
+                                        .desired_width(width)
+                                        .char_limit(128),
+                                );
+                                if !self.query.is_empty()
+                                    && ui.button("×").accessible_name(hint).clicked()
+                                {
+                                    self.query.clear();
+                                    field.request_focus();
+                                }
+                            });
+                        } else if let Some(letter) = ui.input(|input| {
+                            input.events.iter().find_map(|event| match event {
+                                egui::Event::Text(text) => {
+                                    text.chars().next().filter(|c| c.is_alphanumeric())
+                                }
+                                _ => None,
+                            })
+                        }) && let Some(index) = next_initial(options, *selected, letter)
+                        {
+                            *selected = index;
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(200.0)
+                            .show(ui, |ui| {
+                                let mut visible: Vec<_> = options
+                                    .iter()
+                                    .copied()
+                                    .enumerate()
+                                    .filter(|(_, option)| {
+                                        search_hint.is_none() || matches(&self.query, option)
+                                    })
+                                    .collect();
+                                if search_hint.is_some() && !self.query.trim().is_empty() {
+                                    visible.sort_by_cached_key(|(_, option)| {
+                                        search_rank(&self.query, option).unwrap_or(usize::MAX)
+                                    });
+                                }
+                                for (index, option) in visible {
+                                    let row = ui.selectable_label(*selected == index, option);
+                                    if before != *selected && *selected == index {
+                                        row.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if row.clicked() {
+                                        *selected = index;
+                                        self.query.clear();
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    },
+                )
+            })
+            .inner
+            .response;
+        if *selected != before {
+            response.mark_changed();
+        }
+        response
+    }
+}
+
+/// Prefix, substring and ordered-character matching. Lower values rank first.
+pub fn search_rank(query: &str, caption: &str) -> Option<usize> {
+    let word = |c: char| c.is_alphanumeric();
+    let query = query.to_lowercase();
+    let caption = caption.to_lowercase();
+    let mut rank: usize = 0;
+    for term in query.split(|c| !word(c)).filter(|term| !term.is_empty()) {
+        if caption.starts_with(term) {
+            continue;
+        }
+        if caption
+            .split(|c| !word(c))
+            .any(|part| part.starts_with(term))
+        {
+            rank = rank.saturating_add(1);
+        } else if let Some(index) = caption.find(term) {
+            rank = rank.saturating_add(4 + index.min(16));
+        } else {
+            let mut chars = caption.chars();
+            let mut gaps: usize = 0;
+            for c in term.chars() {
+                gaps = gaps.saturating_add(chars.position(|candidate| candidate == c)?);
+            }
+            rank = rank.saturating_add(32 + gaps.min(128));
+        }
+    }
+    Some(rank)
+}
+
+#[test]
+fn dropdown_match_prefers_prefixes_and_accepts_separators_and_missing_letters() {
+    assert_eq!(search_rank("PRE", "Presets"), Some(0));
+    assert!(search_rank("pre", "Session presets") < search_rank("prst", "Session presets"));
+    assert!(search_rank("studio-prst", "Studio preset").is_some());
+    assert_eq!(search_rank("morocco", "Mexico"), None);
+}
+
+fn next_initial(options: &[&str], current: usize, letter: char) -> Option<usize> {
+    let letter = letter.to_lowercase().to_string();
+    let starts = |text: &str| text.trim_start().to_lowercase().starts_with(&letter);
+    let after = if options.get(current).is_some_and(|text| starts(text)) {
+        current + 1
+    } else {
+        0
+    };
+    (after..options.len())
+        .chain(0..after)
+        .find(|&index| starts(options[index]))
+}
+
+/// Sort state shared by table headers and caller-owned rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TableSort(Option<(usize, bool)>);
+
+/// Shared column widths for headers and rows. Flexible columns share the space left
+/// after the trailing action column and inter-column gaps.
+#[derive(Clone, Copy, Debug)]
+pub struct TableColumnWidths {
+    flexible: f32,
+    trailing: Option<f32>,
+}
+
+impl TableColumnWidths {
+    pub fn new(width: f32, gap: f32, flexible_columns: usize, trailing: Option<f32>) -> Self {
+        let gaps = (flexible_columns + usize::from(trailing.is_some())).saturating_sub(1);
+        let content_width = (width - gap * gaps as f32).max(0.0);
+        let trailing = trailing.map(|preferred| preferred.min(content_width / 3.0));
+        let flexible = (content_width - trailing.unwrap_or(0.0)) / flexible_columns.max(1) as f32;
+        Self { flexible, trailing }
+    }
+
+    pub fn flexible(self) -> f32 {
+        self.flexible
+    }
+    pub fn trailing(self) -> Option<f32> {
+        self.trailing
+    }
+}
+
+/// Places a cell's widget inside a reserved row height and column width.
+pub fn table_cell(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    alignment: egui::Align,
+    widget: impl egui::Widget,
+) -> Response {
+    let layout = match alignment {
+        egui::Align::Min => egui::Layout::left_to_right(egui::Align::Center),
+        egui::Align::Center => egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+        egui::Align::Max => egui::Layout::right_to_left(egui::Align::Center),
+    };
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.set_min_size(size);
+        ui.add(widget)
+    })
+    .inner
+}
+
+#[cfg(test)]
+#[test]
+fn table_cells_align_contents_to_their_own_column_edges() {
+    let ctx = egui::Context::default();
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut left = egui::Rect::NOTHING;
+        let mut right = egui::Rect::NOTHING;
+        let size = egui::vec2(140.0, 28.0);
+        ui.horizontal(|ui| {
+            left = table_cell(ui, size, egui::Align::Min, egui::Label::new("Track")).rect;
+            right = table_cell(ui, size, egui::Align::Max, egui::Label::new("1:12")).rect;
+        });
+        let span = right.right() - left.left();
+        assert!(
+            span >= 2.0 * size.x,
+            "cells should reserve both columns: {span}"
+        );
+    })
+    .drop_without_applying_deltas();
+}
+
+impl TableSort {
+    pub fn active(&self) -> Option<(usize, bool)> {
+        self.0
+    }
+
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    pub fn header(&mut self, ui: &mut Ui, column: usize, label: &str) -> Response {
+        let direction = self.0.filter(|&(key, _)| key == column);
+        let sort_icon = egui::Atom::paint(egui::vec2(10.0, 12.0), move |ui, args| {
+            let center = args.rect.center();
+            let paint = |offset: f32, down: bool, active: bool| {
+                let y = if down { 1.0 } else { -1.0 };
+                let at = center + egui::vec2(0.0, offset);
+                let color =
+                    args.fallback_text_color
+                        .gamma_multiply(if active { 1.0 } else { 0.55 });
+                ui.painter().add(egui::Shape::convex_polygon(
+                    [(-3.0, -y), (3.0, -y), (0.0, 2.0 * y)]
+                        .map(|(x, y)| at + egui::vec2(x, y))
+                        .to_vec(),
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            };
+            match direction {
+                Some((_, down)) => paint(0.0, down, true),
+                None => {
+                    paint(-3.0, false, false);
+                    paint(3.0, true, false);
+                }
+            }
+        });
+        let mut response = button(
+            ui,
+            Surface::Panel,
+            Action::Tertiary,
+            true,
+            Button::new((label, egui::Atom::grow(), sort_icon))
+                .truncate()
+                .min_size(egui::vec2(ui.available_width(), 0.0)),
+        );
+        if response.clicked() {
+            self.0 = Some((column, direction == Some((column, false))));
+            response.mark_changed();
+        }
+        response
+    }
+
+    pub fn set(&mut self, column: usize, descending: bool) {
+        self.0 = Some((column, descending));
+    }
+
+    /// Applies the active column and direction using the host's typed comparator.
+    pub fn order<T>(&self, rows: &mut [T], compare: impl Fn(usize, &T, &T) -> std::cmp::Ordering) {
+        if let Some((column, descending)) = self.0 {
+            rows.sort_by(|a, b| {
+                let order = compare(column, a, b);
+                if descending { order.reverse() } else { order }
+            });
+        }
+    }
+}
+
+#[test]
+fn typeahead_cycles_initials_in_display_order() {
+    let choices = ["Brazil", "Mexico", "Morocco", "Peru"];
+    assert_eq!(next_initial(&choices, 3, 'm'), Some(1));
+    assert_eq!(next_initial(&choices, 1, 'M'), Some(2));
+    assert_eq!(next_initial(&choices, 2, 'm'), Some(1));
+}
+
+#[test]
+fn opening_typeahead_and_typing_again_selects_the_next_match() {
+    let ctx = egui::Context::default();
+    let options = ["Brazil", "Mexico", "Morocco", "Peru"];
+    let mut selected = 0;
+    let mut dropdown = SearchDropdown::default();
+    let mut frame = |events| {
+        let mut rect = egui::Rect::NOTHING;
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                rect = dropdown
+                    .show(
+                        ui,
+                        egui::Id::unique("regions"),
+                        &mut selected,
+                        &options,
+                        None,
+                        |_, _| true,
+                    )
+                    .rect;
+            },
+        )
+        .drop_without_applying_deltas();
+        (rect, selected)
+    };
+    let (rect, _) = frame(vec![]);
+    let pos = rect.center();
+    let mouse = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(pos), mouse(true)]);
+    frame(vec![mouse(false)]);
+    frame(vec![]);
+    assert_eq!(frame(vec![egui::Event::Text("m".into())]).1, 1);
+    assert_eq!(frame(vec![egui::Event::Text("m".into())]).1, 2);
+    assert_eq!(frame(vec![egui::Event::Text("M".into())]).1, 1);
+}
+
+#[test]
+fn table_widths_reserve_action_and_gap_space() {
+    let columns = TableColumnWidths::new(300.0, 8.0, 2, Some(60.0));
+    assert_eq!(columns.flexible(), 112.0);
+    assert_eq!(columns.trailing(), Some(60.0));
+    let columns = TableColumnWidths::new(32.0, 8.0, 2, None);
+    assert_eq!(columns.flexible(), 12.0);
+    assert_eq!(columns.trailing(), None);
+}
+
+#[test]
+fn table_sort_uses_the_selected_column_and_direction() {
+    let mut rows = [("Room", 42), ("Voice", 61), ("Brass", 106)];
+    TableSort(Some((0, false))).order(&mut rows, |_, a, b| a.0.cmp(b.0));
+    assert_eq!(rows.map(|row| row.0), ["Brass", "Room", "Voice"]);
+    TableSort(Some((1, true))).order(&mut rows, |column, a, b| {
+        assert_eq!(column, 1);
+        a.1.cmp(&b.1)
+    });
+    assert_eq!(rows.map(|row| row.1), [106, 61, 42]);
+}
+
 #[derive(Debug, Default)]
 pub struct MultiSelect {
     pub query: String,
@@ -503,11 +1046,26 @@ impl MultiSelect {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CalendarDate {
     year: i32,
     month: u8,
     day: u8,
+}
+
+/// Host-supplied labels and optional reference date for a popup calendar.
+#[derive(Clone, Copy, Debug)]
+pub struct CalendarPickerConfig<'a> {
+    pub weekdays: [&'a str; 7],
+    pub months: Option<[&'a str; 12]>,
+    pub previous: &'a str,
+    pub next: &'a str,
+    pub today: Option<(CalendarDate, &'a str)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CalendarPickerEvent {
+    Selected(CalendarDate),
 }
 
 impl CalendarDate {
@@ -519,6 +1077,11 @@ impl CalendarDate {
             month,
             day: day.clamp(1, month_days(year, month)),
         }
+    }
+
+    pub fn shift_month(self, delta: i32) -> Self {
+        let (year, month) = adjacent_month(self.year, self.month, delta);
+        Self::new(year, month, self.day)
     }
 
     pub fn parts(self) -> (i32, u8, u8) {
@@ -538,18 +1101,58 @@ impl CalendarDate {
         previous: &str,
         next: &str,
     ) -> Response {
+        self.picker_with_today(ui, days, months, previous, next, None)
+    }
+
+    /// Like the localized calendar picker, with an optional host-local Today action.
+    pub fn picker_with_today(
+        &mut self,
+        ui: &mut Ui,
+        days: [&str; 7],
+        months: Option<[&str; 12]>,
+        previous: &str,
+        next: &str,
+        today: Option<(Self, &str)>,
+    ) -> Response {
+        self.show_picker(
+            ui,
+            CalendarPickerConfig {
+                weekdays: days,
+                months,
+                previous,
+                next,
+                today,
+            },
+        )
+        .0
+    }
+
+    /// Draws the date field and emits a selection only when the user activates a day.
+    pub fn show_picker(
+        &mut self,
+        ui: &mut Ui,
+        config: CalendarPickerConfig<'_>,
+    ) -> (Response, Option<CalendarPickerEvent>) {
+        let CalendarPickerConfig {
+            weekdays,
+            months,
+            previous,
+            next,
+            today,
+        } = config;
         let tokens = UiTokens::resolve(ui.ctx());
         let theme = tokens.theme;
-        let label = format!("{:04}-{:02}-{:02}", self.year, self.month, self.day);
+        let label = self.to_string();
         let id = ui.next_auto_id();
+        let mut event = None;
         let mut changed = false;
-        let width = ui.available_width().clamp(140.0, 252.0);
+        let width = ui.available_width().min(252.0);
         let mut response = ui.add_sized(
             [width, ui.spacing().interact_size.y],
             Button::new(label)
                 .fill(theme.bg_elevated())
-                .stroke(theme.border_strong)
-                .corner_radius(theme.radius),
+                .stroke(theme.control_outline())
+                .corner_radius(theme.radii().radius_md),
         );
         crate::paint_chevron(
             ui,
@@ -558,20 +1161,35 @@ impl CalendarDate {
             theme.text_muted,
         );
         let popup_id = id.with("calendar-popup");
-        let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-        if !was_open && response.clicked() {
+        let was_open = crate::overlay::is_open(ui.ctx(), popup_id);
+        if !was_open && !response.clicked() {
+            return (response, None);
+        }
+        if !was_open {
             ui.data_mut(|data| {
                 data.remove::<(i32, u8)>(id);
                 data.remove::<u8>(id.with("jump"));
             });
         }
-        let escape = was_open && ui.input(|input| input.key_pressed(egui::Key::Escape));
-        egui::Popup::menu(&response)
-            .id(popup_id)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .frame(crate::components::surface_frame(tokens))
-            .show(|ui| {
-                ui.set_width(224.0);
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let padding = 2.0 * ui.spacing().button_padding.x;
+        let month_label_width = months.map_or(30.0, |labels| {
+            labels
+                .into_iter()
+                .map(|label| {
+                    ui.painter()
+                        .layout_no_wrap(label.to_owned(), font.clone(), theme.text)
+                        .size()
+                        .x
+                        + padding
+                })
+                .fold(0.0, f32::max)
+        });
+        let max_width = (ui.ctx().content_rect().width() - 24.0).max(1.0);
+        let popup_width = (3.0 * month_label_width + 16.0).max(272.0).min(max_width);
+        crate::overlay::show(ui, &response, popup_id, Some(popup_width), |ui| {
+            ui.set_width(popup_width);
+            ui.scope(|ui| {
                 let (mut year, mut month) = ui
                     .ctx()
                     .data(|data| data.get_temp(id))
@@ -579,45 +1197,43 @@ impl CalendarDate {
                 ui.visuals_mut().override_text_color = None;
                 ui.visuals_mut().selection.bg_fill = theme.primary;
                 ui.visuals_mut().selection.stroke = egui::Stroke::new(1.0, theme.on_primary);
-                let side = (ui.available_width() - 6.0 * 4.0) / 7.0;
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                 let jump_id = id.with("jump");
                 // Days, months and years replace one another inside the same popup.
                 let mut page = ui.data(|d| d.get_temp::<u8>(jump_id)).unwrap_or(0);
-                let first_year = ((year - 1) / 12) * 12 + 1;
                 let before = (year, month, page);
-                let cell_h = side.max(ui.spacing().interact_size.y);
-                let heading_height = ui.spacing().interact_size.y;
-                ui.set_height(heading_height + 1.0 + 20.0 + 8.0 * 4.0 + 6.0 * cell_h);
+                let cell_h = tokens.density.row_height();
+                let h = ui.spacing().interact_size.y;
+                ui.set_height(h + 5.0 + 7.0 * cell_h + today.map_or(0.0, |_| h + 4.0));
                 let heading = ui
                     .horizontal(|ui| {
-                        let h = ui.spacing().interact_size.y;
-                        let middle =
-                            (ui.available_width() - 2.0 * h - 2.0 * ui.spacing().item_spacing.x)
-                                .max(1.0);
                         let back = ui
                             .add_sized([h, h], Button::new("<").frame(false))
                             .accessible_name(previous)
                             .clicked();
-                        let title = match page {
-                            1 => year.to_string(),
-                            2 => format!("{} – {}", first_year, (first_year + 11).min(9999)),
-                            _ => months.map_or_else(
-                                || format!("{year:04}-{month:02}"),
-                                |names| format!("{} {year}", names[usize::from(month - 1)]),
-                            ),
-                        };
-                        let heading = ui.add_sized(
-                            [middle, h],
-                            Button::new(egui::RichText::new(title).strong())
-                                .frame(false)
-                                .truncate(),
+                        let year_width = (padding + 34.0).min(ui.available_width() * 0.35);
+                        let available = (ui.available_width() - h - year_width - 8.0).max(1.0);
+                        let month_label = months.map_or_else(
+                            || format!("{month:02}"),
+                            |names| names[usize::from(month - 1)].to_owned(),
                         );
-                        if !was_open {
-                            heading.request_focus();
+                        let month_button = ui
+                            .add_sized(
+                                [available, h],
+                                Button::new(month_label.as_str())
+                                    .truncate()
+                                    .selected(page == 1),
+                            )
+                            .on_hover_text(month_label);
+                        if month_button.clicked() {
+                            page = if page == 1 { 0 } else { 1 };
                         }
-                        if heading.clicked() {
-                            page = (page + 1) % 3;
+                        let year_button = ui.add_sized(
+                            [year_width, h],
+                            Button::new(year.to_string()).truncate().selected(page == 2),
+                        );
+                        if year_button.clicked() {
+                            page = if page == 2 { 0 } else { 2 };
                         }
                         let forward = ui
                             .add_sized([h, h], Button::new(">").frame(false))
@@ -632,16 +1248,33 @@ impl CalendarDate {
                                     (year + delta * if page == 2 { 12 } else { 1 }).clamp(1, 9999);
                             }
                         }
-                        heading
+                        month_button
                     })
                     .inner;
-                ui.add(egui::Separator::default().spacing(1.0));
+                if let Some((date, label)) = today
+                    && ui
+                        .add_sized(
+                            [ui.available_width(), h],
+                            Button::new(label)
+                                .truncate()
+                                .corner_radius(theme.radii().radius_pill),
+                        )
+                        .clicked()
+                {
+                    changed = *self != date;
+                    *self = date;
+                    event = Some(CalendarPickerEvent::Selected(date));
+                    response.request_focus();
+                    ui.close();
+                }
+                ui.add_space(1.0);
                 if page != 0 {
                     let year_page = page == 2;
                     let width = ((ui.available_width() - 8.0) / 3.0).max(1.0);
                     egui::Grid::new(id.with(("date-jump", page)))
                         .min_col_width(width)
                         .num_columns(3)
+                        .max_col_width(width)
                         .show(ui, |ui| {
                             for n in 0..12_u8 {
                                 let y = ((year - 1) / 12) * 12 + 1 + i32::from(n);
@@ -659,13 +1292,18 @@ impl CalendarDate {
                                     )
                                 };
                                 let ink = if active { theme.on_primary } else { theme.text };
-                                let mut b = Button::new(egui::RichText::new(name).color(ink))
-                                    .truncate()
-                                    .frame(false);
+                                let mut b =
+                                    Button::new(egui::RichText::new(name.as_str()).color(ink))
+                                        .truncate()
+                                        .frame(false);
                                 if active {
                                     b = b.frame(true).selected(true).fill(theme.primary);
                                 }
-                                if ui.add_sized([width, cell_h], b).clicked() {
+                                if ui
+                                    .add_sized([width, cell_h], b)
+                                    .on_hover_text(name)
+                                    .clicked()
+                                {
                                     heading.request_focus();
                                     if year_page {
                                         year = y;
@@ -680,67 +1318,219 @@ impl CalendarDate {
                                 }
                             }
                         });
-                    keep_page(ui, (id, jump_id), before, (year, month, page));
-                    return;
+                } else {
+                    let month = Self::new(year, month, 1);
+                    let selected = CalendarRange {
+                        start: Some(*self),
+                        end: None,
+                    };
+                    let focus_day = (!was_open).then_some(self.day);
+                    if let Some(date) = render_calendar_month(
+                        ui,
+                        id.with("calendar"),
+                        month,
+                        weekdays,
+                        selected,
+                        focus_day,
+                    ) {
+                        changed = *self != date;
+                        *self = date;
+                        event = Some(CalendarPickerEvent::Selected(date));
+                        response.request_focus();
+                        ui.close();
+                    }
                 }
                 keep_page(ui, (id, jump_id), before, (year, month, page));
-                let offset = monday_offset(year, month);
-                egui::Grid::new(id.with("calendar"))
-                    .min_col_width(side)
-                    .spacing(egui::vec2(4.0, 4.0))
-                    .show(ui, |ui| {
-                        for day in days {
-                            ui.add_sized(
-                                [side, 20.0],
-                                egui::Label::new(egui::RichText::new(day).weak()),
-                            );
-                        }
-                        ui.end_row();
-                        for cell in 0u8..42 {
-                            if let Some(day) = cell
-                                .checked_sub(offset)
-                                .map(|day| day + 1)
-                                .filter(|day| *day <= month_days(year, month))
-                            {
-                                let date = Self { year, month, day };
-                                if ui
-                                    .add_sized(
-                                        [side, cell_h],
-                                        if *self == date {
-                                            Button::new(
-                                                egui::RichText::new(day.to_string())
-                                                    .color(theme.on_primary),
-                                            )
-                                            .fill(theme.primary)
-                                            .selected(true)
-                                        } else {
-                                            Button::new(day.to_string()).frame(false)
-                                        },
-                                    )
-                                    .clicked()
-                                {
-                                    changed = *self != date;
-                                    *self = date;
-                                    response.request_focus();
-                                    ui.close();
-                                }
-                            } else {
-                                ui.allocate_space(egui::vec2(side, cell_h));
-                            }
-                            if cell % 7 == 6 {
-                                ui.end_row();
-                            }
-                        }
-                    });
             });
-        if escape {
-            response.request_focus();
-        }
+        });
         if changed {
             response.mark_changed();
         }
-        response
+        (response, event)
     }
+}
+
+impl std::fmt::Display for CalendarDate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CalendarRange {
+    pub start: Option<CalendarDate>,
+    pub end: Option<CalendarDate>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CalendarRangeEvent {
+    Started(CalendarDate),
+    Completed {
+        start: CalendarDate,
+        end: CalendarDate,
+    },
+}
+
+impl CalendarRange {
+    pub fn select(&mut self, day: CalendarDate) {
+        self.select_with_event(day);
+    }
+
+    pub fn select_with_event(&mut self, day: CalendarDate) -> CalendarRangeEvent {
+        if let (Some(start), None) = (self.start, self.end) {
+            let (start, end) = (start.min(day), start.max(day));
+            self.start = Some(start);
+            self.end = Some(end);
+            CalendarRangeEvent::Completed { start, end }
+        } else {
+            self.start = Some(day);
+            self.end = None;
+            CalendarRangeEvent::Started(day)
+        }
+    }
+}
+
+/// Draws a month grid for single-day or range selection. The host owns navigation.
+pub fn calendar_month(
+    ui: &mut Ui,
+    id: egui::Id,
+    month: CalendarDate,
+    weekdays: [&str; 7],
+    selected: CalendarRange,
+) -> Option<CalendarDate> {
+    render_calendar_month(ui, id, month, weekdays, selected, None)
+}
+
+fn render_calendar_month(
+    ui: &mut Ui,
+    id: egui::Id,
+    month: CalendarDate,
+    weekdays: [&str; 7],
+    selected: CalendarRange,
+    focus_day: Option<u8>,
+) -> Option<CalendarDate> {
+    let tokens = UiTokens::resolve(ui.ctx());
+    let theme = tokens.theme;
+    let height = tokens.density.row_height();
+    let (grid, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height * 7.0),
+        egui::Sense::hover(),
+    );
+    let width = grid.width() / 7.0;
+    let offset = monday_offset(month.year, month.month);
+    let count = month_days(month.year, month.month);
+    let day_id = |day| id.with((month.year, month.month, day));
+    let focused = ui.memory(|memory| (1..=count).find(|day| memory.has_focus(day_id(*day))));
+    let arrow_target = focused.and_then(|day| {
+        let keys = crate::consume_plain_keys(
+            ui,
+            [
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::ArrowUp,
+                egui::Key::ArrowDown,
+            ],
+        );
+        let delta = keys
+            .into_iter()
+            .zip([-1, 1, -7, 7])
+            .find_map(|(pressed, delta)| pressed.then_some(delta))?;
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+        Some(day.saturating_add_signed(delta).clamp(1, count))
+    });
+    let painter = ui.painter_at(grid);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let cell = |row: u8, column: u8| {
+        egui::Rect::from_min_size(
+            grid.min + egui::vec2(width * f32::from(column), height * f32::from(row)),
+            egui::vec2(width, height),
+        )
+    };
+    for (column, label) in (0u8..7).zip(weekdays) {
+        let rect = cell(0, column);
+        painter.with_clip_rect(rect).text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font.clone(),
+            theme.text_muted,
+        );
+    }
+    let mut clicked = None;
+    let tint = theme.bg_surface().lerp_to_gamma(theme.primary, 0.2);
+    for row in 0..6u8 {
+        let days = (0..7u8).filter_map(|column| {
+            let day = (row * 7 + column + 1)
+                .checked_sub(offset)
+                .filter(|day| (1..=count).contains(day))?;
+            Some((column, CalendarDate::new(month.year, month.month, day)))
+        });
+        if let (Some(start), Some(end)) = (selected.start, selected.end)
+            && start < end
+        {
+            let mut covered = days
+                .clone()
+                .filter(|(_, date)| (start..=end).contains(date));
+            if let Some((first, first_date)) = covered.next() {
+                let (last, last_date) = covered.next_back().unwrap_or((first, first_date));
+                let mut band = cell(row + 1, first)
+                    .union(cell(row + 1, last))
+                    .shrink2(egui::vec2(0.0, 3.0));
+                if first_date == start {
+                    band.min.x += width / 2.0;
+                }
+                if last_date == end {
+                    band.max.x -= width / 2.0;
+                }
+                painter.rect_filled(band, 0, tint);
+            }
+        }
+        for (column, date) in days {
+            let rect = cell(row + 1, column);
+            let endpoint = selected.start == Some(date) || selected.end == Some(date);
+            let name = date.to_string();
+            let button = ui.interact(rect, day_id(date.day), egui::Sense::click());
+            if focus_day.or(arrow_target) == Some(date.day) {
+                button.request_focus();
+            }
+            button.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::RadioButton,
+                    button.enabled(),
+                    endpoint,
+                    &name,
+                )
+            });
+            let fill = if endpoint {
+                theme.primary
+            } else if button.hovered() {
+                theme.bg_elevated()
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            painter.rect_filled(
+                rect.shrink2(egui::vec2(0.0, 3.0)),
+                theme.radii().radius_pill,
+                fill,
+            );
+            painter.with_clip_rect(rect).text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                date.day.to_string(),
+                font.clone(),
+                if endpoint {
+                    theme.on_primary
+                } else {
+                    theme.text
+                },
+            );
+            theme.focus(ui, &button);
+            if button.clicked() {
+                clicked = Some(date);
+            }
+        }
+    }
+    clicked
 }
 
 /// Remembers the shown month and picker page when they changed this frame.
@@ -759,7 +1549,9 @@ fn keep_page(
 }
 
 fn adjacent_month(year: i32, month: u8, delta: i32) -> (i32, u8) {
-    let index = ((year - 1) * 12 + i32::from(month) - 1 + delta).clamp(0, 9999 * 12 - 1);
+    let index = ((year - 1) * 12 + i32::from(month) - 1)
+        .saturating_add(delta)
+        .clamp(0, 9999 * 12 - 1);
     (index / 12 + 1, u8::try_from(index % 12 + 1).unwrap_or(1))
 }
 
@@ -809,8 +1601,18 @@ mod tests {
                         ui,
                         ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
                         Some([
-                            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
-                            "Nov", "Dec",
+                            "January",
+                            "February",
+                            "March",
+                            "April",
+                            "May",
+                            "June",
+                            "July",
+                            "August",
+                            "September",
+                            "October",
+                            "November",
+                            "December",
                         ]),
                         "Previous",
                         "Next",
@@ -857,17 +1659,21 @@ mod tests {
         click_label("2023-12-31", &mut frame);
         let (days, initial, _, bounds) = frame(Vec::new());
         let bounds = bounds.expect("popup bounds");
-        assert!((text_center(&days, "Dec 2023").unwrap().x - bounds.center().x).abs() < 2.0);
+        assert!(text_center(&days, "December").unwrap().x < text_center(&days, "2023").unwrap().x);
         click_label(">", &mut frame);
-        assert!(text_center(&frame(Vec::new()).0, "Jan 2024").is_some());
+        let days = frame(Vec::new()).0;
+        assert!(text_center(&days, "January").is_some() && text_center(&days, "2024").is_some());
         click_label("<", &mut frame);
-        click_label("Dec 2023", &mut frame);
+        click_label("December", &mut frame);
         let (month_shapes, uncommitted, _, months) = frame(Vec::new());
         assert_eq!(initial, uncommitted);
-        assert!((bounds.size() - months.unwrap().size()).length() < 0.1);
+        assert!(
+            (bounds.size() - months.unwrap().size()).length() < 0.1,
+            "days {bounds:?}, months {months:?}"
+        );
         let theme = UiTokens::resolve(&ctx).theme;
         assert!(month_shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Dec"
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "December"
                 && text.galley.job.sections.iter().any(|section| section.format.color == theme.on_primary))
         }));
         click_label("2023", &mut frame);
@@ -875,17 +1681,25 @@ mod tests {
         assert_eq!(initial, uncommitted);
         assert!((bounds.size() - years.unwrap().size()).length() < 0.1);
         click_label("2024", &mut frame);
-        click_label("Feb", &mut frame);
+        click_label("February", &mut frame);
         click_label("29", &mut frame);
         let (_, selected, focused, _) = frame(Vec::new());
         assert_eq!(selected.parts(), (2024, 2, 29));
         assert!(focused);
         frame(press(egui::Key::Enter));
-        assert!(text_center(&frame(Vec::new()).0, "Feb 2024").is_some());
+        assert!(text_center(&frame(Vec::new()).0, "February").is_some());
         frame(press(egui::Key::Escape));
         let (closed, _, focused, _) = frame(Vec::new());
         assert!(focused);
-        assert!(text_center(&closed, "Feb 2024").is_none());
+        assert!(text_center(&closed, "February").is_none());
+        frame(press(egui::Key::Enter));
+        assert!(text_center(&frame(Vec::new()).0, "February").is_some());
+        frame(press(egui::Key::ArrowLeft));
+        assert_eq!(frame(Vec::new()).1.parts(), (2024, 2, 29));
+        frame(press(egui::Key::Enter));
+        let (_, selected, focused, _) = frame(Vec::new());
+        assert_eq!(selected.parts(), (2024, 2, 28));
+        assert!(focused);
     }
 
     #[test]
@@ -901,6 +1715,197 @@ mod tests {
     }
 }
 
+/// Selects hours or five-minute positions on a clock face.
+/// Use the wheels or a numeric field alongside it for single-minute precision.
+/// A normalized 24-hour clock value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TimeOfDay([u8; 3]);
+
+impl TimeOfDay {
+    pub const fn new(hour: u8, minute: u8, second: u8) -> Self {
+        Self([hour % 24, minute % 60, second % 60])
+    }
+
+    pub const fn parts(self) -> [u8; 3] {
+        self.0
+    }
+
+    pub fn format(self, period: Option<DayPeriodLabels<'_>>) -> String {
+        let [hour, minute, second] = self.0;
+        if let Some(period) = period {
+            let display_hour = (hour + 11) % 12 + 1;
+            let marker = if hour < 12 { period.am } else { period.pm };
+            format!("{display_hour:02}:{minute:02}:{second:02} {marker}")
+        } else {
+            format!("{hour:02}:{minute:02}:{second:02}")
+        }
+    }
+
+    /// Edits a draft with the clock wheels and commits it when the confirmation
+    /// button is activated. Escape or clicking outside discards the draft.
+    pub fn show_picker(
+        &mut self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        config: ClockPickerConfig<'_>,
+    ) -> (Response, Option<ClockPickerEvent>) {
+        let mut response = ui
+            .button(egui::RichText::new(self.format(config.period)).monospace())
+            .accessible_name(config.edit);
+        let popup_id = response.id.with("clock");
+        let draft_id = popup_id.with("draft");
+        if !crate::overlay::is_open(ui.ctx(), popup_id) && response.clicked() {
+            ui.data_mut(|data| data.insert_temp(draft_id, *self));
+        }
+        let width = if config.period.is_some() {
+            248.0
+        } else {
+            196.0
+        };
+        let mut event = None;
+        crate::overlay::show(ui, &response, popup_id, Some(width), |ui| {
+            ui.set_width(width);
+            let mut draft = ui.data(|data| data.get_temp(draft_id)).unwrap_or(*self);
+            if clock_wheels_with_period(ui, tokens, &mut draft.0, config.units, config.period)
+                .changed()
+            {
+                ui.data_mut(|data| data.insert_temp(draft_id, draft));
+            }
+            if ui.button(config.confirm).clicked() {
+                event = Some(ClockPickerEvent::Confirmed(draft));
+                response.request_focus();
+                crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
+            }
+        });
+        if let Some(ClockPickerEvent::Confirmed(value)) = event {
+            if *self != value {
+                *self = value;
+                response.mark_changed();
+            }
+        }
+        (response, event)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ClockPickerConfig<'a> {
+    pub units: [&'a str; 3],
+    pub period: Option<DayPeriodLabels<'a>>,
+    pub edit: &'a str,
+    pub confirm: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockPickerEvent {
+    Confirmed(TimeOfDay),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IntervalUnit {
+    Seconds,
+    Minutes,
+    Hours,
+}
+
+impl IntervalUnit {
+    pub const fn seconds(self) -> u64 {
+        match self {
+            Self::Seconds => 1,
+            Self::Minutes => 60,
+            Self::Hours => 3600,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RepeatInterval {
+    pub count: std::num::NonZeroU16,
+    pub unit: IntervalUnit,
+}
+
+impl RepeatInterval {
+    pub fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.count.get()) * self.unit.seconds())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clock_and_interval_keep_distinct_units_and_values() {
+    let period = Some(DayPeriodLabels {
+        unit: "Period",
+        am: "AM",
+        pm: "PM",
+    });
+    assert_eq!(TimeOfDay::new(0, 2, 3).format(period), "12:02:03 AM");
+    assert_eq!(TimeOfDay::new(12, 2, 3).format(period), "12:02:03 PM");
+    assert_eq!(TimeOfDay::new(23, 2, 3).format(None), "23:02:03");
+    let interval = RepeatInterval {
+        count: std::num::NonZeroU16::new(2).unwrap(),
+        unit: IntervalUnit::Hours,
+    };
+    assert_eq!(interval.duration().as_secs(), 7200);
+}
+
+pub fn clock_face(ui: &mut Ui, tokens: UiTokens, time: &mut [u8; 3], minutes: bool) -> Response {
+    let diameter = ui.available_width().clamp(76.0, 184.0);
+    let (rect, mut response) =
+        ui.allocate_exact_size(egui::Vec2::splat(diameter), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let theme = tokens.theme;
+    painter.circle_filled(rect.center(), diameter * 0.5, theme.bg_elevated());
+    let step = if minutes { 5 } else { 1 };
+    let value = if minutes { &mut time[1] } else { &mut time[0] };
+    let cycle = if minutes { 60 } else { 12 };
+    let selected = (*value % cycle) / step;
+    let position = |index: u8| {
+        let angle = f32::from(index) * std::f32::consts::TAU / 12.0 - std::f32::consts::FRAC_PI_2;
+        rect.center() + egui::Vec2::angled(angle) * diameter * 0.37
+    };
+    painter.line_segment(
+        [rect.center(), position(selected)],
+        egui::Stroke::new(2.0, theme.primary),
+    );
+    let size = egui::Vec2::splat((diameter * 0.17).min(30.0));
+    for index in 0..12 {
+        let number = index * step;
+        let label = if minutes {
+            format!("{number:02}")
+        } else if index == 0 {
+            "12".into()
+        } else {
+            number.to_string()
+        };
+        let active = index == selected;
+        let hit = ui.put(
+            egui::Rect::from_center_size(position(index), size),
+            Button::new(
+                egui::RichText::new(label)
+                    .size((size.x * 0.52).max(9.0))
+                    .color(if active { theme.on_primary } else { theme.text }),
+            )
+            .corner_radius(theme.radii().radius_pill)
+            .fill(if active {
+                theme.primary
+            } else {
+                theme.bg_elevated()
+            }),
+        );
+        if hit.clicked() {
+            let result = if minutes {
+                number
+            } else {
+                (*value / 12).min(1) * 12 + number
+            };
+            if result != *value {
+                *value = result;
+                response.mark_changed();
+            }
+        }
+    }
+    response
+}
+
 /// Three cyclic time columns. Drag a column vertically, scroll over it, or
 /// use its arrow keys. Each unit wraps independently.
 pub fn clock_wheels(
@@ -909,17 +1914,61 @@ pub fn clock_wheels(
     time: &mut [u8; 3],
     units: [&str; 3],
 ) -> Response {
-    let mut changed = false;
+    clock_wheels_with_period(ui, tokens, time, units, None)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DayPeriodLabels<'a> {
+    pub unit: &'a str,
+    pub am: &'a str,
+    pub pm: &'a str,
+}
+
+/// Adds an optional 12-hour period column while keeping the stored time in 24-hour form.
+pub fn clock_wheels_with_period(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    time: &mut [u8; 3],
+    units: [&str; 3],
+    period: Option<DayPeriodLabels<'_>>,
+) -> Response {
+    let original = *time;
+    let [hour, minute, second] = *time;
+    let hour = hour % 24;
+    let mut values = [
+        if period.is_some() { hour % 12 } else { hour },
+        minute,
+        second,
+        hour / 12,
+    ];
+    let labels = [
+        units[0],
+        units[1],
+        units[2],
+        period.map_or("", |period| period.unit),
+    ];
+    let count = if period.is_some() { 4.0 } else { 3.0 };
+    let column_width = ((ui.available_width() - (count - 1.0) * ui.spacing().item_spacing.x)
+        / count)
+        .clamp(1.0, 86.0);
     let mut response = ui
-        .horizontal_wrapped(|ui| {
-            for (index, (value, unit)) in time.iter_mut().zip(units).enumerate() {
-                let cycle = if index == 0 { 24 } else { 60 };
+        .horizontal(|ui| {
+            for (index, (value, unit)) in values.iter_mut().zip(labels).enumerate() {
+                if index == 3 && period.is_none() {
+                    break;
+                }
+                let cycle = match index {
+                    0 if period.is_some() => 12,
+                    0 => 24,
+                    3 => 2,
+                    _ => 60,
+                };
                 *value %= cycle;
                 ui.push_id(index, |ui| {
                     ui.vertical(|ui| {
                         let theme = tokens.theme;
                         let row = tokens.density.row_height();
-                        let width = (row * 1.55).clamp(46.0, ui.available_width().max(46.0));
+                        let width = column_width;
                         let (rect, wheel) = ui.allocate_exact_size(
                             egui::vec2(width, row * 2.65),
                             egui::Sense::click_and_drag(),
@@ -949,9 +1998,9 @@ pub fn clock_wheels(
                         let painter = ui.painter_at(rect);
                         painter.rect(
                             rect,
-                            6,
+                            theme.radii().radius_md,
                             theme.bg_input(),
-                            theme.control_border(),
+                            theme.control_outline(),
                             egui::StrokeKind::Inside,
                         );
                         let hover = wheel.hovered();
@@ -987,15 +2036,14 @@ pub fn clock_wheels(
                             - i16::from(up || scroll > 0.0);
                         if delta != 0 {
                             *value = wrap_time(*value, delta, cycle);
-                            changed = true;
                         }
                         let selection = egui::Rect::from_center_size(
                             rect.center(),
-                            egui::vec2(width - 8.0, row * 0.84),
+                            egui::vec2((width - 8.0).max(0.0), row * 0.84),
                         );
                         painter.rect_filled(
                             selection,
-                            4,
+                            theme.radii().radius_sm,
                             theme
                                 .bg_elevated()
                                 .lerp_to_gamma(theme.accent_primary(), 0.2),
@@ -1004,7 +2052,17 @@ pub fn clock_wheels(
                             painter.text(
                                 rect.center() + egui::vec2(0.0, f32::from(offset) * row * 0.85),
                                 egui::Align2::CENTER_CENTER,
-                                format!("{:02}", wrap_time(*value, offset, cycle)),
+                                {
+                                    let value = wrap_time(*value, offset, cycle);
+                                    match period {
+                                        Some(period) if index == 3 => {
+                                            if value == 0 { period.am } else { period.pm }
+                                                .to_owned()
+                                        }
+                                        Some(_) if index == 0 && value == 0 => "12".to_owned(),
+                                        _ => format!("{value:02}"),
+                                    }
+                                },
                                 egui::FontId::monospace(if offset == 0 {
                                     row * 0.57
                                 } else {
@@ -1028,13 +2086,21 @@ pub fn clock_wheels(
                                 egui::StrokeKind::Inside,
                             );
                         }
-                        ui.weak(unit);
+                        ui.add_sized(
+                            [width, row],
+                            egui::Label::new(egui::RichText::new(unit).weak()).truncate(),
+                        );
                     });
                 });
             }
         })
         .response;
-    if changed {
+    *time = if period.is_some() {
+        [values[0] + 12 * values[3], values[1], values[2]]
+    } else {
+        [values[0], values[1], values[2]]
+    };
+    if original != *time {
         response.mark_changed();
     }
     response
@@ -1120,11 +2186,26 @@ impl Grip {
     /// Paints markings within the supplied bounds.
     pub fn paint(self, painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
         match self {
-            Self::Horizontal => {
-                painter.hline(rect.x_range(), rect.center().y, stroke);
-            }
-            Self::Vertical => {
-                painter.vline(rect.center().x, rect.y_range(), stroke);
+            Self::Horizontal | Self::Vertical => {
+                let horizontal = self == Self::Horizontal;
+                let (size, gap) = if horizontal {
+                    (
+                        egui::vec2(rect.width(), stroke.width),
+                        egui::vec2(0.0, rect.height() * 0.3),
+                    )
+                } else {
+                    (
+                        egui::vec2(stroke.width, rect.height()),
+                        egui::vec2(rect.width() * 0.3, 0.0),
+                    )
+                };
+                for center in [rect.center() - gap, rect.center() + gap] {
+                    painter.rect_filled(
+                        egui::Rect::from_center_size(center, size),
+                        2,
+                        stroke.color,
+                    );
+                }
             }
             Self::Corner { lines } => {
                 let count = lines.clamp(1, 6);
@@ -1142,4 +2223,67 @@ impl Grip {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn date_ranges_normalize_reversed_picks_across_months() {
+    let mut range = CalendarRange::default();
+    let january = CalendarDate::new(2027, 1, 2);
+    let december = CalendarDate::new(2026, 12, 31);
+    assert_eq!(
+        range.select_with_event(january),
+        CalendarRangeEvent::Started(january)
+    );
+    assert_eq!(
+        range.select_with_event(december),
+        CalendarRangeEvent::Completed {
+            start: december,
+            end: january,
+        }
+    );
+    assert_eq!(range.start, Some(december));
+    assert_eq!(range.end, Some(january));
+    range.select(january);
+    assert_eq!(range.start, Some(january));
+    assert_eq!(range.end, None);
+    assert_eq!(december.shift_month(i32::MAX).parts().0, 9999);
+}
+
+#[cfg(test)]
+#[test]
+fn range_bands_cover_only_valid_cells_and_meet_at_week_boundaries() {
+    let ctx = egui::Context::default();
+    UiTokens::install(&ctx, crate::ThemeMode::Dark, crate::Density::Compact);
+    let theme = UiTokens::resolve(&ctx).theme;
+    let date = |day| CalendarDate::new(2026, 1, day);
+    let output = ctx.run_ui(Default::default(), |ui| {
+        ui.set_width(168.0);
+        calendar_month(
+            ui,
+            egui::Id::unique("range-test"),
+            date(1),
+            ["M", "T", "W", "T", "F", "S", "S"],
+            CalendarRange {
+                start: Some(date(2)),
+                end: Some(date(14)),
+            },
+        );
+    });
+    let tint = theme.bg_surface().lerp_to_gamma(theme.primary, 0.2);
+    let bands: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == tint => Some(rect.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        bands.iter().map(|rect| rect.width()).collect::<Vec<_>>(),
+        [60.0, 168.0, 60.0]
+    );
+    assert_eq!(bands[0].right(), bands[1].right());
+    assert_eq!(bands[1].left(), bands[2].left());
+    output.drop_without_applying_deltas();
 }

@@ -55,6 +55,9 @@ pub fn paint_theme_preview(
         fill(rect, theme.panel);
         fill(box_at(0.05, 4.0, 0.24, 49.0), theme.dialog);
         fill(box_at(0.08, 11.0, 0.19, 13.0), primary);
+        fill(box_at(0.08, 18.0, 0.20, 20.0), theme.muted_text);
+        fill(box_at(0.08, 25.0, 0.16, 27.0), theme.muted_text);
+        fill(box_at(0.08, 40.0, 0.19, 43.0), theme.danger);
         fill(box_at(0.28, 4.0, 0.95, 49.0), theme.dialog);
         fill(box_at(0.34, 10.0, 0.64, 12.0), theme.text);
         fill(box_at(0.33, 15.0, 0.90, 27.0), theme.inset);
@@ -69,6 +72,8 @@ pub fn paint_theme_preview(
         fill(box_at(0.63, 31.0, 0.88, 43.0), border);
         fill(box_at(0.64, 32.0, 0.87, 42.0), secondary);
         fill(box_at(0.68, 36.0, 0.83, 38.0), on_secondary);
+        fill(box_at(0.34, 45.0, 0.53, 47.0), theme.focus);
+        fill(box_at(0.56, 45.0, 0.72, 47.0), theme.muted_text);
     };
     if let Some(other) = other {
         draw(theme, Some(-1.0));
