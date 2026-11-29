@@ -289,7 +289,7 @@ pub fn branch<R>(
         branch_fill(tokens, style.branch_background),
     );
     let openness = state.openness(ui.ctx());
-    let inset = if style.arrows { 22.0 } else { SPACE_MEDIUM };
+    let inset = branch_indent(style);
     if ui.is_rect_visible(rect) {
         let colors = ControlColors::of(ui);
         if style.arrows {
@@ -336,6 +336,10 @@ pub fn branch<R>(
         body_returned,
         openness,
     }
+}
+
+fn branch_indent(style: TreeStyle) -> f32 {
+    if style.arrows { 22.0 } else { SPACE_MEDIUM }
 }
 
 fn branch_fill(tokens: crate::UiTokens, enabled: bool) -> egui::Color32 {
@@ -701,14 +705,15 @@ impl<'a> TreeView<'a> {
             let colors = ControlColors::of(ui);
             let mut text = row.rect.shrink2(egui::vec2(SPACE_MEDIUM, 0.0));
             if self.style.guides && inset > 0.0 {
-                let mut x = row.rect.left() + 8.0;
+                let step = branch_indent(self.style);
+                let mut x = row.rect.left() + step * 0.5;
                 while x < row.rect.left() + inset {
                     ui.painter_at(row.rect).vline(
                         x,
                         row.rect.y_range(),
                         Stroke::new(1.0, colors.border),
                     );
-                    x += 16.0;
+                    x += step;
                 }
             }
             text.min.x += inset;

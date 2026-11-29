@@ -136,7 +136,7 @@ fn every_page_shows_its_components_at_narrow_and_wide_widths() {
                 "Profile and presence",
                 "Selection controls",
                 "Feedback and loading",
-                "Command catalogue",
+                "Tree preview",
                 "Motion and corners",
                 "Scrollbars",
             ])

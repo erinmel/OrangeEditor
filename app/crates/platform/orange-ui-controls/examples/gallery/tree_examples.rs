@@ -1,4 +1,6 @@
-use egui::Ui;
+use std::sync::LazyLock;
+
+use egui::{Id, Ui};
 use orange_ui_controls::{
     Surface, TreeStyle, UiTokens,
     tree::{TreeEvent, TreeNode, TreeView},
@@ -6,61 +8,69 @@ use orange_ui_controls::{
 
 #[derive(Clone, Default)]
 struct State {
-    mode: u8,
     checked: [bool; 3],
     drag: Option<&'static str>,
     message: String,
     selected: Option<usize>,
 }
 
-pub(super) fn show(ui: &mut Ui, tokens: UiTokens, style: TreeStyle) {
-    let id = ui.make_persistent_id("tree-variants");
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Variant {
+    Checkable,
+    Columns,
+    Large,
+}
+
+pub(super) fn scroll(ui: &mut Ui, salt: &str, height: f32, show: impl FnOnce(&mut Ui)) {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(height)
+        .auto_shrink([false, false])
+        .show(ui, show);
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    style: TreeStyle,
+    variant: Variant,
+    id: Id,
+    height: f32,
+) {
     let mut state: State = ui.data(|data| data.get_temp(id)).unwrap_or_default();
-    let heading = ui.heading("Tree variants");
-    orange_ui_controls::pill_segmented(
-        ui,
-        tokens,
-        &heading,
-        &mut state.mode,
-        &[(0, "Checkable"), (1, "Columns"), (2, "Large tree")],
-    );
     let view = TreeView {
         surface: Surface::Card,
         style,
-        ..TreeView::new(match state.mode {
-            0 => "checkable-tree",
-            1 => "column-tree",
-            _ => "large-tree",
+        ..TreeView::new(match variant {
+            Variant::Checkable => "checkable-tree",
+            Variant::Columns => "column-tree",
+            Variant::Large => "large-tree",
         })
     };
     const TASKS: [&str; 3] = ["Room tone", "Voice track", "Music bed"];
-    match state.mode {
-        0 => {
-            let nodes = [TreeNode::branch(
-                3,
-                "Session",
+    match variant {
+        Variant::Checkable => scroll(ui, view.id_salt, height, |ui| {
+            let nodes = session_tree(
                 TASKS
                     .into_iter()
                     .enumerate()
-                    .map(|(key, name)| TreeNode::leaf(key, name).checked(state.checked[key]))
-                    .collect(),
-            )];
+                    .map(|(key, name)| TreeNode::leaf(name, name).checked(state.checked[key])),
+            );
             for event in view.show(ui, &nodes, None, "", &Default::default()).events {
-                if let TreeEvent::Checked(key, checked) = event {
-                    state.checked[key] = checked;
+                if let TreeEvent::Checked(key, checked) = event
+                    && let Some(index) = TASKS.iter().position(|&task| task == key)
+                {
+                    state.checked[index] = checked;
                 }
             }
-        }
-        1 => {
-            let nodes = [TreeNode::branch(
-                "Session",
-                "Session",
+        }),
+        Variant::Columns => scroll(ui, view.id_salt, height, |ui| {
+            let nodes = session_tree(
                 TASKS
                     .into_iter()
                     .zip(["Ready", "Recording", "Draft"])
-                    .map(|(name, status)| TreeNode::leaf(name, name).columns(vec![status]))
-                    .collect(),
-            )];
+                    .map(|(name, status)| TreeNode::leaf(name, name).columns(vec![status])),
+            );
             let events = TreeView {
                 column_headers: &["Status"],
                 draggable: true,
@@ -123,31 +133,53 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens, style: TreeStyle) {
             if !state.message.is_empty() {
                 ui.weak(&state.message);
             }
-        }
-        _ => {
-            let names = (1..=1000)
-                .map(|number| format!("Track {number:04}"))
-                .collect::<Vec<_>>();
-            let nodes = [TreeNode::branch(
-                1000,
-                "1,000 tracks",
-                names
-                    .iter()
-                    .enumerate()
-                    .map(|(id, label)| TreeNode::leaf(id, label))
-                    .collect(),
-            )];
-            let response = view.show_virtualized(ui, &nodes, state.selected, 210.0);
+        }),
+        Variant::Large => {
+            let response = view.show_virtualized(ui, &*LARGE_TREE, state.selected, height);
             if let Some(selected) = response.activated {
                 state.selected = Some(selected);
-            }
-            if let Some(selected) = state.selected {
-                ui.weak(format!("Selected {}", names[selected]));
             }
         }
     }
     ui.data_mut(|data| data.insert_temp(id, state));
 }
+
+fn session_tree(
+    mut tracks: impl Iterator<Item = TreeNode<'static, &'static str>>,
+) -> [TreeNode<'static, &'static str>; 1] {
+    let voice = TreeNode::branch("Voice", "Voice", tracks.by_ref().take(2).collect());
+    let music = TreeNode::branch("Music", "Music", tracks.collect());
+    [TreeNode::branch("Session", "Session", vec![voice, music])]
+}
+
+static TRACK_NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    (1..=1000)
+        .map(|number| format!("Track {number:04}"))
+        .collect()
+});
+
+static LARGE_TREE: LazyLock<[TreeNode<'static, usize>; 1]> = LazyLock::new(|| {
+    let sessions = TRACK_NAMES
+        .chunks(250)
+        .enumerate()
+        .map(|(session, tracks)| {
+            let sections = tracks.chunks(25).enumerate().map(|(section, tracks)| {
+                let start = session * 250 + section * 25;
+                let leaves = tracks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| TreeNode::leaf(start + index, name));
+                let takes = [
+                    "Take 01", "Take 02", "Take 03", "Take 04", "Take 05", "Take 06", "Take 07",
+                    "Take 08", "Take 09", "Take 10",
+                ];
+                TreeNode::branch(1010 + start, takes[section], leaves.collect())
+            });
+            let labels = ["Session 01", "Session 02", "Session 03", "Session 04"];
+            TreeNode::branch(1001 + session, labels[session], sections.collect())
+        });
+    [TreeNode::branch(1000, "1,000 tracks", sessions.collect())]
+});
 
 #[cfg(test)]
 mod tests {
@@ -157,10 +189,84 @@ mod tests {
     type Frame<'a> = dyn FnMut(Vec<Event>) -> Vec<egui::epaint::ClippedShape> + 'a;
 
     #[test]
-    fn switching_gallery_variants_keeps_checked_rows_and_disclosure_separate() {
+    fn all_tree_modes_keep_the_same_height_and_show_nested_levels() {
+        use super::super::{Gallery, TreePreview};
+        use orange_ui_controls::{Density, ThemeMode};
+        for (width, density) in [(230.0, Density::Compact), (640.0, Density::Comfy)] {
+            let ctx = egui::Context::default();
+            UiTokens::install(&ctx, ThemeMode::Dark, density);
+            let mut gallery = Gallery::default();
+            let mut reference_height: Option<f32> = None;
+            for (mode, hierarchy) in [
+                (TreePreview::Tree, ["Audio", "Effects", "Noise Gate"]),
+                (TreePreview::Alphabetical, ["Commands", "A", "Audio Output"]),
+                (TreePreview::Search, ["Audio", "Effects", "Noise Gate"]),
+                (
+                    TreePreview::Variant(Variant::Checkable),
+                    ["Session", "Voice", "Room tone"],
+                ),
+                (
+                    TreePreview::Variant(Variant::Columns),
+                    ["Session", "Voice", "Room tone"],
+                ),
+                (
+                    TreePreview::Variant(Variant::Large),
+                    ["1,000 tracks", "Session 01", "Track 0008"],
+                ),
+            ] {
+                gallery.catalogue_mode = mode;
+                let mut height = 0.0;
+                let output = ctx.run_ui(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 720.0))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        // A gallery card may receive little available height from the outer scroller.
+                        ui.set_max_height(124.0);
+                        height = ui
+                            .scope(|ui| {
+                                gallery.catalogue_example(ui, UiTokens::resolve(ui.ctx()));
+                            })
+                            .response
+                            .rect
+                            .height();
+                    },
+                );
+                let centers = hierarchy.map(|label| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|item| match &item.shape {
+                            egui::Shape::Text(text) if text.galley.text() == label => {
+                                let center = text.pos + text.galley.mesh_bounds.center().to_vec2();
+                                item.clip_rect.contains(center).then_some(center)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("{label} should be visible at {width} points"))
+                });
+                output.drop_without_applying_deltas();
+                assert!(
+                    (height - *reference_height.get_or_insert(height)).abs() < 1.0,
+                    "viewport height changed for {} at {width} points",
+                    hierarchy[0]
+                );
+                assert!(
+                    centers.windows(2).all(|rows| rows[0].y < rows[1].y),
+                    "expected nested rows in order for {}",
+                    hierarchy[0]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gallery_shows_one_tree_and_preserves_each_variants_state() {
         for width in [230.0, 640.0] {
             let ctx = egui::Context::default();
             orange_ui_controls::AnimationConfig::set_enabled(&ctx, false);
+            let mut gallery = super::super::Gallery::default();
             let state_id = std::cell::Cell::new(egui::Id::NULL);
             let mut frame = |events: Vec<Event>| {
                 let mut output = ctx.run_ui(
@@ -171,7 +277,7 @@ mod tests {
                     },
                     |ui| {
                         state_id.set(ui.make_persistent_id("tree-variants"));
-                        show(ui, UiTokens::resolve(ui.ctx()), TreeStyle::default());
+                        gallery.catalogue_example(ui, UiTokens::resolve(ui.ctx()));
                     },
                 );
                 let shapes = std::mem::take(&mut output.shapes);
@@ -188,6 +294,11 @@ mod tests {
                     frame(events);
                 });
             };
+            let shapes = frame(Vec::new());
+            assert!(orange_testkit::ui::text_center(&shapes, "Noise Gate").is_some());
+            assert!(orange_testkit::ui::text_center(&shapes, "Room tone").is_none());
+            click(&mut frame, "Checkable");
+            assert!(orange_testkit::ui::text_center(&frame(Vec::new()), "Noise Gate").is_none());
             click(&mut frame, "Room tone");
             click(&mut frame, "Session");
             assert!(orange_testkit::ui::text_center(&frame(Vec::new()), "Room tone").is_none());
@@ -216,7 +327,9 @@ mod tests {
             frame(vec![pointer(target, false)]);
             locate(&mut frame, "Dropped Room tone");
             click(&mut frame, "Large tree");
-            locate(&mut frame, "Track 0001");
+            let shapes = frame(Vec::new());
+            assert!(orange_testkit::ui::text_center(&shapes, "Track 0001").is_some());
+            assert!(orange_testkit::ui::text_center(&shapes, "Status").is_none());
             click(&mut frame, "Checkable");
             assert!(orange_testkit::ui::text_center(&frame(Vec::new()), "Room tone").is_none());
             click(&mut frame, "Session");

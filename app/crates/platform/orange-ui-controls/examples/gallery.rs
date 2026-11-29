@@ -71,6 +71,14 @@ impl PreviewHeight {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TreePreview {
+    Tree,
+    Alphabetical,
+    Search,
+    Variant(tree_examples::Variant),
+}
+
 struct Gallery {
     fixtures: Vec<[Fixture; 2]>,
     entry_heights: Vec<PreviewHeight>,
@@ -89,7 +97,7 @@ struct Gallery {
     /// Where each page started in the scrolled content last frame.
     page_offsets: Vec<Option<f32>>,
     catalogue: CatalogueState,
-    catalogue_mode: u8,
+    catalogue_mode: TreePreview,
     catalogue_arrows: bool,
     catalogue_guides: bool,
     catalogue_branch_background: bool,
@@ -189,7 +197,7 @@ impl Default for Gallery {
             page_heights: vec![PreviewHeight::default(); pages::PAGES.len()],
             page_offsets: vec![None; pages::PAGES.len()],
             catalogue: CatalogueState::default(),
-            catalogue_mode: 2,
+            catalogue_mode: TreePreview::Search,
             catalogue_arrows: true,
             catalogue_guides: true,
             catalogue_branch_background: true,
@@ -625,24 +633,24 @@ impl Gallery {
     }
 
     fn catalogue_example(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        use orange_ui_controls::tree::{TreeNode, TreeView};
-        use orange_ui_controls::{CheckStyle, Surface, TreeStyle, catalogue, checkbox, tree};
+        use orange_ui_controls::{CheckStyle, Surface, TreeStyle, checkbox};
 
-        const SEARCH: &str = "workspace-catalogue";
-        const GROUPS: [(&str, &str, &[&str]); 4] = [
-            ("Audio", "Effects", &["Noise Gate", "Gain"]),
-            ("Audio", "Devices", &["Audio Output"]),
-            ("Workspace", "Panels", &["Show Properties", "Show Problems"]),
-            ("Workspace", "Canvas", &["Fit canvas"]),
-        ];
+        use tree_examples::Variant;
 
-        let heading = ui.heading("Command catalogue");
+        let heading = ui.heading("Tree preview");
         let mode = orange_ui_controls::pill_segmented(
             ui,
             tokens,
             &heading,
             &mut self.catalogue_mode,
-            &[(0, "Tree"), (1, "A–Z"), (2, "Search")],
+            &[
+                (TreePreview::Tree, "Tree"),
+                (TreePreview::Alphabetical, "A–Z"),
+                (TreePreview::Search, "Search"),
+                (TreePreview::Variant(Variant::Checkable), "Checkable"),
+                (TreePreview::Variant(Variant::Columns), "Columns"),
+                (TreePreview::Variant(Variant::Large), "Large tree"),
+            ],
         );
         ui.horizontal_wrapped(|ui| {
             for (value, label) in [
@@ -653,9 +661,50 @@ impl Gallery {
                 checkbox(ui, Surface::Card, CheckStyle::Simple, value, label);
             }
         });
-        let field = (self.catalogue_mode == 2).then(|| {
+        let style = TreeStyle {
+            guides: self.catalogue_guides,
+            arrows: self.catalogue_arrows,
+            branch_background: self.catalogue_branch_background,
+        };
+        let height = 12.0 * (tokens.density.row_height() + ui.spacing().item_spacing.y);
+        let variant_id = ui.make_persistent_id("tree-variants");
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_size(egui::vec2(ui.available_width(), height));
+                match self.catalogue_mode {
+                    TreePreview::Variant(variant) => {
+                        self.catalogue.clear_search();
+                        tree_examples::show(ui, tokens, style, variant, variant_id, height);
+                    }
+                    _ => self.catalogue_tree(ui, tokens, style, mode.changed()),
+                }
+            },
+        );
+    }
+
+    fn catalogue_tree(
+        &mut self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        style: orange_ui_controls::TreeStyle,
+        mode_changed: bool,
+    ) {
+        use orange_ui_controls::{Surface, catalogue, tree};
+        use tree::{TreeNode, TreeView};
+
+        const SEARCH: &str = "workspace-catalogue";
+        const GROUPS: [(&str, &str, &[&str]); 4] = [
+            ("Audio", "Effects", &["Noise Gate", "Gain"]),
+            ("Audio", "Devices", &["Audio Output"]),
+            ("Workspace", "Panels", &["Show Properties", "Show Problems"]),
+            ("Workspace", "Canvas", &["Fit canvas"]),
+        ];
+
+        let field = (self.catalogue_mode == TreePreview::Search).then(|| {
             let search_id = ui.make_persistent_id(SEARCH);
-            if mode.changed() {
+            if mode_changed {
                 ui.memory_mut(|memory| memory.request_focus(search_id));
             }
             let input = self.catalogue.search_input(ui, search_id);
@@ -677,39 +726,56 @@ impl Gallery {
                 .find(|(_, _, titles)| titles.contains(&title))
                 .map_or("", |(group, _, _)| *group)
         };
-        let nodes: Vec<TreeNode<'static, &'static str>> = if self.catalogue_mode == 1 {
-            let mut titles: Vec<_> = GROUPS
-                .iter()
-                .flat_map(|(_, _, titles)| titles.iter().copied())
-                .collect();
-            titles.sort_unstable();
-            titles
-                .into_iter()
-                .map(|title| TreeNode::leaf(title, title))
-                .collect()
-        } else {
-            GROUPS
-                .chunk_by(|a, b| a.0 == b.0)
-                .map(|rows| {
-                    TreeNode::branch(
-                        rows[0].0,
-                        rows[0].0,
-                        rows.iter()
-                            .map(|&(_, subgroup, titles)| {
-                                TreeNode::branch(
-                                    subgroup,
-                                    subgroup,
-                                    titles
-                                        .iter()
-                                        .map(|&title| TreeNode::leaf(title, title))
-                                        .collect(),
-                                )
-                            })
-                            .collect(),
-                    )
-                })
-                .collect()
-        };
+        let nodes: Vec<TreeNode<'static, &'static str>> =
+            if self.catalogue_mode == TreePreview::Alphabetical {
+                let mut titles: Vec<_> = GROUPS
+                    .iter()
+                    .flat_map(|(_, _, titles)| titles.iter().copied())
+                    .collect();
+                titles.sort_unstable();
+                let letters = titles.chunk_by(|a, b| a.chars().next() == b.chars().next());
+                vec![TreeNode::branch(
+                    "Commands",
+                    "Commands",
+                    letters
+                        .map(|titles| {
+                            let first = titles[0];
+                            let length = first.chars().next().map_or(0, char::len_utf8);
+                            let letter = &first[..length];
+                            TreeNode::branch(
+                                letter,
+                                letter,
+                                titles
+                                    .iter()
+                                    .map(|&title| TreeNode::leaf(title, title))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                )]
+            } else {
+                GROUPS
+                    .chunk_by(|a, b| a.0 == b.0)
+                    .map(|rows| {
+                        TreeNode::branch(
+                            rows[0].0,
+                            rows[0].0,
+                            rows.iter()
+                                .map(|&(_, subgroup, titles)| {
+                                    TreeNode::branch(
+                                        subgroup,
+                                        subgroup,
+                                        titles
+                                            .iter()
+                                            .map(|&title| TreeNode::leaf(title, title))
+                                            .collect(),
+                                    )
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect()
+            };
         let query = self.catalogue.query().trim().to_owned();
         let count = TreeView::match_count(&nodes, &query);
         let navigation = field
@@ -721,56 +787,54 @@ impl Gallery {
         }
         let view = TreeView {
             surface: Surface::Card,
-            style: TreeStyle {
-                guides: self.catalogue_guides,
-                arrows: self.catalogue_arrows,
-                branch_background: self.catalogue_branch_background,
-            },
+            style,
             ..TreeView::new("command-catalogue")
         };
-        let response = view.show_with(
-            ui,
-            &nodes,
-            self.selected_command,
-            &query,
-            &navigation,
-            |ui, row| {
-                let title = row.node.label;
-                let leaf = tree::leaf(
-                    ui,
-                    row.surface,
-                    row.height,
-                    title,
-                    row.current,
-                    egui::Sense::click(),
-                );
-                let start = leaf.rect.left_center() + egui::vec2(tokens.density.spacing().md, 0.0);
-                catalogue_glyph(group_of(title)).draw(
-                    ui,
-                    egui::Rect::from_center_size(
-                        start + egui::vec2(8.0, 0.0),
-                        egui::Vec2::splat(16.0),
-                    ),
-                    tokens.theme.text_muted,
-                );
-                ui.painter_at(leaf.rect).text(
-                    start + egui::vec2(24.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    title,
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    tokens.theme.text,
-                );
-                leaf
-            },
-        );
-        if let Some(command) = response.activated {
-            self.selected_command = Some(command);
-        }
-        if let Some(command) = self.selected_command {
-            ui.weak(format!("Selected: {command}"));
-        }
-        ui.separator();
-        tree_examples::show(ui, tokens, view.style);
+        let height = ui.available_height();
+        tree_examples::scroll(ui, "catalogue-rows", height, |ui| {
+            let response = view.show_with(
+                ui,
+                &nodes,
+                self.selected_command,
+                &query,
+                &navigation,
+                |ui, row| {
+                    let title = row.node.label;
+                    let leaf = tree::leaf(
+                        ui,
+                        row.surface,
+                        row.height,
+                        title,
+                        row.current,
+                        egui::Sense::click(),
+                    );
+                    let start =
+                        leaf.rect.left_center() + egui::vec2(tokens.density.spacing().md, 0.0);
+                    catalogue_glyph(group_of(title)).draw(
+                        ui,
+                        egui::Rect::from_center_size(
+                            start + egui::vec2(8.0, 0.0),
+                            egui::Vec2::splat(16.0),
+                        ),
+                        tokens.theme.text_muted,
+                    );
+                    ui.painter_at(leaf.rect).text(
+                        start + egui::vec2(24.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        title,
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        tokens.theme.text,
+                    );
+                    leaf
+                },
+            );
+            if let Some(command) = response.activated {
+                self.selected_command = Some(command);
+            }
+            if let Some(command) = self.selected_command {
+                ui.weak(format!("Selected: {command}"));
+            }
+        });
     }
 
     fn entry(&mut self, ui: &mut Ui, tokens: UiTokens, index: usize) {
