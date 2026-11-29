@@ -486,10 +486,20 @@ Click either connector, then click the opposite endpoint to wire without draggin
   system sampling is unavailable. File pickers accept host browse, path
   classification and reveal hooks. Drop-zone dimensions are configurable. The
   drop zone centers a selection-specific icon, wrapping prompt and browse
-  actions. The gallery exposes one presentation at a time. A single selection
-  replaces the current path. Multiple selections append distinct paths and expose
-  individual removal and bulk clearing. Mixed mode offers separate file and
-  folder browse actions.
+  actions. Its drag highlight and icon use shared motion settings. The gallery
+  exposes one presentation at a time. A single selection replaces the current
+  path. Multiple selections append distinct paths and expose bulk clearing.
+  The selection tree shows a file or folder icon and keeps the remove actions
+  in a fixed right-hand column for selected roots. Remove only affects the
+  selection. A host can supply a nonblocking folder preview for expanded rows.
+  Descendants are read-only and
+  the host owns any enumeration for upload, including the destination layout,
+  empty folders and link policy. The gallery reads one expanded directory at a
+  time on a worker and previews up to 256 entries per directory. Its single and
+  multiple file modes demonstrate a WAV filter for drops and native browse.
+  Mixed mode offers separate file and folder browse actions. On Windows, the
+  gallery supplies the native cursor position during file drags so drops can
+  be routed to the visible drop zone.
 
   The WAV preview decodes on a worker and draws bounded signed min/max peaks
   from PCM. WAV and recorded-take previews share the host-driven transport with

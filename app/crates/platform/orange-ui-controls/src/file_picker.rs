@@ -1,9 +1,12 @@
 //! File selection without imposing an OS dialog or filesystem policy on hosts.
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use egui::{Button, Response, Ui};
 
-use crate::{Action, Surface, UiTokens, button, components};
+use crate::{Action, AnimationConfig, ButtonStyle, Motion, Surface, UiTokens, button, components};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SelectionKind {
@@ -48,6 +51,63 @@ pub struct FilePickerLabels<'a> {
     pub remove: &'a str,
 }
 
+/// A directory entry supplied by the host for the read-only selection preview.
+#[derive(Clone, Debug)]
+pub struct FolderChild {
+    pub path: PathBuf,
+    pub folder: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum FolderContents {
+    Loading,
+    Unavailable,
+    Ready {
+        children: Arc<[FolderChild]>,
+        truncated: bool,
+    },
+}
+
+/// Labels and a nonblocking lookup called for expanded folders in the preview.
+pub struct FolderPreview<'a> {
+    pub empty: &'a str,
+    pub loading: &'a str,
+    pub unavailable: &'a str,
+    pub truncated: &'a str,
+    pub children: &'a mut dyn FnMut(&Ui, &Path) -> FolderContents,
+}
+
+impl FolderPreview<'_> {
+    fn show_children(&mut self, ui: &mut Ui, path: &Path) {
+        let status = match (self.children)(ui, path) {
+            FolderContents::Loading => self.loading,
+            FolderContents::Unavailable => self.unavailable,
+            FolderContents::Ready {
+                children,
+                truncated,
+            } => {
+                for child in children.iter() {
+                    selection_row(ui, &child.path, Some(child.folder), None, Some(self));
+                }
+                if truncated {
+                    self.truncated
+                } else if children.is_empty() {
+                    self.empty
+                } else {
+                    return;
+                }
+            }
+        };
+        ui.weak(status);
+    }
+}
+
+impl std::fmt::Debug for FolderPreview<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FolderPreview").finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct DropZoneSize {
     pub width: Option<f32>,
@@ -73,6 +133,8 @@ pub struct FilePicker {
 impl FilePicker {
     /// The browse and classify hooks decide which paths are selectable. The reveal
     /// hook runs only on an explicit action by the user.
+    /// Classification returns `Some(false)` for an accepted file, `Some(true)` for
+    /// an accepted directory, or `None` for a path rejected by the host.
     #[expect(
         clippy::too_many_arguments,
         reason = "the host supplies labels and platform hooks"
@@ -87,6 +149,26 @@ impl FilePicker {
         classify: impl Fn(&Path) -> Option<bool>,
         reveal: impl FnOnce(&Path),
     ) -> Response {
+        self.show_with_folder_preview(ui, tokens, paths, labels, browse, classify, reveal, None)
+    }
+
+    /// Shows selected paths in a tree with optional, host-supplied folder contents.
+    /// Removing a row only changes `paths`. Expanded descendants are read-only.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the host supplies platform hooks"
+    )]
+    pub fn show_with_folder_preview(
+        self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        paths: &mut Vec<PathBuf>,
+        labels: FilePickerLabels<'_>,
+        browse: impl FnOnce(SelectionKind) -> Option<Vec<PathBuf>>,
+        classify: impl Fn(&Path) -> Option<bool>,
+        reveal: impl FnOnce(&Path),
+        preview: Option<FolderPreview<'_>>,
+    ) -> Response {
         let picker = |ui: &mut Ui| {
             let widget = if self.presentation == Presentation::DropZone {
                 Button::new(labels.browse).truncate()
@@ -97,22 +179,7 @@ impl FilePicker {
         };
         let (mut response, browse_click) = match self.presentation {
             Presentation::CompactButton => {
-                let inner = ui
-                    .horizontal_wrapped(|ui| {
-                        let response = picker(ui);
-                        if let Some(path) = paths.first().filter(|_| self.selection_kind.single()) {
-                            ui.label(
-                                path.file_name()
-                                    .unwrap_or(path.as_os_str())
-                                    .to_string_lossy(),
-                            )
-                            .on_hover_text(path.to_string_lossy());
-                        } else if !paths.is_empty() {
-                            ui.weak(paths.len().to_string());
-                        }
-                        response
-                    })
-                    .inner;
+                let inner = picker(ui);
                 let clicked = inner.clicked();
                 (inner, clicked)
             }
@@ -178,12 +245,7 @@ impl FilePicker {
                             }
                             let browse =
                                 crate::icon_button(ui, side, None, None, |ui, rect, ink| {
-                                    paint_path_icon(
-                                        ui,
-                                        rect.shrink(4.0),
-                                        SelectionKind::SingleFolder,
-                                        ink,
-                                    );
+                                    paint_path_icon(ui, rect.shrink(4.0), self.selection_kind, ink);
                                 })
                                 .accessible_name(labels.browse)
                                 .on_hover_text(labels.browse);
@@ -206,20 +268,24 @@ impl FilePicker {
                     ),
                 );
                 let hot = hover && ui.rect_contains_pointer(target);
+                let motion = AnimationConfig::from_ui(ui).animate(
+                    ui,
+                    ui.next_auto_id().with("file-drop-hover"),
+                    f32::from(hot),
+                    Motion::Micro,
+                );
+                let idle = tokens.theme.control_outline();
+                let active = tokens.theme.focus_ring;
+                let highlight = tokens
+                    .theme
+                    .bg_elevated()
+                    .lerp_to_gamma(tokens.theme.primary, 0.20);
                 let frame = components::surface_frame(tokens)
-                    .fill(if hot {
-                        tokens
-                            .theme
-                            .bg_elevated()
-                            .lerp_to_gamma(tokens.theme.primary, 0.20)
-                    } else {
-                        tokens.theme.bg_input()
-                    })
-                    .stroke(if hot {
-                        tokens.theme.focus_ring
-                    } else {
-                        tokens.theme.control_outline()
-                    });
+                    .fill(tokens.theme.bg_input().lerp_to_gamma(highlight, motion))
+                    .stroke(egui::Stroke::new(
+                        idle.width.max(active.width),
+                        idle.color.lerp_to_gamma(active.color, motion),
+                    ));
                 let area = frame.show(ui, |ui| {
                     let margin = frame.total_margin().sum();
                     let width = (target.width() - margin.x).max(1.0);
@@ -237,16 +303,20 @@ impl FilePicker {
                         job.halign = egui::Align::Center;
                         let prompt = ui.fonts_mut(|fonts| fonts.layout_job(job));
                         let icon_size = 28.0_f32.min(width);
+                        let icon_width =
+                            path_icon_width(self.selection_kind, 40.0, icon_size).min(width);
                         let content_height = icon_size
                             + prompt.size().y
                             + ui.spacing().interact_size.y
                             + 2.0 * ui.spacing().item_spacing.y;
                         ui.add_space(((height - content_height) / 2.0).max(0.0));
                         let (icon_rect, _) = ui.allocate_exact_size(
-                            egui::Vec2::splat(icon_size),
+                            egui::vec2(icon_width, icon_size),
                             egui::Sense::hover(),
                         );
-                        paint_path_icon(ui, icon_rect, self.selection_kind, tokens.theme.text);
+                        let icon_rect = icon_rect.translate(egui::vec2(0.0, -4.0 * motion));
+                        let ink = tokens.theme.text.lerp_to_gamma(active.color, motion);
+                        paint_path_icon(ui, icon_rect, self.selection_kind, ink);
                         ui.label(prompt);
                         picker(ui).clicked()
                     })
@@ -289,79 +359,499 @@ impl FilePicker {
                 break;
             }
         }
-        if !paths.is_empty()
-            && (self.presentation == Presentation::DropZone || !self.selection_kind.single())
-        {
-            if paths.len() > 1 && ui.button(labels.clear).clicked() {
+        if !paths.is_empty() {
+            if paths.len() > 1
+                && crate::button_styled(
+                    ui,
+                    Surface::Panel,
+                    Action::Destructive,
+                    ButtonStyle::Ghost,
+                    true,
+                    Button::new((remove_icon(), labels.clear)),
+                )
+                .clicked()
+            {
                 paths.clear();
                 response.mark_changed();
             }
-            paths.retain(|path| {
-                let display = path
-                    .file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy();
-                let remove = ui
-                    .horizontal_wrapped(|ui| {
-                        ui.label(display.as_ref())
-                            .on_hover_text(path.to_string_lossy());
-                        crate::icon_button(
-                            ui,
-                            ui.spacing().interact_size.y,
-                            None,
-                            None,
-                            |ui, rect, ink| {
-                                for scale in [1.0, -1.0] {
-                                    let d = egui::vec2(3.5, scale * 3.5);
-                                    ui.painter().line_segment(
-                                        [rect.center() - d, rect.center() + d],
-                                        egui::Stroke::new(1.4, ink),
-                                    );
-                                }
-                            },
-                        )
-                        .accessible_name(format!("{} {display}", labels.remove))
-                        .on_hover_text(labels.remove)
-                        .clicked()
-                    })
-                    .inner;
-                if remove {
-                    response.mark_changed();
-                }
-                !remove
+            let mut preview = preview;
+            // Use the same classification policy for disambiguating mixed rows.
+            let known_folder = match self.selection_kind {
+                SelectionKind::SingleFolder | SelectionKind::MultiFolder => Some(true),
+                SelectionKind::SingleFile | SelectionKind::MultiFile => Some(false),
+                SelectionKind::MixedFilesAndFolders => None,
+            };
+            ui.push_id(response.id.with("selection-tree"), |ui| {
+                crate::tree::keyboard(ui, |ui| {
+                    paths.retain(|path| {
+                        let folder = known_folder.or_else(|| classify(path));
+                        let remove =
+                            selection_row(ui, path, folder, Some(labels.remove), preview.as_mut())
+                                .is_some_and(|action| action.clicked());
+                        if remove {
+                            response.mark_changed();
+                        }
+                        !remove
+                    });
+                });
             });
-        } else if !paths.is_empty()
-            && button(
-                ui,
-                Surface::Panel,
-                Action::Tertiary,
-                true,
-                Button::new(labels.remove),
-            )
-            .clicked()
-        {
-            paths.clear();
-            response.mark_changed();
         }
         response
     }
 }
 
+fn selection_row(
+    ui: &mut Ui,
+    path: &Path,
+    folder: Option<bool>,
+    remove_label: Option<&str>,
+    preview: Option<&mut FolderPreview<'_>>,
+) -> Option<Response> {
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let kind = match folder {
+        Some(true) => SelectionKind::SingleFolder,
+        Some(false) => SelectionKind::SingleFile,
+        None => SelectionKind::MixedFilesAndFolders,
+    };
+    let surface = Surface::Panel;
+    let tokens = UiTokens::for_surface(ui, surface);
+    let height = tokens.density.row_height();
+    ui.push_id(path, |ui| {
+        let row = egui::Rect::from_min_size(
+            ui.next_widget_position(),
+            egui::vec2(ui.available_width(), height),
+        );
+        let gap = ui.spacing().item_spacing.x;
+        let action = remove_label.map(|_| {
+            egui::Rect::from_min_max(
+                egui::pos2((row.right() - height).max(row.left()), row.top()),
+                row.max,
+            )
+        });
+        let content_right = action.map_or(row.right(), |rect| rect.left() - gap);
+        let icon_width = 16.0_f32.min((content_right - row.left()).max(0.0));
+        let icon = egui::Rect::from_min_size(
+            row.left_center() - egui::vec2(0.0, 8.0),
+            egui::vec2(icon_width, 16.0),
+        );
+        paint_path_icon(ui, icon, kind, tokens.theme.text);
+
+        // A growing label or expanded folder body must not change the action column.
+        let content_left = (icon.right() + gap).min(content_right.max(row.left()));
+        let content = egui::Rect::from_min_max(
+            egui::pos2(content_left, row.top()),
+            egui::pos2(content_right.max(content_left), row.bottom()),
+        );
+        let mut body = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("entry")
+                .max_rect(content)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        body.set_clip_rect(ui.clip_rect().intersect(egui::Rect::from_x_y_ranges(
+            content.x_range(),
+            ui.clip_rect().y_range(),
+        )));
+        if let (Some(true), Some(preview)) = (folder, preview) {
+            crate::tree::branch(
+                &mut body,
+                surface,
+                "folder",
+                name.as_ref(),
+                false,
+                false,
+                Default::default(),
+                |ui| preview.show_children(ui, path),
+            )
+            .header_response
+        } else {
+            crate::tree::label_leaf(&mut body, surface, height, name.as_ref(), false)
+        }
+        .on_hover_text(path.to_string_lossy());
+        ui.advance_cursor_after_rect(row.with_max_y(row.bottom().max(body.min_rect().bottom())));
+
+        action.zip(remove_label).map(|(rect, label)| {
+            let mut trailing = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("remove")
+                    .max_rect(rect)
+                    .layout(egui::Layout::centered_and_justified(
+                        egui::Direction::TopDown,
+                    )),
+            );
+            trailing.set_clip_rect(trailing.clip_rect().intersect(rect));
+            trailing.spacing_mut().button_padding.x = 0.0;
+            crate::button_styled(
+                &mut trailing,
+                surface,
+                Action::Destructive,
+                ButtonStyle::Ghost,
+                true,
+                Button::new(remove_icon()).min_size(rect.size()),
+            )
+            .accessible_name(format!("{label} {name}"))
+            .on_hover_text(label)
+        })
+    })
+    .inner
+}
+
+fn remove_icon() -> egui::Atom<'static> {
+    #[cfg(feature = "icons")]
+    {
+        crate::icons::UiIcon::Lucide(crate::icons::Lucide::Trash).atom()
+    }
+    #[cfg(not(feature = "icons"))]
+    {
+        egui::Atom::paint(egui::Vec2::splat(16.0), |ui, args| {
+            let center = args.rect.center();
+            let stroke = egui::Stroke::new(1.2, args.fallback_text_color);
+            ui.painter().rect_stroke(
+                egui::Rect::from_min_size(center + egui::vec2(-4.0, -2.0), egui::vec2(8.0, 8.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            ui.painter()
+                .hline(center.x - 5.0..=center.x + 5.0, center.y - 4.0, stroke);
+            ui.painter()
+                .hline(center.x - 2.0..=center.x + 2.0, center.y - 6.0, stroke);
+        })
+    }
+}
+
 fn path_icon(kind: SelectionKind) -> egui::Atom<'static> {
-    egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
-        paint_path_icon(ui, args.rect, kind, args.fallback_text_color);
+    egui::Atom::paint(
+        egui::vec2(path_icon_width(kind, 34.0, 16.0), 16.0),
+        move |ui, args| {
+            paint_path_icon(ui, args.rect, kind, args.fallback_text_color);
+        },
+    )
+}
+
+fn path_icon_width(kind: SelectionKind, mixed: f32, single: f32) -> f32 {
+    if kind == SelectionKind::MixedFilesAndFolders {
+        mixed
+    } else {
+        single
+    }
+}
+
+fn mixed_icon_rects(rect: egui::Rect) -> [egui::Rect; 2] {
+    let side = rect.height().min(rect.width() * 0.43);
+    [-0.625, 0.625].map(|offset| {
+        egui::Rect::from_center_size(
+            rect.center() + egui::vec2(offset * side, 0.0),
+            egui::Vec2::splat(side),
+        )
     })
 }
 
-#[cfg(feature = "icons")]
 fn paint_path_icon(ui: &Ui, rect: egui::Rect, kind: SelectionKind, ink: egui::Color32) {
+    if kind == SelectionKind::MixedFilesAndFolders {
+        let [folder, file] = mixed_icon_rects(rect);
+        paint_selection_kind(ui, folder, SelectionKind::SingleFolder, ink);
+        paint_selection_kind(ui, file, SelectionKind::SingleFile, ink);
+    } else {
+        paint_selection_kind(ui, rect, kind, ink);
+    }
+}
+
+#[cfg(feature = "icons")]
+fn paint_selection_kind(ui: &Ui, rect: egui::Rect, kind: SelectionKind, ink: egui::Color32) {
     use crate::icons::Lucide;
     let glyph = match kind {
-        SelectionKind::SingleFolder | SelectionKind::MultiFolder => Lucide::Folder,
-        SelectionKind::SingleFile => Lucide::File,
-        SelectionKind::MultiFile | SelectionKind::MixedFilesAndFolders => Lucide::Files,
+        SelectionKind::SingleFolder => Lucide::Folder,
+        SelectionKind::MultiFolder => Lucide::Folders,
+        SelectionKind::SingleFile | SelectionKind::MixedFilesAndFolders => Lucide::File,
+        SelectionKind::MultiFile => Lucide::Files,
     };
     crate::icons::paint_svg(ui, rect, glyph, ink);
+}
+
+#[cfg(test)]
+#[test]
+fn mixed_icons_fit_side_by_side_with_a_visible_gap() {
+    for size in [
+        egui::vec2(40.0, 28.0),
+        egui::vec2(34.0, 16.0),
+        egui::Vec2::splat(16.0),
+    ] {
+        let slot = egui::Rect::from_min_size(egui::pos2(4.0, 6.0), size);
+        let [folder, file] = mixed_icon_rects(slot);
+        assert!(slot.contains_rect(folder) && slot.contains_rect(file));
+        assert!(file.left() - folder.right() > 1.0);
+        assert_eq!(folder.center().y, file.center().y);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn tree_remove_buttons_keep_one_column_as_rows_are_added_and_expanded() {
+    for width in [168.0, 323.5] {
+        let ctx = egui::Context::default();
+        AnimationConfig::set_enabled(&ctx, false);
+        let draw = |events| {
+            let mut actions = Vec::new();
+            let mut expanded = false;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(width);
+                            let right = ui.next_widget_position().x + ui.available_width();
+                            let mut children = |ui: &Ui, _: &Path| {
+                                assert!(ui.available_width() < width);
+                                expanded = true;
+                                FolderContents::Ready {
+                                    children: Arc::new([FolderChild {
+                                        path: PathBuf::from(
+                                            "project/Very long nested file name.wav",
+                                        ),
+                                        folder: false,
+                                    }]),
+                                    truncated: false,
+                                }
+                            };
+                            let mut preview = FolderPreview {
+                                empty: "Empty",
+                                loading: "Loading",
+                                unavailable: "Unavailable",
+                                truncated: "More entries",
+                                children: &mut children,
+                            };
+                            crate::tree::keyboard(ui, |ui| {
+                                for (path, folder) in [
+                                    ("a.txt", false),
+                                    (
+                                        "A very long file name that needs to be truncated.wav",
+                                        false,
+                                    ),
+                                    ("project", true),
+                                    ("b.txt", false),
+                                ] {
+                                    let action = selection_row(
+                                        ui,
+                                        Path::new(path),
+                                        Some(folder),
+                                        Some("Remove"),
+                                        Some(&mut preview),
+                                    )
+                                    .expect("selected root has a remove button");
+                                    assert!(
+                                        (action.rect.right() - right).abs() < 0.5,
+                                        "{path}: {:?}",
+                                        action.rect
+                                    );
+                                    actions.push(action.rect);
+                                }
+                            });
+                        },
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+            for rows in actions.windows(2) {
+                assert_eq!(rows[0].x_range(), rows[1].x_range());
+                assert!(rows[1].top() >= rows[0].bottom());
+            }
+            (actions, expanded)
+        };
+        let (closed, expanded) = draw(vec![]);
+        assert!(!expanded);
+        let folder = egui::pos2(closed[2].right() - width + 60.0, closed[2].center().y);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: folder,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (opened, expanded) = draw(vec![
+            egui::Event::PointerMoved(folder),
+            button(true),
+            button(false),
+        ]);
+        assert!(expanded);
+        assert!(opened[3].top() > closed[3].top());
+        assert_eq!(closed[3].x_range(), opened[3].x_range());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn drop_highlight_animates_and_respects_reduced_motion() {
+    let ctx = egui::Context::default();
+    let draw = |time, pointer: Option<egui::Pos2>| {
+        let mut bounds = egui::Rect::NOTHING;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+                hovered_files: pointer
+                    .map(|_| egui::HoveredFile::default())
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            },
+            |ui| {
+                bounds = FilePicker {
+                    presentation: Presentation::DropZone,
+                    ..Default::default()
+                }
+                .show(
+                    ui,
+                    UiTokens::resolve(&ctx),
+                    &mut Vec::new(),
+                    FilePickerLabels {
+                        empty: "No selection",
+                        browse: "Browse",
+                        copy: "Copy",
+                        reveal: "Reveal",
+                        drop_prompt: "Drop here",
+                        clear: "Clear",
+                        remove: "Remove",
+                    },
+                    |_| None,
+                    |_| None,
+                    |_| (),
+                )
+                .rect;
+            },
+        );
+        let fill = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.width() > bounds.width() * 0.9
+                        && (rect.rect.height() - bounds.height()).abs() < 4.0 =>
+                {
+                    Some(rect.fill)
+                }
+                _ => None,
+            })
+            .expect("drop zone frame");
+        output.drop_without_applying_deltas();
+        (bounds, fill)
+    };
+    let (zone, idle) = draw(0.0, None);
+    let (started, first) = draw(0.01, Some(zone.center()));
+    let (moving, middle) = draw(0.07, Some(zone.center()));
+    let (settled, hot) = draw(0.2, Some(zone.center()));
+    assert_eq!(first, idle);
+    assert_ne!(middle, idle);
+    assert_ne!(middle, hot);
+    assert_eq!((started, moving, settled), (zone, zone, zone));
+    AnimationConfig::set_enabled(&ctx, false);
+    assert_eq!(draw(0.21, None).1, idle);
+    assert_eq!(draw(0.22, Some(zone.center())).1, hot);
+}
+
+#[cfg(test)]
+#[test]
+fn expanding_a_selected_folder_previews_children_and_removal_only_changes_selection() {
+    use std::cell::Cell;
+
+    let ctx = egui::Context::default();
+    AnimationConfig::set_enabled(&ctx, false);
+    let mut paths = vec![PathBuf::from("project"), PathBuf::from("loose.wav")];
+    let requested = Cell::new(false);
+    let mut draw = |events| {
+        let mut right = 0.0;
+        let mut changed = false;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 300.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                right = ui.max_rect().right();
+                changed = FilePicker {
+                    selection_kind: SelectionKind::MixedFilesAndFolders,
+                    ..Default::default()
+                }
+                .show_with_folder_preview(
+                    ui,
+                    UiTokens::resolve(&ctx),
+                    &mut paths,
+                    FilePickerLabels {
+                        empty: "No selection",
+                        browse: "Browse",
+                        copy: "Copy",
+                        reveal: "Reveal",
+                        drop_prompt: "Drop",
+                        clear: "Clear all",
+                        remove: "Remove",
+                    },
+                    |_| None,
+                    |path| Some(path == Path::new("project")),
+                    |_| (),
+                    Some(FolderPreview {
+                        empty: "Empty",
+                        loading: "Loading",
+                        unavailable: "Unavailable",
+                        truncated: "More entries",
+                        children: &mut |_, path| {
+                            assert_eq!(path, Path::new("project"));
+                            requested.set(true);
+                            FolderContents::Ready {
+                                children: Arc::new([FolderChild {
+                                    path: path.join("nested.wav"),
+                                    folder: false,
+                                }]),
+                                truncated: false,
+                            }
+                        },
+                    }),
+                )
+                .changed();
+            },
+        );
+        (output, right, changed)
+    };
+    let text_center = |output: &egui::FullOutput, label: &str| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                Some(text.pos + text.galley.size() / 2.0)
+            }
+            _ => None,
+        })
+    };
+    let click = |pos| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+    };
+    let (closed, right, _) = draw(vec![]);
+    assert!(!requested.get());
+    let folder = text_center(&closed, "project").expect("folder row");
+    closed.drop_without_applying_deltas();
+    let (opened, _, changed) = draw(click(folder));
+    assert!(!changed);
+    assert!(requested.get());
+    assert!(text_center(&opened, "nested.wav").is_some());
+    opened.drop_without_applying_deltas();
+    let (removed, _, changed) = draw(click(egui::pos2(right - 12.0, folder.y)));
+    assert!(changed);
+    removed.drop_without_applying_deltas();
+    assert_eq!(paths, [PathBuf::from("loose.wav")]);
 }
 
 #[cfg(test)]
@@ -416,9 +906,17 @@ fn drop_zone_centers_a_wrapped_prompt_inside_its_configured_bounds() {
 }
 
 #[cfg(not(feature = "icons"))]
-fn paint_path_icon(ui: &Ui, rect: egui::Rect, kind: SelectionKind, ink: egui::Color32) {
+fn paint_selection_kind(ui: &Ui, rect: egui::Rect, kind: SelectionKind, ink: egui::Color32) {
     let center = rect.center();
     let scale = rect.width().min(rect.height()) / 16.0;
+    if !kind.single() {
+        let line = [(-3.0, -6.5), (6.0, -6.5), (7.0, -5.5), (7.0, 2.0)];
+        ui.painter().add(egui::Shape::line(
+            line.map(|(x, y)| center + scale * egui::vec2(x, y))
+                .to_vec(),
+            egui::Stroke::new(1.2 * scale, ink),
+        ));
+    }
     let points = match kind {
         SelectionKind::SingleFolder | SelectionKind::MultiFolder => [
             (-6.0, 4.0),
@@ -472,15 +970,31 @@ fn drops_replace_single_paths_and_append_distinct_multi_paths() {
         clear: "Clear all",
         remove: "Remove",
     };
-    for (kind, expected) in [
-        (SelectionKind::SingleFile, vec!["new.wav"]),
-        (SelectionKind::SingleFolder, vec!["new-folder"]),
+    for (kind, dropped, expected) in [
+        (SelectionKind::SingleFile, vec!["new.wav"], vec!["new.wav"]),
+        (
+            SelectionKind::SingleFolder,
+            vec!["new-folder"],
+            vec!["new-folder"],
+        ),
+        (
+            SelectionKind::SingleFile,
+            vec!["new-folder"],
+            vec!["old.wav"],
+        ),
+        (
+            SelectionKind::SingleFolder,
+            vec!["new.wav"],
+            vec!["old-folder"],
+        ),
         (
             SelectionKind::MultiFile,
+            vec!["new.wav", "new-folder", "next.wav", "new.wav"],
             vec!["old.wav", "new.wav", "next.wav"],
         ),
         (
             SelectionKind::MultiFolder,
+            vec!["new-folder", "new.wav", "next-folder", "new-folder"],
             vec!["old-folder", "new-folder", "next-folder"],
         ),
     ] {
@@ -515,21 +1029,24 @@ fn drops_replace_single_paths_and_append_distinct_multi_paths() {
             result.unwrap()
         };
         let anchor = draw(egui::RawInput::default()).rect.center();
-        let dropped_files = [
-            "new.wav",
-            "new-folder",
-            "next.wav",
-            "next-folder",
-            "new.wav",
-        ]
-        .map(|path| std::sync::Arc::new(TestFile(PathBuf::from(path))) as egui::DroppedFileHandle)
-        .to_vec();
+        let dropped_files: Vec<_> = dropped
+            .into_iter()
+            .map(|path| {
+                std::sync::Arc::new(TestFile(PathBuf::from(path))) as egui::DroppedFileHandle
+            })
+            .collect();
+        let outside = draw(egui::RawInput {
+            events: vec![egui::Event::PointerGone],
+            dropped_files: dropped_files.clone(),
+            ..Default::default()
+        });
+        assert!(!outside.changed());
         let response = draw(egui::RawInput {
             events: vec![egui::Event::PointerMoved(anchor)],
             dropped_files,
             ..Default::default()
         });
-        assert!(response.changed());
+        assert_eq!(response.changed(), expected != [old]);
         assert_eq!(
             paths,
             expected.into_iter().map(PathBuf::from).collect::<Vec<_>>()

@@ -11,7 +11,9 @@ use super::{
 };
 use egui::Ui;
 use orange_ui_controls::{
-    UiTokens, components, navigation,
+    UiTokens, components,
+    file_picker::{FolderChild, FolderContents, FolderPreview},
+    navigation,
     patterns::{self, CheckState},
     waveform::{
         AudioTransport, AudioTransportEvent, AudioTransportLabels, Waveform, WaveformBand,
@@ -180,7 +182,9 @@ pub(super) struct Files {
     folder: PathBuf,
     picker_kind: orange_ui_controls::file_picker::SelectionKind,
     picker_presentation: orange_ui_controls::file_picker::Presentation,
+    picker_wav_only: bool,
     selected_paths: Vec<PathBuf>,
+    picker_directories: PickerDirectories,
     browsed_folder: bool,
     folders: HashMap<PathBuf, Option<Arc<[FolderEntry]>>>,
     pending_folder: Option<(PathBuf, DirectoryReply)>,
@@ -192,6 +196,72 @@ struct FolderEntry {
     path: PathBuf,
     name: String,
     directory: bool,
+}
+
+#[derive(Default)]
+struct PickerDirectories {
+    loaded: HashMap<PathBuf, FolderContents>,
+    pending: Option<(PathBuf, mpsc::Receiver<FolderContents>)>,
+}
+
+impl PickerDirectories {
+    fn children(&mut self, ui: &Ui, path: &Path) -> FolderContents {
+        if let Some(contents) = self.loaded.get(path) {
+            return contents.clone();
+        }
+        if self.pending.is_none() {
+            let (tx, rx) = mpsc::sync_channel(1);
+            self.pending = Some((path.to_path_buf(), rx));
+            let path = path.to_path_buf();
+            let ctx = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(picker_folder_contents(&path));
+                ctx.request_repaint();
+            });
+        }
+        FolderContents::Loading
+    }
+
+    fn retain_selection(&mut self, selected: &[PathBuf]) {
+        let retained = |path: &Path| selected.iter().any(|root| path.starts_with(root));
+        self.loaded.retain(|path, _| retained(path));
+        if let Some((path, reply)) = &self.pending {
+            let contents = match reply.try_recv() {
+                Ok(contents) => contents,
+                Err(mpsc::TryRecvError::Disconnected) => FolderContents::Unavailable,
+                Err(mpsc::TryRecvError::Empty) => return,
+            };
+            if retained(path) {
+                self.loaded.insert(path.clone(), contents);
+            }
+            self.pending = None;
+        }
+    }
+}
+
+fn picker_folder_contents(path: &Path) -> FolderContents {
+    const LIMIT: usize = 256;
+    let Ok(entries) = path.read_dir() else {
+        return FolderContents::Unavailable;
+    };
+    let mut entries = entries.take(LIMIT + 1);
+    let mut children: Vec<_> = entries
+        .by_ref()
+        .take(LIMIT)
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let kind = entry.file_type().ok()?;
+            (kind.is_dir() || kind.is_file()).then(|| FolderChild {
+                path: entry.path(),
+                folder: kind.is_dir(),
+            })
+        })
+        .collect();
+    children.sort_by(|a, b| b.folder.cmp(&a.folder).then(a.path.cmp(&b.path)));
+    FolderContents::Ready {
+        children: children.into(),
+        truncated: entries.next().is_some(),
+    }
 }
 
 impl Default for Files {
@@ -210,7 +280,9 @@ impl Default for Files {
             checked: [true, false, false],
             picker_kind: orange_ui_controls::file_picker::SelectionKind::MultiFile,
             picker_presentation: orange_ui_controls::file_picker::Presentation::DropZone,
+            picker_wav_only: false,
             selected_paths: Vec::new(),
+            picker_directories: PickerDirectories::default(),
             folder: PathBuf::from("Projects/Audio/Session 01"),
             browsed_folder: false,
             folders: HashMap::new(),
@@ -551,6 +623,14 @@ impl Files {
         {
             self.selected_paths.clear();
         }
+        let can_filter = matches!(
+            self.picker_kind,
+            SelectionKind::SingleFile | SelectionKind::MultiFile
+        );
+        if can_filter && super::check(ui, &mut self.picker_wav_only, "WAV files only").changed() {
+            self.selected_paths.clear();
+        }
+        let wav_only = can_filter && self.picker_wav_only;
         let presentation_label = ui.label("Presentation");
         orange_ui_controls::select(
             ui,
@@ -562,6 +642,8 @@ impl Files {
         )
         .labelled_by(presentation_label.id);
         let (browse, drop_prompt) = match self.picker_kind {
+            SelectionKind::SingleFile if wav_only => ("Choose WAV file", "Drop one WAV file here"),
+            SelectionKind::MultiFile if wav_only => ("Add WAV files", "Drop WAV files here"),
             SelectionKind::SingleFile => ("Choose file", "Drop one file here"),
             SelectionKind::SingleFolder => ("Choose folder", "Drop one folder here"),
             SelectionKind::MultiFile => ("Add files", "Drop files here"),
@@ -577,19 +659,25 @@ impl Files {
             clear: "Clear all",
             remove: "Remove",
         };
+        self.picker_directories
+            .retain_selection(&self.selected_paths);
         ui.push_id(self.picker_presentation as u8, |ui| {
+            let mut children = |ui: &Ui, path: &Path| self.picker_directories.children(ui, path);
             FilePicker {
                 selection_kind: self.picker_kind,
                 presentation: self.picker_presentation,
                 ..Default::default()
             }
-            .show(
+            .show_with_folder_preview(
                 ui,
                 tokens,
                 &mut self.selected_paths,
                 labels,
                 |kind| {
-                    let dialog = rfd::FileDialog::new();
+                    let mut dialog = rfd::FileDialog::new();
+                    if wav_only {
+                        dialog = dialog.add_filter("WAV", &["wav"]);
+                    }
                     match kind {
                         SelectionKind::SingleFile => dialog.pick_file().map(|path| vec![path]),
                         SelectionKind::SingleFolder => dialog.pick_folder().map(|path| vec![path]),
@@ -598,8 +686,15 @@ impl Files {
                         SelectionKind::MixedFilesAndFolders => dialog.pick_files(),
                     }
                 },
-                |path| std::fs::metadata(path).ok().map(|entry| entry.is_dir()),
+                |path| classify_picker_path(path, wav_only),
                 reveal_folder,
+                Some(FolderPreview {
+                    empty: "Empty folder",
+                    loading: "Loading folder…",
+                    unavailable: "Folder unavailable",
+                    truncated: "Preview limited to the first 256 entries",
+                    children: &mut children,
+                }),
             );
         });
         if self.picker_kind == SelectionKind::MixedFilesAndFolders
@@ -810,6 +905,20 @@ impl Files {
     }
 }
 
+fn classify_picker_path(path: &Path, wav_only: bool) -> Option<bool> {
+    let entry = path.metadata().ok()?;
+    if entry.is_dir() {
+        Some(true)
+    } else {
+        (entry.is_file()
+            && (!wav_only
+                || path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))))
+        .then_some(false)
+    }
+}
+
 fn folder_node<'a>(
     folders: &'a HashMap<PathBuf, Option<Arc<[FolderEntry]>>>,
     filter: &str,
@@ -898,6 +1007,7 @@ mod tests {
             writer.write_sample(-8192_i16).unwrap();
         }
         writer.finalize().unwrap();
+        assert_eq!(classify_picker_path(&path, true), Some(false));
         let loaded = Clip::read(&path);
         std::fs::remove_file(&path).unwrap();
         let clip = loaded.unwrap();
@@ -914,6 +1024,81 @@ mod tests {
         assert_eq!(start, 384);
         assert_eq!(detail, &clip.audio[384..]);
         assert_eq!(clip.detail_at(0.0, 200).0.len(), 480);
+    }
+
+    #[test]
+    fn file_filter_keeps_folders_and_rejects_other_extensions() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let other = source.join("file_picker.rs");
+        assert_eq!(classify_picker_path(&source, true), Some(true));
+        assert_eq!(classify_picker_path(&other, false), Some(false));
+        assert_eq!(classify_picker_path(&other, true), None);
+        let FolderContents::Ready {
+            children,
+            truncated,
+        } = picker_folder_contents(&source)
+        else {
+            panic!("expected directory preview");
+        };
+        assert!(!truncated);
+        assert!(
+            children
+                .iter()
+                .any(|entry| entry.path == other && !entry.folder)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_drop_positions_use_scaled_client_coordinates() {
+        let bounds = egui::Rect::from_min_size(egui::pos2(-300.0, 100.0), egui::vec2(400.0, 250.0));
+        assert!(matches!(
+            native_drop_pointer_event(bounds, 2.0, -440, 320),
+            egui::Event::PointerMoved(client) if client == egui::pos2(80.0, 60.0)
+        ));
+        assert!(matches!(
+            native_drop_pointer_event(bounds, 2.0, -440, 180),
+            egui::Event::PointerGone
+        ));
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(super) fn update_native_drop_pointer(ctx: &egui::Context, input: &mut egui::RawInput) {
+    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+
+    if input.hovered_files.is_empty() && input.dropped_files.is_empty() {
+        return;
+    }
+    let viewport = input.viewport();
+    let (Some(bounds), Some(native_scale)) =
+        (viewport.inner_rect, viewport.native_pixels_per_point)
+    else {
+        return;
+    };
+
+    // Winit's Windows file drag events carry paths but do not update the cursor.
+    let mut cursor = POINT { x: 0, y: 0 };
+    // SAFETY: GetCursorPos writes to a valid, initialized POINT.
+    let event = if unsafe { GetCursorPos(&mut cursor) } != 0 {
+        native_drop_pointer_event(bounds, native_scale * ctx.zoom_factor(), cursor.x, cursor.y)
+    } else {
+        egui::Event::PointerGone
+    };
+    input.events.push(event);
+    if !input.hovered_files.is_empty() {
+        ctx.request_repaint_after(Duration::from_millis(32));
+    }
+}
+
+#[cfg(windows)]
+fn native_drop_pointer_event(bounds: egui::Rect, scale: f32, x: i32, y: i32) -> egui::Event {
+    let screen = egui::pos2(x as f32 / scale, y as f32 / scale);
+    if bounds.contains(screen) {
+        egui::Event::PointerMoved(screen - bounds.min.to_vec2())
+    } else {
+        egui::Event::PointerGone
     }
 }
 
