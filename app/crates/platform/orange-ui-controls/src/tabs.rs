@@ -43,6 +43,13 @@ impl TabStyle {
         let radii = theme.radii();
         let control = theme.layer(SurfaceLayer::Control);
         let elevated = theme.layer(SurfaceLayer::Elevated);
+        let enclosed = elevated.lerp_to_gamma(theme.primary, 0.12);
+        let enclosed_corners = egui::CornerRadius {
+            nw: radii.radius_md,
+            ne: radii.radius_md,
+            sw: 0,
+            se: 0,
+        };
         let subtle = if theme.control_outline().is_empty() {
             theme.border_subtle()
         } else {
@@ -52,17 +59,22 @@ impl TabStyle {
             Self::TonalPill => (control, theme.control_outline(), radii.radius_pill),
             Self::SoftBordered => (egui::Color32::TRANSPARENT, subtle, radii.radius_lg),
             Self::UnderlineTabs => (egui::Color32::TRANSPARENT, Stroke::NONE, 0),
-            Self::EnclosedTabs => (control, subtle, radii.radius_md),
+            Self::EnclosedTabs => (control, theme.control_outline(), radii.radius_md),
         };
         ui.push_id(id, |ui| {
             egui::Frame::new()
                 .fill(fill)
                 .stroke(border)
                 .corner_radius(radius)
-                .inner_margin(if self == Self::UnderlineTabs {
-                    0.0
-                } else {
-                    spacing.sm
+                .inner_margin(match self {
+                    Self::UnderlineTabs => egui::Margin::ZERO,
+                    Self::EnclosedTabs => egui::Margin {
+                        left: spacing.sm as i8,
+                        right: spacing.sm as i8,
+                        top: spacing.sm as i8,
+                        bottom: 0,
+                    },
+                    _ => egui::Margin::same(spacing.sm as i8),
                 })
                 .show(ui, |ui| {
                     egui::ScrollArea::horizontal()
@@ -101,6 +113,8 @@ impl TabStyle {
                                                         egui::RichText::new(badge).small().weak(),
                                                     );
                                                 }
+                                                let background =
+                                                    ui.painter().add(egui::Shape::Noop);
                                                 let tab_button = ui.add(
                                                     Button::new(atoms)
                                                         .sense(if index == entry {
@@ -116,8 +130,11 @@ impl TabStyle {
                                                 {
                                                     tab_button.scroll_to_me(None);
                                                 }
-                                                let tab_button =
-                                                    tab_button.on_hover_text(tab.label);
+                                                let tab_button = tab_button
+                                                    .on_hover_text(tab.label)
+                                                    .on_hover_cursor(
+                                                        egui::CursorIcon::PointingHand,
+                                                    );
                                                 tab_button.widget_info(|| {
                                                     egui::WidgetInfo::selected(
                                                         egui::Role::Tab,
@@ -126,7 +143,56 @@ impl TabStyle {
                                                         tab.label,
                                                     )
                                                 });
-                                                theme.focus(ui, &tab_button);
+                                                let (base, ink) = if tab.id == current {
+                                                    (
+                                                        match self {
+                                                            Self::TonalPill => elevated
+                                                                .lerp_to_gamma(theme.primary, 0.24),
+                                                            Self::UnderlineTabs => {
+                                                                theme.bg_surface()
+                                                            }
+                                                            Self::EnclosedTabs => enclosed,
+                                                            _ => elevated,
+                                                        },
+                                                        theme.text,
+                                                    )
+                                                } else {
+                                                    (theme.bg_surface(), theme.text_muted)
+                                                };
+                                                let (tint, edge) = crate::interaction_face(
+                                                    ui,
+                                                    &tab_button,
+                                                    base,
+                                                    ink,
+                                                );
+                                                if tint != base || !edge.is_empty() {
+                                                    ui.painter().set(
+                                                        background,
+                                                        egui::epaint::RectShape::new(
+                                                            tab_button.rect,
+                                                            match self {
+                                                                Self::TonalPill => {
+                                                                    radii.radius_pill.into()
+                                                                }
+                                                                Self::EnclosedTabs => {
+                                                                    enclosed_corners
+                                                                }
+                                                                Self::SoftBordered => {
+                                                                    radii.radius_md.into()
+                                                                }
+                                                                Self::UnderlineTabs => {
+                                                                    radii.radius_sm.into()
+                                                                }
+                                                            },
+                                                            tint,
+                                                            edge,
+                                                            StrokeKind::Inside,
+                                                        ),
+                                                    );
+                                                }
+                                                if crate::visible_focus(ui, &tab_button) {
+                                                    theme.focus(ui, &tab_button);
+                                                }
                                                 buttons.push(tab_button.clone());
                                                 identities.push(tab.id);
                                                 if tab_button.clicked() {
@@ -229,9 +295,9 @@ impl TabStyle {
                                         Self::EnclosedTabs => {
                                             egui::Shape::Rect(egui::epaint::RectShape::new(
                                                 rect,
-                                                radii.radius_sm,
-                                                elevated,
-                                                theme.control_border(),
+                                                enclosed_corners,
+                                                enclosed,
+                                                theme.control_outline(),
                                                 StrokeKind::Inside,
                                             ))
                                         }
@@ -290,12 +356,23 @@ fn tab_styles_keep_their_own_active_shape() {
             active = Some(match style {
                 TabStyle::TonalPill => (
                     elevated.lerp_to_gamma(theme.primary, 0.24),
-                    radii.radius_pill,
+                    egui::CornerRadius::same(radii.radius_pill),
                     false,
                 ),
-                TabStyle::SoftBordered => (elevated, radii.radius_md, true),
-                TabStyle::UnderlineTabs => (theme.primary, 2, false),
-                TabStyle::EnclosedTabs => (elevated, radii.radius_sm, true),
+                TabStyle::SoftBordered => {
+                    (elevated, egui::CornerRadius::same(radii.radius_md), true)
+                }
+                TabStyle::UnderlineTabs => (theme.primary, egui::CornerRadius::same(2), false),
+                TabStyle::EnclosedTabs => (
+                    elevated.lerp_to_gamma(theme.primary, 0.12),
+                    egui::CornerRadius {
+                        nw: radii.radius_md,
+                        ne: radii.radius_md,
+                        sw: 0,
+                        se: 0,
+                    },
+                    false,
+                ),
             });
             style.show(
                 ui,
@@ -316,7 +393,7 @@ fn tab_styles_keep_their_own_active_shape() {
             output.shapes.iter().any(|shape| {
                 matches!(&shape.shape, egui::Shape::Rect(rect)
                     if rect.fill == fill
-                        && rect.corner_radius == egui::CornerRadius::same(radius)
+                        && rect.corner_radius == radius
                         && rect.stroke.is_empty() != bordered)
             }),
             "{style:?}"

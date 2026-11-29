@@ -212,22 +212,23 @@ impl ScrollView {
         let key = ui.scope_id().with("rail-reveal");
         let opacity = motion.animate(ui, key, target, crate::Motion::Overlay);
         let floating_width = if crate::AnimationConfig::is_disabled(ui) {
-            width
+            width + 2.0 * f32::from(edge)
         } else {
             let expand =
                 motion.animate(ui, key.with("width"), f32::from(edge), crate::Motion::Micro);
-            egui::lerp((width * 0.62)..=width, expand).max(4.0)
+            egui::lerp((width * 0.62)..=(width + 2.0), expand).max(4.0)
         };
         // Floating bars can allocate a fixed gutter independently of their painted width.
         let scroll = &mut ui.spacing_mut().scroll;
         let kinetic = scroll.kinetic;
         *scroll = egui::style::ScrollStyle::floating();
         scroll.kinetic = kinetic;
-        scroll.bar_width = width;
+        scroll.bar_width = width + 2.0;
         scroll.floating_width = floating_width;
         scroll.handle_min_length = if overlay { 40.0 } else { 28.0 };
         scroll.bar_inner_margin = margin;
-        scroll.floating_allocated_width = if overlay { 0.0 } else { width + margin };
+        scroll.floating_allocated_width = if overlay { 0.0 } else { width + margin + 2.0 };
+        scroll.foreground_color = true;
         scroll.dormant_background_opacity = 0.8;
         scroll.active_background_opacity = 0.8;
         scroll.interact_background_opacity = 1.0;
@@ -239,7 +240,7 @@ impl ScrollView {
         for (state, color) in [
             (&mut widgets.inactive, theme.text_muted),
             (&mut widgets.hovered, theme.primary),
-            (&mut widgets.active, theme.primary),
+            (&mut widgets.active, theme.text),
         ] {
             state.corner_radius = radius.into();
             state.fg_stroke.color = color.gamma_multiply(if contrast { 1.0 } else { opacity });
@@ -645,15 +646,19 @@ impl Scrollbar<'_> {
         } else {
             width
         };
+        let (hover, press) = crate::pointer_state(&response);
+        let width = width + hover * 1.5 + press * 0.5;
         let inset = (thumb.size()[cross] - width).max(0.0) * 0.5;
         thumb.min[cross] += inset;
         thumb.max[cross] -= inset;
-        let thumb_fill = if response.hovered() || response.dragged() {
-            theme.primary
-        } else {
-            theme.text_muted
-        };
-        painter.rect_filled(thumb, self.thumb.corner_radius(ui, tokens), thumb_fill);
+        let (thumb_fill, outline) = crate::thumb_face(theme, theme.text_muted, (hover, press));
+        painter.rect(
+            thumb,
+            self.thumb.corner_radius(ui, tokens),
+            thumb_fill,
+            outline,
+            egui::StrokeKind::Inside,
+        );
         if self.thumb == ThumbShape::GripPattern && handle_len >= 12.0 {
             let ink = crate::theme::ensure_contrast(theme.bg_canvas(), thumb_fill, 3.0);
             for shift in [-3.0, 0.0, 3.0] {

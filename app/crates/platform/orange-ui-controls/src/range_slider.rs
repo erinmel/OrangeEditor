@@ -53,6 +53,7 @@ pub fn range_slider(
     ];
     let handles = std::array::from_fn::<_, 2, _>(|index| {
         ui.interact(halves[index], id.with(index), Sense::click_and_drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal)
     });
     for (index, handle) in handles.iter().enumerate() {
         response |= handle.clone();
@@ -111,8 +112,10 @@ pub fn range_slider(
             node.set_numeric_value_step(f64::from(step));
         });
         let center = pos2(position(values[index]), y);
-        painter.circle_filled(center, 6.0, theme.text);
-        if handle.has_focus() {
+        let (hover, press) = crate::pointer_state(handle);
+        let (fill, feedback) = crate::thumb_face(theme, theme.text, (hover, press));
+        painter.circle(center, 6.0 + hover * 0.85 + press * 0.45, fill, feedback);
+        if crate::visible_focus(ui, handle) {
             painter.circle_stroke(center, 8.0, theme.focus_ring);
         }
     }

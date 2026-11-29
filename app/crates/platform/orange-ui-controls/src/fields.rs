@@ -47,8 +47,19 @@ pub struct TextField<'a> {
 }
 
 impl TextField<'_> {
-    #[allow(clippy::too_many_lines)]
     pub fn show(self, ui: &mut Ui, id: Id, value: &mut String) -> Response {
+        let validation = self.validation;
+        self.show_with_validation(ui, id, value, |_, _| validation)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn show_with_validation<'a>(
+        self,
+        ui: &mut Ui,
+        id: Id,
+        value: &mut String,
+        validate: impl FnOnce(&str, &Response) -> Validation<'a>,
+    ) -> Response {
         let surface = self.surface.unwrap_or(Surface::Panel);
         let tokens = UiTokens::for_surface(ui, surface);
         let palette = tokens.theme;
@@ -84,13 +95,14 @@ impl TextField<'_> {
             reason = "there are at most four affordances"
         )]
         let slot_width = (count as f32) * (icon_width + gap);
-        let invalid = matches!(self.validation, Validation::Error(_));
         let frame =
             crate::input_frame(ui, surface, radius).inner_margin(egui::Margin::symmetric(9, 0));
         let idle_stroke = frame.stroke;
         let frame = frame.stroke(egui::Stroke::NONE);
         let text_width = (width - frame.total_margin().sum().x - slot_width).max(24.0);
-        let body = frame.show(ui, |ui| {
+        let mut body = frame.begin(ui);
+        let field = {
+            let ui = &mut body.content_ui;
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().interact_size.y = height;
             ui.horizontal(|ui| {
@@ -152,10 +164,13 @@ impl TextField<'_> {
                 field
             })
             .inner
-        });
-        let field = body.inner;
+        };
+        let validation = validate(value, &field);
+        let invalid = matches!(validation, Validation::Error(_));
+        let (fill, _) = crate::interaction_face(ui, &field, frame.fill, colors.muted_text);
+        body.frame.fill = fill;
+        let rect = body.end(ui).rect;
         let focused = field.has_focus();
-        let rect = body.response.rect;
         if focused {
             ui.painter()
                 .rect_stroke(rect, radius, palette.focus_ring, egui::StrokeKind::Inside);
@@ -178,7 +193,7 @@ impl TextField<'_> {
                 egui::StrokeKind::Inside,
             );
         }
-        let message = match self.validation {
+        let message = match validation {
             Validation::Default => None,
             Validation::Info(message) => Some((crate::ButtonTone::Info, message)),
             Validation::Warning(message) => Some((crate::ButtonTone::Warning, message)),
@@ -307,44 +322,41 @@ where
         } else {
             (false, false)
         };
+        let mut committed = false;
+        let mut keep = has_draft;
         let response = TextField {
             label: Some(self.label),
             placeholder: self.placeholder,
             ..Default::default()
         }
-        .show(ui, id, &mut draft.text);
-        let mut committed = false;
-        let mut keep = has_draft || response.changed();
-        if response.changed() {
-            draft.error = None;
-        }
-        if escape {
-            response.surrender_focus();
-            keep = false;
-            draft.error = None;
-        } else if enter || (response.lost_focus() && keep) {
-            match self.validate(&draft.text, verify) {
-                Ok(candidate) => {
-                    committed = *value != candidate;
-                    *value = candidate;
-                    keep = false;
-                    draft.error = None;
-                }
-                Err(error) => {
-                    draft.error = Some(error);
-                    keep = true;
+        .show_with_validation(ui, id, &mut draft.text, |text, response| {
+            if response.changed() {
+                keep = true;
+                draft.error = None;
+            }
+            if escape {
+                response.surrender_focus();
+                keep = false;
+                draft.error = None;
+            } else if enter || (response.lost_focus() && keep) {
+                match self.validate(text, verify) {
+                    Ok(candidate) => {
+                        committed = *value != candidate;
+                        *value = candidate;
+                        keep = false;
+                        draft.error = None;
+                    }
+                    Err(error) => {
+                        draft.error = Some(error);
+                        keep = true;
+                    }
                 }
             }
-        }
+            draft.error.map_or(Validation::Default, |error| {
+                Validation::Error(error_text(error))
+            })
+        });
         let error = draft.error;
-        if let Some(error) = error {
-            let message = error_text(error);
-            ui.ctx().accesskit_node_builder(id, |node| {
-                node.set_invalid(egui::accesskit::Invalid::True);
-                node.set_description(message);
-            });
-            crate::notice(ui, crate::ButtonTone::Danger, message);
-        }
         if keep {
             ui.data_mut(|data| data.insert_temp(key, draft));
         }
@@ -607,20 +619,27 @@ mod tests {
         let mut value = Some(42);
         let mut frame = |events| {
             let mut outcome = None;
-            ctx.run_ui(
+            let mut danger = egui::Color32::TRANSPARENT;
+            let output = ctx.run_ui(
                 egui::RawInput {
                     events,
                     ..Default::default()
                 },
                 |ui| {
+                    danger = UiTokens::for_surface(ui, Surface::Panel).theme.danger;
                     let edit = field.show(ui, id, &mut value, |_| true, |_| "Invalid number");
                     let draft =
                         ui.data(|data| data.get_temp::<NumericDraft>(id.with("numeric-draft")));
                     outcome = Some((value, draft.map(|draft| draft.text), edit.error));
                 },
-            )
-            .drop_without_applying_deltas();
-            outcome.unwrap()
+            );
+            let outcome = outcome.unwrap();
+            let has_error_outline = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect) if rect.stroke.color == danger)
+            });
+            assert_eq!(has_error_outline, outcome.2.is_some());
+            output.drop_without_applying_deltas();
+            outcome
         };
         ctx.memory_mut(|memory| memory.request_focus(id));
         frame(vec![]);

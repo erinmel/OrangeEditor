@@ -19,6 +19,16 @@ const MAX_HZ: f32 = 20_000.0;
 const GAIN: f32 = 18.0;
 const WAVE_POINTS: usize = 420;
 const TABLE_SIZE: usize = 2048;
+
+fn legend_line(ui: &mut Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(2.0, color),
+    );
+}
+
 const FRAME_PERIOD: f64 = 1.0 / 60.0;
 const FFT_PERIOD: f64 = 1.0 / 30.0;
 const BANDS: [EqBand; 4] = [
@@ -108,11 +118,11 @@ impl Preview {
         );
         ui.horizontal_wrapped(|ui| {
             if self.view != EqView::Spectrum {
-                ui.colored_label(tokens.theme.accent_primary(), "━");
+                legend_line(ui, tokens.theme.accent_primary());
                 ui.label("EQ response · dB gain");
             }
             if self.view != EqView::Eq {
-                ui.colored_label(tokens.theme.info, "━");
+                legend_line(ui, tokens.theme.info);
                 ui.label("Post-EQ spectrum · dBFS");
             }
         });
@@ -196,10 +206,7 @@ impl Preview {
         ui.heading("Stereo peak and RMS · dBFS");
         let mut trigger = false;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if self.playing { "Pause" } else { "Play" })
-                .clicked()
-            {
+            if super::action(ui, if self.playing { "Pause" } else { "Play" }).clicked() {
                 self.toggle_playback();
             }
             trigger = super::action(ui, "Trigger clipping").clicked();

@@ -1224,10 +1224,7 @@ impl Catalog {
             overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
         orange_ui_controls::menu::separator(ui, tokens);
-        if ui
-            .checkbox(&mut self.menu_monitor, "Monitor input")
-            .changed()
-        {
+        if super::check(ui, &mut self.menu_monitor, "Monitor input").changed() {
             overlay::close(ui, overlay::MenuCloseBehavior::KeepOpen);
         }
         let submenu = orange_ui_controls::menu::row(ui, tokens, "Export", None, None, true);

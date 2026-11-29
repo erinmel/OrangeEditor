@@ -586,9 +586,11 @@ fn picker_body(
             let chevron = egui::Atom::paint(Vec2::splat(12.0), |ui, args| {
                 super::paint_chevron(ui, args.rect.center(), 0.0, args.fallback_text_color);
             });
-            super::outline_button(
+            super::button_styled(
                 ui,
                 super::Surface::Dialog,
+                super::Action::Menu,
+                super::ButtonStyle::Tonal,
                 choices.len() > 1,
                 egui::Button::new((format.label(show_alpha), chevron))
                     .min_size(vec2(70.0, super::CONTROL_HEIGHT)),
@@ -739,9 +741,11 @@ fn picker_body(
         let current_favorite = colors.iter().any(matches_draft);
         ui.horizontal_wrapped(|ui| {
             ui.strong(favorites.heading);
-            if super::outline_button(
+            if super::button_styled(
                 ui,
                 super::Surface::Dialog,
+                super::Action::Secondary,
+                super::ButtonStyle::Tonal,
                 !draft.invalid,
                 egui::Button::new(if current_favorite {
                     favorites.remove
@@ -868,30 +872,24 @@ fn dropped_color(ui: &Ui, target: &Response, alpha: bool) -> Option<[u8; 4]> {
 
 fn color_history(ui: &mut Ui, colors: &[[u8; 4]], draft: &mut Draft, alpha: bool) {
     ui.horizontal_wrapped(|ui| {
-        let theme = super::ControlColors::of(ui);
         for &color in colors {
             let [r, g, b, a] = color;
             let color = [r, g, b, if alpha { a } else { 255 }];
             let label = hex(color, alpha);
-            let response = ui
-                .add(
-                    egui::Button::new("")
-                        .sense(Sense::click_and_drag())
-                        .min_size(vec2(24.0, 24.0))
-                        .selected(color == draft.color),
-                )
-                .accessible_name(&label)
-                .on_hover_text(label);
+            let response = super::button(
+                ui,
+                super::Surface::Dialog,
+                super::Action::Toggle(color == draft.color),
+                true,
+                egui::Button::new("")
+                    .sense(Sense::click_and_drag())
+                    .min_size(vec2(24.0, 24.0))
+                    .selected(color == draft.color),
+            )
+            .accessible_name(&label)
+            .on_hover_text(label);
             swatch(ui, response.rect.shrink(3.0), color);
             color_drag(ui, &response, color, alpha);
-            if color == draft.color {
-                ui.painter().rect_stroke(
-                    response.rect,
-                    3.0,
-                    Stroke::new(1.0, theme.text),
-                    StrokeKind::Inside,
-                );
-            }
             if response.clicked() {
                 draft.set_color(color);
                 draft.refresh_text(alpha);
@@ -1309,9 +1307,10 @@ fn eyedropper_trigger(ui: &mut Ui, label: &str, active: bool) -> Response {
             stroke,
         ));
     });
-    super::outline_button(
+    super::button(
         ui,
         super::Surface::Dialog,
+        super::Action::Toggle(active),
         true,
         egui::Button::new(icon)
             .min_size(Vec2::splat(super::CONTROL_HEIGHT))

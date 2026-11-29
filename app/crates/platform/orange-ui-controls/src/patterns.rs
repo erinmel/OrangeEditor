@@ -40,33 +40,12 @@ pub fn tri_checkbox(
     state: &mut CheckState,
 ) -> Response {
     let active = *state == CheckState::On;
-    let mixed = *state == CheckState::Mixed;
     let theme = tokens.theme;
+    let size = tokens.density.row_height() * 0.64;
+    let mut marker = egui::Rect::NOTHING;
     let mut response = ui
         .horizontal(|ui| {
-            let size = tokens.density.row_height() * 0.64;
-            let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-            let fill = if active || mixed {
-                theme.accent_primary()
-            } else {
-                theme.bg_elevated()
-            };
-            ui.painter().rect(
-                rect,
-                theme.radii().radius_sm,
-                fill,
-                theme.control_outline(),
-                StrokeKind::Inside,
-            );
-            if mixed {
-                ui.painter().hline(
-                    rect.center().x - size * 0.24..=rect.center().x + size * 0.24,
-                    rect.center().y,
-                    Stroke::new(2.0, theme.on_primary),
-                );
-            } else if active {
-                check_mark(ui, rect, theme.on_primary);
-            }
+            marker = ui.allocate_exact_size(vec2(size, size), Sense::hover()).0;
             ui.add(Label::new(label).wrap().selectable(false));
         })
         .response
@@ -78,6 +57,34 @@ pub fn tri_checkbox(
             CheckState::On
         };
         response.mark_changed();
+    }
+    let (fill, ink) = if *state == CheckState::Off {
+        (theme.bg_elevated(), theme.text)
+    } else {
+        (theme.accent_primary(), theme.on_primary)
+    };
+    let (fill, feedback) = crate::interaction_face(ui, &response, fill, ink);
+    ui.painter().rect(
+        marker,
+        theme.radii().radius_sm,
+        fill,
+        if feedback.is_empty() {
+            theme.control_outline()
+        } else {
+            feedback
+        },
+        StrokeKind::Inside,
+    );
+    match *state {
+        CheckState::Off => {}
+        CheckState::On => check_mark(ui, marker, ink),
+        CheckState::Mixed => {
+            ui.painter().hline(
+                marker.center().x - size * 0.24..=marker.center().x + size * 0.24,
+                marker.center().y,
+                Stroke::new(2.0, ink),
+            );
+        }
     }
     response.widget_info(|| {
         WidgetInfo::selected(
@@ -92,8 +99,10 @@ pub fn tri_checkbox(
             node.set_toggled(egui::accesskit::Toggled::Mixed)
         });
     }
-    theme.focus(ui, &response);
-    response
+    if crate::visible_focus(ui, &response) {
+        theme.focus(ui, &response);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub(crate) fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
@@ -153,53 +162,52 @@ impl OptionRow<'_> {
         let text = crate::theme::ensure_contrast(theme.text, fill, crate::theme::TEXT_CONTRAST);
         let muted =
             crate::theme::ensure_contrast(theme.text_muted, fill, crate::theme::TEXT_CONTRAST);
-        let mut frame =
-            Frame::new().inner_margin(egui::Margin::same(tokens.density.spacing().sm as i8));
+        let radius = match self.style {
+            OptionStyle::Chip => theme.radii().radius_pill,
+            OptionStyle::Card => theme.radii().radius_lg,
+            _ => theme.radii().radius_md,
+        };
+        let mut frame = Frame::new()
+            .corner_radius(radius)
+            .inner_margin(egui::Margin::same(tokens.density.spacing().sm as i8));
         if framed {
-            frame = frame
-                .corner_radius(if self.style == OptionStyle::Chip {
-                    theme.radii().radius_pill
-                } else {
-                    theme.radii().radius_lg
-                })
-                .fill(fill)
-                .stroke(theme.container_border());
+            frame = frame.fill(fill).stroke(theme.container_border());
         }
         let marker = tokens.density.row_height() * 0.6;
         let mut mark = egui::Rect::NOTHING;
-        let response = frame
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    if self.style == OptionStyle::Card && !self.exclusive {
-                        leading(ui);
-                    }
-                    let (rect, _) = ui.allocate_exact_size(vec2(marker, marker), Sense::hover());
-                    mark = rect;
-                    ui.vertical(|ui| {
+        let mut body = frame.begin(ui);
+        {
+            let ui = &mut body.content_ui;
+            ui.horizontal_top(|ui| {
+                if self.style == OptionStyle::Card && !self.exclusive {
+                    leading(ui);
+                }
+                let (rect, _) = ui.allocate_exact_size(vec2(marker, marker), Sense::hover());
+                mark = rect;
+                ui.vertical(|ui| {
+                    ui.add(
+                        Label::new(RichText::new(self.title).strong().color(text))
+                            .wrap()
+                            .selectable(false),
+                    );
+                    if let Some(description) = self.description {
                         ui.add(
-                            Label::new(RichText::new(self.title).strong().color(text))
+                            Label::new(RichText::new(description).color(muted))
                                 .wrap()
                                 .selectable(false),
                         );
-                        if let Some(description) = self.description {
-                            ui.add(
-                                Label::new(RichText::new(description).color(muted))
-                                    .wrap()
-                                    .selectable(false),
-                            );
-                        }
-                        if let Some(shortcut) = self.shortcut {
-                            ui.add(
-                                Label::new(RichText::new(shortcut).monospace().color(muted))
-                                    .wrap()
-                                    .selectable(false),
-                            );
-                        }
-                    });
+                    }
+                    if let Some(shortcut) = self.shortcut {
+                        ui.add(
+                            Label::new(RichText::new(shortcut).monospace().color(muted))
+                                .wrap()
+                                .selectable(false),
+                        );
+                    }
                 });
-            })
-            .response
-            .interact(Sense::click());
+            });
+        }
+        let response = body.allocate_space(ui).interact(Sense::click());
         let role = if self.exclusive {
             egui::Role::RadioButton
         } else {
@@ -207,6 +215,24 @@ impl OptionRow<'_> {
         };
         response
             .widget_info(|| WidgetInfo::selected(role, response.enabled(), selected, self.title));
+        let (tint, feedback) = crate::interaction_face(ui, &response, fill, text);
+        if tint != fill {
+            body.frame.fill = tint;
+        }
+        body.paint(ui);
+        if !feedback.is_empty() {
+            let inset = if response.has_focus() {
+                theme.focus_ring.width
+            } else {
+                0.0
+            };
+            ui.painter().rect_stroke(
+                response.rect.shrink(inset),
+                radius,
+                feedback,
+                StrokeKind::Inside,
+            );
+        }
         if self.exclusive {
             ui.painter()
                 .circle_stroke(mark.center(), mark.width() * 0.42, theme.border_strong);
@@ -239,8 +265,10 @@ impl OptionRow<'_> {
                 check_mark(ui, mark, theme.on_primary);
             }
         }
-        theme.focus(ui, &response);
-        response
+        if crate::visible_focus(ui, &response) {
+            theme.focus(ui, &response);
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 }
 

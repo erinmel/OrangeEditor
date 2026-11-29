@@ -134,11 +134,16 @@ pub fn switch_with(
     } else {
         theme.control_outline()
     };
+    let (fill, feedback) = crate::interaction_face(ui, &response, fill, thumb);
     painter.rect(
         track,
         theme.radii().radius_pill,
         fill,
-        border,
+        if feedback.is_empty() {
+            border
+        } else {
+            feedback
+        },
         StrokeKind::Inside,
     );
     let travel = (track.width() - 2.0 * radius).max(0.0);
@@ -182,8 +187,15 @@ pub fn switch_with(
             theme.text,
         );
     }
-    theme.focus(ui, &response);
-    truncated_tooltip(ui, response, label, track_width + s.sm)
+    if crate::visible_focus(ui, &response) {
+        theme.focus(ui, &response);
+    }
+    truncated_tooltip(
+        ui,
+        response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        label,
+        track_width + s.sm,
+    )
 }
 
 pub(crate) fn surface_frame(tokens: UiTokens) -> Frame {

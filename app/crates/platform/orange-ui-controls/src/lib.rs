@@ -464,27 +464,46 @@ impl Dropdown for ComboBox<'_> {
     ) -> InnerResponse<Option<R>> {
         with_style(ui, surface, Action::Secondary, |ui| {
             let theme = ControlColors::of(ui);
-            let field = input_frame(ui, surface, control_radius(ui.ctx()));
-            let focus = Stroke::new(2.0, theme.focus);
+            let palette = UiTokens::for_surface(ui, surface).theme;
+            let radius = control_radius(ui.ctx());
+            let field = input_frame(ui, surface, radius);
             let widgets = &mut ui.visuals_mut().widgets;
-            for state in [
-                &mut widgets.inactive,
-                &mut widgets.hovered,
-                &mut widgets.active,
-                &mut widgets.open,
+            for (state, hover, press) in [
+                (&mut widgets.inactive, 0.0, 0.0),
+                (&mut widgets.hovered, 1.0, 0.0),
+                (&mut widgets.active, 1.0, 1.0),
+                (&mut widgets.open, 1.0, 0.0),
             ] {
+                let fill = button_fill(field.fill, theme.text, hover, press);
                 state.bg_stroke = field.stroke;
-                state.bg_fill = field.fill;
-                state.weak_bg_fill = field.fill;
+                state.bg_fill = fill;
+                state.weak_bg_fill = fill;
                 state.expansion = 0.0;
+                state.corner_radius = radius.into();
             }
-            widgets.active.bg_stroke = focus;
-            widgets.open.bg_stroke = focus;
-            self.icon(|ui, rect, visuals, open| {
-                let angle = if open { std::f32::consts::PI } else { 0.0 };
-                paint_chevron(ui, rect.center(), angle, visuals.fg_stroke.color);
-            })
-            .show_ui(ui, contents)
+            let result = self
+                .icon(|ui, rect, visuals, open| {
+                    let angle = if open { std::f32::consts::PI } else { 0.0 };
+                    paint_chevron(ui, rect.center(), angle, visuals.fg_stroke.color);
+                })
+                .show_ui(ui, contents);
+            let high_contrast = palette.border_policy == BorderPolicy::HighContrast;
+            if visible_focus(ui, &result.response)
+                || (high_contrast && (result.response.has_focus() || result.inner.is_some()))
+            {
+                ui.painter().rect_stroke(
+                    result.response.rect,
+                    radius,
+                    focus_against(palette.focus_ring, field.fill),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            InnerResponse::new(
+                result.inner,
+                result
+                    .response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand),
+            )
         })
     }
 }
@@ -517,6 +536,7 @@ pub fn dropdown_button<R>(
             .truncate()
             .min_size(egui::vec2(width, 0.0)),
     );
+    let focused = response.has_focus();
     let popup = overlay::show(
         ui,
         &response,
@@ -524,6 +544,16 @@ pub fn dropdown_button<R>(
         Some(width),
         contents,
     );
+    let palette = UiTokens::for_surface(ui, surface).theme;
+    if palette.border_policy == BorderPolicy::HighContrast && popup.is_some() && !focused {
+        let background = ControlColors::of(ui).background(surface);
+        ui.painter().rect_stroke(
+            response.rect,
+            spec.geometry.resolved_radius(ui.ctx()),
+            focus_against(palette.focus_ring, background),
+            egui::StrokeKind::Inside,
+        );
+    }
     InnerResponse::new(popup.map(|popup| popup.inner), response)
 }
 
@@ -626,25 +656,36 @@ pub fn button(
     let response = with_style(ui, surface, action, |ui| {
         bare_button(ui, ink, enabled, button)
     });
-    let (hover, press) = motion(ui, &response);
+    let (hover, press) = pointer_state(&response);
     if ui.is_rect_visible(response.rect) {
-        let fill = button_feedback_fill(fill, ink, hover * 0.07 + press * 0.09);
+        let fill = if matches!(
+            action,
+            Action::Primary | Action::Destructive | Action::Toggle(true)
+        ) {
+            emphasized_button_fill(fill, ink, hover, press)
+        } else {
+            button_fill(fill, ink, hover, press)
+        };
         let quiet = matches!(
             action,
             Action::Menu | Action::Tertiary | Action::Toggle(false)
         );
-        let fill = if quiet && !response.has_focus() {
-            fill.gamma_multiply(hover.max(press))
+        let paint_fill = if quiet && hover.max(press) == 0.0 {
+            egui::Color32::TRANSPARENT
         } else {
             fill
         };
         let palette = UiTokens::installed(ui.ctx()).map(|tokens| tokens.theme);
-        let stroke = if response.has_focus() {
+        let high_contrast =
+            palette.is_some_and(|theme| theme.border_policy == BorderPolicy::HighContrast);
+        let stroke = if visible_focus(ui, &response) || (high_contrast && response.has_focus()) {
             let ring = palette.map_or_else(
                 || Stroke::new(1.0, theme.focus),
                 |palette| palette.focus_ring,
             );
             focus_against(ring, fill)
+        } else if high_contrast && hover.max(press) > 0.0 {
+            button_edge(fill, ink, hover, press)
         } else if quiet {
             Stroke::NONE
         } else {
@@ -657,13 +698,13 @@ pub fn button(
             egui::epaint::RectShape::new(
                 response.rect,
                 control_radius(ui.ctx()),
-                fill.gamma_multiply(fade),
+                paint_fill.gamma_multiply(fade),
                 Stroke::new(stroke.width, stroke.color.gamma_multiply(fade)),
                 egui::StrokeKind::Inside,
             ),
         );
     }
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Draws a button with explicit visual style, geometry and semantic tone.
@@ -696,11 +737,11 @@ pub fn button_with(
         match tone {
             ButtonTone::Secondary => {
                 if matches!(style, ButtonStyle::Solid | ButtonStyle::Tonal) {
-                    base = parent.lerp_to_gamma(theme.text, 0.18);
+                    base = parent.lerp_to_gamma(theme.text, 0.20);
                 }
             }
             ButtonTone::Tertiary => {
-                base = parent.lerp_to_gamma(theme.text, 0.06);
+                base = parent;
                 ink = theme.muted_text;
             }
             ButtonTone::Cancel => {
@@ -730,11 +771,7 @@ pub fn button_with(
         ButtonTone::Danger => Some(theme.danger),
     };
     let (fill, border, ink) = match (accent, style, active) {
-        (Some(accent), ButtonStyle::Solid, false) => (
-            accent,
-            accent,
-            theme::ensure_contrast(ink, accent, theme::TEXT_CONTRAST),
-        ),
+        (Some(accent), ButtonStyle::Solid, false) => (accent, accent, solid_accent_ink(accent)),
         (Some(accent), _, _) => {
             let fill = if active || style == ButtonStyle::Tonal {
                 base.lerp_to_gamma(accent, 0.12)
@@ -779,21 +816,34 @@ pub fn button_with(
     let response = with_style(ui, surface, role, |ui| {
         bare_button(ui, ink, enabled, egui_button)
     });
-    let (hover, press) = motion(ui, &response);
+    let (hover, press) = pointer_state(&response);
     if ui.is_rect_visible(response.rect) {
-        let muted = match (style, active) {
-            (ButtonStyle::Link, _) => egui::Color32::TRANSPARENT,
-            (ButtonStyle::Ghost, false) => {
-                button_feedback_fill(fill, ink, hover * 0.07 + press * 0.09)
-                    .gamma_multiply(hover.max(press))
-            }
-            _ => button_feedback_fill(fill, ink, hover * 0.07 + press * 0.09),
+        let feedback = if style == ButtonStyle::Solid && accent.is_some() {
+            emphasized_button_fill(fill, ink, hover, press)
+        } else {
+            button_fill(fill, ink, hover, press)
         };
-        let stroke = if response.has_focus() {
+        let quiet = !active
+            && hover.max(press) == 0.0
+            && (style == ButtonStyle::Ghost
+                || (tone == ButtonTone::Tertiary && style != ButtonStyle::Outline));
+        let paint_fill = if style == ButtonStyle::Link || quiet {
+            egui::Color32::TRANSPARENT
+        } else {
+            feedback
+        };
+        let high_contrast = palette.border_policy == BorderPolicy::HighContrast;
+        let stroke = if visible_focus(ui, &response) || (high_contrast && response.has_focus()) {
             focus_against(
                 palette.focus_ring,
-                if muted.is_opaque() { muted } else { fill },
+                if paint_fill.is_opaque() {
+                    paint_fill
+                } else {
+                    fill
+                },
             )
+        } else if high_contrast && style != ButtonStyle::Link && hover.max(press) > 0.0 {
+            button_edge(feedback, ink, hover, press)
         } else if geometry.border
             && (style == ButtonStyle::Outline
                 || (palette.control_outline() != Stroke::NONE && style != ButtonStyle::Link))
@@ -811,7 +861,7 @@ pub fn button_with(
             egui::epaint::RectShape::new(
                 response.rect,
                 geometry.resolved_radius(ui.ctx()),
-                muted.gamma_multiply(fade),
+                paint_fill.gamma_multiply(fade),
                 Stroke::new(stroke.width, stroke.color.gamma_multiply(fade)),
                 egui::StrokeKind::Inside,
             ),
@@ -824,11 +874,14 @@ pub fn button_with(
     {
         let inner = response.rect.shrink2(ui.spacing().button_padding);
         if inner.is_positive() {
-            ui.painter()
-                .hline(inner.x_range(), inner.bottom(), Stroke::new(1.0, ink));
+            ui.painter().hline(
+                inner.x_range(),
+                inner.bottom(),
+                Stroke::new(1.0 + press, ink),
+            );
         }
     }
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Standard confirmation and cancel pair for dialogs.
@@ -967,20 +1020,125 @@ fn paint_clear_icon(ui: &Ui, rect: egui::Rect, ink: egui::Color32) {
     paint_clear_mark(ui, rect, ink);
 }
 
-fn motion(ui: &Ui, response: &Response) -> (f32, f32) {
-    let config = AnimationConfig::from_ui(ui);
-    let animate = |key, target| {
-        config.animate(
-            ui,
-            response.id.with(key),
-            f32::from(response.enabled() && target),
-            Motion::Micro,
-        )
-    };
+fn pointer_state(response: &Response) -> (f32, f32) {
+    if !response.enabled() {
+        return (0.0, 0.0);
+    }
     (
-        animate("hover", response.hovered()),
-        animate("press", response.is_pointer_button_down_on()),
+        f32::from(response.hovered() || response.is_pointer_button_down_on()),
+        f32::from(response.is_pointer_button_down_on()),
     )
+}
+
+fn visible_focus(ui: &Ui, response: &Response) -> bool {
+    let key = egui::Id::unique(("orange-keyboard-focus", ui.ctx().viewport_id()));
+    let frame = ui.ctx().cumulative_frame_nr();
+    let previous: Option<(u64, bool)> = ui.data(|data| data.get_temp(key));
+    if let Some((seen, keyboard)) = previous
+        && seen == frame
+    {
+        return keyboard && response.has_focus();
+    }
+    let mode = ui.input(|input| {
+        input.raw.events.iter().rev().find_map(|event| match event {
+            egui::Event::PointerButton { pressed: true, .. } => Some(false),
+            egui::Event::Key { pressed: true, .. } => Some(true),
+            _ => None,
+        })
+    });
+    let keyboard = mode.unwrap_or_else(|| previous.is_none_or(|(_, keyboard)| keyboard));
+    ui.data_mut(|data| data.insert_temp(key, (frame, keyboard)));
+    keyboard && response.has_focus()
+}
+
+fn button_fill(fill: egui::Color32, ink: egui::Color32, hover: f32, press: f32) -> egui::Color32 {
+    let amount = hover * 0.18 + press * 0.14;
+    if amount == 0.0 {
+        return fill;
+    }
+    if theme::contrast(ink, fill.lerp_to_gamma(ink, 0.32)) >= theme::TEXT_CONTRAST {
+        return fill.lerp_to_gamma(ink, amount);
+    }
+    let light = egui::Color32::WHITE;
+    let dark = egui::Color32::BLACK;
+    let away = if theme::contrast(ink, light) > theme::contrast(ink, dark) {
+        light
+    } else {
+        dark
+    };
+    fill.lerp_to_gamma(away, amount)
+}
+
+fn emphasized_button_fill(
+    fill: egui::Color32,
+    ink: egui::Color32,
+    hover: f32,
+    press: f32,
+) -> egui::Color32 {
+    if hover == 0.0 {
+        return fill;
+    }
+    // Pick a single readable direction for both pointer states. For a pale accent
+    // with dark text, a little darkening can be much clearer than whitening.
+    let end = [egui::Color32::BLACK, egui::Color32::WHITE]
+        .into_iter()
+        .filter_map(|target| {
+            [0.48, 0.40, 0.32, 0.24, 0.16]
+                .into_iter()
+                .map(|amount| fill.lerp_to_gamma(target, amount))
+                .find(|&candidate| theme::contrast(ink, candidate) >= theme::TEXT_CONTRAST)
+        })
+        .max_by(|a, b| theme::contrast(fill, *a).total_cmp(&theme::contrast(fill, *b)))
+        .unwrap_or(fill);
+    fill.lerp_to_gamma(end, if press > 0.0 { 1.0 } else { 0.68 })
+}
+
+fn solid_accent_ink(fill: egui::Color32) -> egui::Color32 {
+    let dark = egui::Color32::BLACK;
+    let light = egui::Color32::WHITE;
+    if theme::contrast(fill, dark) > theme::contrast(fill, light) {
+        dark
+    } else {
+        light
+    }
+}
+
+fn button_edge(fill: egui::Color32, ink: egui::Color32, hover: f32, press: f32) -> Stroke {
+    let color = fill.lerp_to_gamma(ink, (hover * 0.58).max(press * 0.94));
+    Stroke::new(1.0 + press, color)
+}
+
+fn interaction_face(
+    ui: &Ui,
+    response: &Response,
+    fill: egui::Color32,
+    ink: egui::Color32,
+) -> (egui::Color32, Stroke) {
+    let (hover, press) = pointer_state(response);
+    if hover == 0.0 {
+        return (fill, Stroke::NONE);
+    }
+    let tint = button_fill(fill, ink, hover, press);
+    let tokens = UiTokens::resolve(ui.ctx());
+    let outline = if tokens.theme.border_policy == BorderPolicy::HighContrast {
+        button_edge(tint, ink, hover, press)
+    } else {
+        Stroke::NONE
+    };
+    (tint, outline)
+}
+
+fn thumb_face(
+    theme: theme::Theme,
+    idle: egui::Color32,
+    (hover, press): (f32, f32),
+) -> (egui::Color32, Stroke) {
+    if hover == 0.0 {
+        return (idle, Stroke::NONE);
+    }
+    let fill = theme.primary.lerp_to_gamma(theme.text, press * 0.40);
+    let outline = Stroke::new(1.0, solid_accent_ink(fill));
+    (fill, outline)
 }
 
 /// Adds `button` with no fill or outline of its own and `ink` text: the caller paints its
@@ -1021,7 +1179,7 @@ fn role_colors(
         Surface::Dialog => background.lerp_to_gamma(theme.text, 0.055),
     };
     match action {
-        Action::Primary => (theme.primary, theme.focus, theme.on_primary),
+        Action::Primary => (theme.primary, theme.focus, solid_accent_ink(theme.primary)),
         Action::Toggle(true) => {
             let fill = theme.selected_fill(surface);
             (
@@ -1059,7 +1217,7 @@ fn focus_against(stroke: Stroke, fill: egui::Color32) -> Stroke {
     }
 }
 
-fn button_feedback_fill(fill: egui::Color32, ink: egui::Color32, amount: f32) -> egui::Color32 {
+fn feedback_fill(fill: egui::Color32, ink: egui::Color32, amount: f32) -> egui::Color32 {
     let feedback = fill.lerp_to_gamma(ink, amount);
     if theme::contrast(ink, feedback) >= theme::TEXT_CONTRAST {
         feedback
@@ -1079,7 +1237,9 @@ pub fn checkbox(
     match style {
         CheckStyle::Simple => with_style(ui, surface, Action::Secondary, |ui| {
             ControlSize::Compact.apply(ui.spacing_mut());
+            style_choice_indicator(ui, surface);
             ui.checkbox(value, label)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
         }),
         CheckStyle::Toggle | CheckStyle::Emphasis => {
             let tokens = UiTokens::for_surface(ui, surface);
@@ -1102,7 +1262,11 @@ pub fn radio<T: Copy + PartialEq>(
 ) -> Response {
     let selected = *value == choice;
     match style {
-        RadioStyle::Simple => ui.radio_value(value, choice, label),
+        RadioStyle::Simple => with_style(ui, surface, Action::Secondary, |ui| {
+            style_choice_indicator(ui, surface);
+            ui.radio_value(value, choice, label)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+        }),
         RadioStyle::Emphasis => {
             let mut response = button(
                 ui,
@@ -1121,6 +1285,22 @@ pub fn radio<T: Copy + PartialEq>(
             }
             response
         }
+    }
+}
+
+fn style_choice_indicator(ui: &mut Ui, surface: Surface) {
+    let colors = ControlColors::of(ui);
+    let palette = UiTokens::for_surface(ui, surface).theme;
+    let widgets = &mut ui.visuals_mut().widgets;
+    let idle = widgets.inactive;
+    for (state, press) in [(&mut widgets.hovered, 0.0), (&mut widgets.active, 1.0)] {
+        let fill = button_fill(idle.bg_fill, colors.text, 1.0, press);
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        if palette.border_policy != BorderPolicy::HighContrast {
+            state.bg_stroke = idle.bg_stroke;
+        }
+        state.expansion = 0.0;
     }
 }
 
@@ -1257,15 +1437,19 @@ pub(crate) fn paint_list_row(
     }
     let theme = ControlColors::of(ui);
     let background = theme.background(surface);
-    let base = if selected {
-        background.lerp_to_gamma(theme.primary, 0.55)
+    let (hover, press) = pointer_state(row);
+    let fill = if selected {
+        let emphasis = 0.55 + 0.06 * hover + 0.05 * press;
+        [emphasis, 0.55, 0.40, 0.28]
+            .into_iter()
+            .map(|amount| background.lerp_to_gamma(theme.primary, amount))
+            .find(|&fill| theme::contrast(theme.text, fill) >= theme::TEXT_CONTRAST)
+            .unwrap_or(background)
     } else {
-        idle
+        button_fill(idle, theme.text, hover, press)
     };
-    let (hover, press) = motion(ui, row);
-    let fill = base.lerp_to_gamma(theme.text, hover * 0.06 + press * 0.06);
     let tokens = UiTokens::for_surface(ui, surface);
-    let stroke = if row.has_focus() {
+    let stroke = if visible_focus(ui, row) {
         tokens.theme.focus_ring
     } else {
         tokens.theme.control_outline()
@@ -1277,6 +1461,14 @@ pub(crate) fn paint_list_row(
         stroke,
         egui::StrokeKind::Inside,
     );
+    if selected && row.rect.height() > 8.0 {
+        let marker = egui::Rect::from_min_size(
+            row.rect.left_top() + egui::vec2(2.0, 4.0),
+            egui::vec2(2.0, row.rect.height() - 8.0),
+        );
+        let accent = theme::ensure_contrast(theme.primary, fill, theme::UI_CONTRAST);
+        ui.painter_at(row.rect).rect_filled(marker, 1, accent);
+    }
 }
 
 pub(crate) fn widget_states(
@@ -1311,7 +1503,7 @@ fn style(ui: &mut Ui, surface: Surface, action: Action) {
         (&mut widgets.active, 0.10, accent, focus_width),
         (&mut widgets.open, 0.10, accent, focus_width),
     ] {
-        state.bg_fill = button_feedback_fill(fill, text, tint);
+        state.bg_fill = feedback_fill(fill, text, tint);
         state.weak_bg_fill = state.bg_fill;
         state.bg_stroke = Stroke::new(width, border);
         state.fg_stroke.color = text;
@@ -1586,65 +1778,78 @@ pub fn text_area_with_options(
         .as_ref()
         .and_then(|_| egui::TextEdit::load_state(ui.ctx(), id))
         .and_then(|state| state.cursor.char_range());
-    let response = frame
-        .show(&mut child, |ui| {
-            let mut inner = ui.available_size();
-            if options.counter.is_some() {
-                let counter_height = ui.text_style_height(&egui::TextStyle::Body);
-                inner.y = (inner.y - counter_height - ui.spacing().item_spacing.y).max(1.0);
-            }
-            let mut response = egui::ScrollArea::new([!options.wrap, true])
-                .id_salt(id.with("scroll"))
-                .auto_shrink([false, false])
-                .max_height(inner.y)
-                .show(ui, |ui| {
-                    let mut no_wrap = |ui: &Ui, buffer: &dyn egui::TextBuffer, _: f32| {
-                        ui.painter().layout_no_wrap(
-                            buffer.as_str().to_owned(),
-                            egui::TextStyle::Body.resolve(ui.style()),
-                            theme.text,
-                        )
-                    };
-                    let mut field = egui::TextEdit::multiline(text)
-                        .align(options.align)
-                        .char_limit(options.max_characters.unwrap_or(usize::MAX));
-                    if !options.wrap {
-                        field = field.layouter(&mut no_wrap);
-                    }
-                    ui.add(
-                        field
-                            .id(id)
-                            .frame(egui::Frame::NONE)
-                            .desired_width(ui.available_width())
-                            .min_size(egui::vec2(ui.available_width(), inner.y))
-                            .hint_text(egui::RichText::new(hint).color(theme.muted_text))
-                            .text_color(theme.text),
+    let mut body = frame.begin(&mut child);
+    let response = {
+        let ui = &mut body.content_ui;
+        let mut inner = ui.available_size();
+        if options.counter.is_some() {
+            let counter_height = ui.text_style_height(&egui::TextStyle::Body);
+            inner.y = (inner.y - counter_height - ui.spacing().item_spacing.y).max(1.0);
+        }
+        let edit_style = ui.style().clone();
+        ui.spacing_mut().scroll.foreground_color = true;
+        {
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.fg_stroke.color = theme.muted_text;
+            widgets.hovered.fg_stroke.color = theme.text;
+            widgets.active.fg_stroke.color = theme.focus;
+        }
+        let mut response = egui::ScrollArea::new([!options.wrap, true])
+            .id_salt(id.with("scroll"))
+            .auto_shrink([false, false])
+            .max_height(inner.y)
+            .show(ui, |ui| {
+                ui.set_style(edit_style.clone());
+                let mut no_wrap = |ui: &Ui, buffer: &dyn egui::TextBuffer, _: f32| {
+                    ui.painter().layout_no_wrap(
+                        buffer.as_str().to_owned(),
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        theme.text,
                     )
-                })
-                .inner;
-            if let (Some(limit), Some(before)) = (options.max_words, before)
-                && response.changed()
-                && text.split_whitespace().count() > limit.max(before.split_whitespace().count())
-            {
-                *text = before;
-                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-                    state.cursor.set_char_range(before_cursor);
-                    state.store(ui.ctx(), id);
-                }
-                response.flags.remove(egui::response::Flags::CHANGED);
-            }
-            if let Some(counter) = options.counter {
-                let (count, label) = match counter {
-                    TextAreaCounter::Characters(label) => (text.chars().count(), label),
-                    TextAreaCounter::Words(label) => (text.split_whitespace().count(), label),
                 };
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(format!("{count} {label}"));
-                });
+                let mut field = egui::TextEdit::multiline(text)
+                    .align(options.align)
+                    .char_limit(options.max_characters.unwrap_or(usize::MAX));
+                if !options.wrap {
+                    field = field.layouter(&mut no_wrap);
+                }
+                ui.add(
+                    field
+                        .id(id)
+                        .frame(egui::Frame::NONE)
+                        .desired_width(ui.available_width())
+                        .min_size(egui::vec2(ui.available_width(), inner.y))
+                        .hint_text(egui::RichText::new(hint).color(theme.muted_text))
+                        .text_color(theme.text),
+                )
+            })
+            .inner;
+        ui.set_style(edit_style);
+        if let (Some(limit), Some(before)) = (options.max_words, before)
+            && response.changed()
+            && text.split_whitespace().count() > limit.max(before.split_whitespace().count())
+        {
+            *text = before;
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                state.cursor.set_char_range(before_cursor);
+                state.store(ui.ctx(), id);
             }
-            response
-        })
-        .inner;
+            response.flags.remove(egui::response::Flags::CHANGED);
+        }
+        if let Some(counter) = options.counter {
+            let (count, label) = match counter {
+                TextAreaCounter::Characters(label) => (text.chars().count(), label),
+                TextAreaCounter::Words(label) => (text.split_whitespace().count(), label),
+            };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("{count} {label}"));
+            });
+        }
+        response
+    };
+    let (fill, _) = interaction_face(ui, &response, frame.fill, theme.muted_text);
+    body.frame.fill = fill;
+    body.end(&mut child);
     if response.has_focus() {
         ui.painter_at(rect).rect_stroke(
             rect,
@@ -1676,7 +1881,7 @@ pub fn text_area_with_options(
     let hit = egui::Rect::from_center_size(center, target).intersect(rect);
     let grip = ui
         .interact(hit, id.with("grip"), egui::Sense::drag())
-        .on_hover_cursor(cursor);
+        .on_hover_and_drag_cursor(cursor);
     if grip.dragged() {
         let delta = grip.drag_delta();
         let next = egui::vec2(
@@ -1701,10 +1906,22 @@ pub fn text_area_with_options(
         (true, false) => (navigation::Grip::Vertical, egui::vec2(5.0, 15.0)),
         _ => (navigation::Grip::Horizontal, egui::vec2(15.0, 5.0)),
     };
+    let (hover, press) = pointer_state(&grip);
+    let grip_ink = theme.muted_text.lerp_to_gamma(theme.text, hover);
+    let (fill, border) = interaction_face(ui, &grip, frame.fill, grip_ink);
+    if hover > 0.0 {
+        ui.painter_at(rect).rect(
+            hit.shrink(1.0),
+            radius,
+            fill,
+            border,
+            egui::StrokeKind::Inside,
+        );
+    }
     mark.paint(
         ui.painter(),
         egui::Rect::from_center_size(center, size),
-        Stroke::new(1.25, theme.muted_text),
+        Stroke::new(1.25 + press * 0.5, grip_ink),
     );
     response
 }
@@ -1827,21 +2044,21 @@ pub fn icon_button_with_sense(
     let (rect, response) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
-        let (hover, press) = motion(ui, &response);
-        let fill = match idle_fill {
-            Some(fill) => fill.gamma_multiply(1.0 + hover.max(press) * 0.18),
-            None => ui
-                .visuals()
-                .widgets
-                .hovered
-                .bg_fill
-                .lerp_to_gamma(ui.visuals().widgets.active.bg_fill, press)
-                .gamma_multiply(hover.max(press)),
-        };
-        let stroke = if response.has_focus() {
-            UiTokens::installed(ui.ctx()).map_or(ui.visuals().selection.stroke, |tokens| {
-                tokens.theme.focus_ring
-            })
+        let color = icon_color.unwrap_or(visuals.fg_stroke.color);
+        let (hover, press) = pointer_state(&response);
+        let background = idle_fill.unwrap_or(ui.visuals().panel_fill);
+        let fill = button_fill(background, color, hover, press);
+        let interacting = hover.max(press) > 0.0;
+        let high_contrast =
+            UiTokens::resolve(ui.ctx()).theme.border_policy == BorderPolicy::HighContrast;
+        let stroke = if visible_focus(ui, &response) || (high_contrast && response.has_focus()) {
+            let ring = UiTokens::installed(ui.ctx())
+                .map_or(ui.visuals().selection.stroke, |tokens| {
+                    tokens.theme.focus_ring
+                });
+            focus_against(ring, fill)
+        } else if high_contrast && interacting {
+            button_edge(fill, color, hover, press)
         } else {
             Stroke::NONE
         };
@@ -1849,12 +2066,15 @@ pub fn icon_button_with_sense(
         painter.rect(
             rect,
             control_radius(ui.ctx()),
-            fill,
+            if idle_fill.is_some() || interacting {
+                fill
+            } else {
+                egui::Color32::TRANSPARENT
+            },
             stroke,
             egui::StrokeKind::Inside,
         );
 
-        let color = icon_color.unwrap_or(visuals.fg_stroke.color);
         let icon_size = rect.width().min(rect.height()).min(16.0);
         paint(
             ui,
@@ -1862,12 +2082,11 @@ pub fn icon_button_with_sense(
             color,
         );
     }
-    if let Some(cursor) = ui.visuals().interact_cursor
-        && response.hovered()
-    {
-        ui.ctx().set_cursor_icon(cursor);
-    }
-    response
+    response.on_hover_cursor(
+        ui.visuals()
+            .interact_cursor
+            .unwrap_or(egui::CursorIcon::PointingHand),
+    )
 }
 
 #[cfg(test)]
@@ -2002,6 +2221,40 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }]);
             assert_eq!(text.is_empty(), !pressed);
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn dropdown_focus_does_not_resize_the_trigger() {
+        let ctx = egui::Context::default();
+        UiTokens::install(&ctx, ThemeMode::HighContrastDark, Density::Compact);
+        let tokens = UiTokens::resolve(&ctx);
+        let mut trigger = None;
+        for focused in [false, true] {
+            if let Some((id, _)) = trigger {
+                ctx.memory_mut(|memory| memory.request_focus(id));
+            }
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                tokens.scope(ui, None, |ui, _| {
+                    let response = ComboBox::from_id_salt("format")
+                        .selected_text("WAV")
+                        .show_select(ui, Surface::Panel, |_| ())
+                        .response;
+                    assert_eq!(response.has_focus(), focused);
+                    if let Some((_, bounds)) = trigger {
+                        assert_eq!(response.rect, bounds);
+                    }
+                    trigger = Some((response.id, response.rect));
+                });
+            });
+            let bounds = trigger.unwrap().1;
+            let outline = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect == bounds && rect.stroke.width == tokens.theme.focus_ring.width
+                    && rect.stroke.color == tokens.theme.focus_ring.color)
+            });
+            assert_eq!(outline, focused);
             output.drop_without_applying_deltas();
         }
     }
@@ -2301,7 +2554,7 @@ mod tests {
     }
 
     #[test]
-    fn filled_button_roles_remain_distinct_in_light_and_dark_palettes() {
+    fn button_roles_remain_distinct_in_light_and_dark_palettes() {
         use ButtonTone::{Cancel, Menu, Primary, Secondary, Tertiary};
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             let ctx = egui::Context::default();
@@ -2330,8 +2583,37 @@ mod tests {
                     _ => None,
                 })
                 .collect();
+            assert_eq!(fills.len(), bounds.len() - 1, "{mode:?}");
+            assert!(!output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect == bounds[2] && rect.fill.is_opaque())
+            }));
             output.drop_without_applying_deltas();
-            assert_eq!(fills.len(), bounds.len(), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn colored_buttons_keep_readable_ink_and_distinct_feedback() {
+        for theme in [theme::Theme::LIGHT, theme::Theme::DARK] {
+            for fill in [
+                theme.primary,
+                theme.info,
+                theme.tip,
+                theme.warning,
+                theme.danger,
+            ] {
+                let ink = solid_accent_ink(fill);
+                let hovered = emphasized_button_fill(fill, ink, 1.0, 0.0);
+                let pressed = emphasized_button_fill(fill, ink, 1.0, 1.0);
+                for tint in [hovered, pressed] {
+                    assert!(theme::contrast(ink, tint) >= theme::TEXT_CONTRAST);
+                }
+                assert!(
+                    theme::contrast(fill, hovered) >= 1.20,
+                    "{fill:?} → {hovered:?}"
+                );
+                assert!(theme::contrast(fill, pressed) > theme::contrast(fill, hovered));
+            }
         }
     }
 
@@ -2389,9 +2671,9 @@ mod tests {
     }
 
     #[test]
-    fn hover_color_transitions_between_idle_and_active() {
+    fn solid_primary_feedback_changes_immediately_without_a_pointer_outline() {
         let ctx = egui::Context::default();
-        ctx.style_mut_of(ctx.theme(), |style| style.animation_time = 0.2);
+        UiTokens::install(&ctx, ThemeMode::Dark, Density::Compact);
         let frame = |time, events| {
             let mut rect = egui::Rect::NOTHING;
             let output = ctx.run_ui(
@@ -2401,26 +2683,50 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    rect = button(
+                    rect = button_with(
                         ui,
                         Surface::Panel,
-                        Action::Secondary,
-                        true,
+                        ButtonSpec::new(ButtonStyle::Solid, ButtonTone::Primary),
                         Button::new("Save"),
                     )
                     .rect;
                 },
             );
             let fill = orange_testkit::ui::rect_fill(&output.shapes, rect).unwrap();
+            assert!(!output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(shape)
+                    if shape.rect == rect && !shape.stroke.is_empty())
+            }));
             output.drop_without_applying_deltas();
             (rect, fill)
         };
         let (rect, idle) = frame(0.0, vec![]);
-        frame(0.02, vec![egui::Event::PointerMoved(rect.center())]);
-        let (_, transition) = frame(0.12, vec![]);
-        let (_, hovered) = frame(0.30, vec![]);
-        assert_ne!(transition, idle);
-        assert_ne!(transition, hovered);
+        let (_, first_hover) = frame(0.02, vec![egui::Event::PointerMoved(rect.center())]);
+        let (_, hovered) = frame(0.12, vec![]);
+        let (pressed_rect, pressed) = frame(
+            0.31,
+            vec![egui::Event::PointerButton {
+                pos: rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        let (released_rect, released) = frame(
+            0.32,
+            vec![egui::Event::PointerButton {
+                pos: rect.center(),
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_ne!(first_hover, idle);
+        assert_eq!(first_hover, hovered);
+        assert_ne!(pressed, hovered);
+        assert_eq!(pressed_rect, rect);
+        assert_eq!(released, hovered);
+        assert_eq!(released_rect, rect);
     }
 }
 
@@ -2450,7 +2756,7 @@ fn gallery_palettes_have_readable_input_and_toggle_boundaries() {
             let (fill, _, ink) =
                 role_colors(ControlColors::of(ui), Surface::Card, Action::Toggle(true));
             for amount in [0.0, 0.07, 0.16] {
-                assert!(theme::contrast(ink, button_feedback_fill(fill, ink, amount)) >= 4.5);
+                assert!(theme::contrast(ink, feedback_fill(fill, ink, amount)) >= 4.5);
             }
         });
         output.drop_without_applying_deltas();

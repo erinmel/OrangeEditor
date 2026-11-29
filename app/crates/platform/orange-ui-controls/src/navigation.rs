@@ -2065,6 +2065,9 @@ fn render_calendar_month(
                 egui::Sense::click()
             };
             let mut button = ui.interact(rect, day_id(date.day), sense);
+            if enabled {
+                button = button.on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
             if let Some(marker) = custom.marker {
                 button = button.on_hover_text(marker.label);
             }
@@ -2074,33 +2077,59 @@ fn render_calendar_month(
             button.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, endpoint, &name)
             });
-            let fill = if endpoint {
-                theme.primary
-            } else if button.hovered() {
-                theme.bg_elevated()
+            let ink = if endpoint {
+                theme.on_primary
+            } else if !enabled {
+                theme.text_muted
             } else {
-                custom.fill.unwrap_or(egui::Color32::TRANSPARENT)
+                custom
+                    .ink
+                    .or_else(|| weekend_ink(column))
+                    .unwrap_or(theme.text)
             };
-            painter.rect_filled(
+            let marked_fill = if endpoint {
+                Some(theme.primary)
+            } else {
+                custom.fill
+            };
+            let base = marked_fill.unwrap_or_else(|| {
+                if selected
+                    .start
+                    .zip(selected.end)
+                    .is_some_and(|(start, end)| start < date && date < end)
+                {
+                    tint
+                } else if style.weekend_days[usize::from(column)] {
+                    style.weekend_fill.unwrap_or_else(|| theme.bg_surface())
+                } else {
+                    style
+                        .island_level
+                        .map_or_else(|| theme.bg_surface(), |level| theme.nested_surface(level))
+                }
+            });
+            let (face, edge) = if enabled {
+                crate::interaction_face(ui, &button, base, ink)
+            } else {
+                (base, egui::Stroke::NONE)
+            };
+            let fill = if face == base {
+                marked_fill.unwrap_or(egui::Color32::TRANSPARENT)
+            } else {
+                face
+            };
+            painter.rect(
                 rect.shrink2(egui::vec2(0.0, 3.0)),
                 theme.radii().radius_pill,
                 fill,
+                edge,
+                egui::StrokeKind::Inside,
             );
             painter.with_clip_rect(rect).text(
                 rect.center() - egui::vec2(0.0, if custom.marker.is_some() { 3.0 } else { 0.0 }),
                 egui::Align2::CENTER_CENTER,
                 date.day.to_string(),
                 font.clone(),
-                if endpoint {
-                    theme.on_primary
-                } else if !enabled {
-                    theme.text_muted
-                } else {
-                    custom
-                        .ink
-                        .or_else(|| weekend_ink(column))
-                        .unwrap_or(theme.text)
-                },
+                ink,
             );
             if let Some(marker) = custom.marker {
                 painter.circle_filled(
@@ -2113,7 +2142,9 @@ fn render_calendar_month(
                     },
                 );
             }
-            theme.focus(ui, &button);
+            if crate::visible_focus(ui, &button) {
+                theme.focus(ui, &button);
+            }
             if button.clicked() {
                 button.request_focus();
                 clicked = Some(date);
@@ -2167,6 +2198,52 @@ fn monday_offset(year: i32, month: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_calendar_day_tints_its_custom_fill_without_adding_a_pointer_outline() {
+        let ctx = egui::Context::default();
+        UiTokens::install(&ctx, crate::ThemeMode::Dark, crate::Density::Compact);
+        let base = UiTokens::resolve(&ctx).theme.bg_elevated();
+        let style_day = |date: CalendarDate| CalendarDayStyle {
+            fill: (date.day == 5).then_some(base),
+            ..Default::default()
+        };
+        let frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    calendar_month_styled(
+                        ui,
+                        egui::Id::unique("day-hover"),
+                        CalendarDate::new(2026, 11, 1),
+                        ["M", "T", "W", "T", "F", "S", "S"],
+                        CalendarRange::default(),
+                        CalendarMonthStyle {
+                            day: Some(&style_day),
+                            ..Default::default()
+                        },
+                    );
+                },
+            )
+        };
+        let idle = frame(Vec::new());
+        let point = orange_testkit::ui::text_center(&idle.shapes, "5").unwrap();
+        idle.drop_without_applying_deltas();
+        let hovered = frame(vec![egui::Event::PointerMoved(point)]);
+        assert!(hovered.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect.contains(point)
+                && rect.rect.height() < 24.0 && rect.fill != base
+                && rect.fill.is_opaque() && rect.stroke.is_empty())
+        }));
+        assert_eq!(
+            hovered.platform_output.cursor_icon,
+            egui::CursorIcon::PointingHand
+        );
+        hovered.drop_without_applying_deltas();
+    }
 
     #[test]
     fn calendar_switches_pages_without_resizing_and_commits_only_a_day() {

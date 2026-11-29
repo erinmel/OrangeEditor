@@ -50,7 +50,20 @@ impl ControlIcon {
             return;
         }
         let icon = match self {
-            Self::Search => UiIcon::Material(SEARCH),
+            Self::Search => {
+                let center = rect.center() - egui::vec2(1.0, 1.0);
+                let radius = rect.width().min(rect.height()).min(SIZE) * 0.24;
+                let stroke = egui::Stroke::new(1.5, ink);
+                ui.painter().circle_stroke(center, radius, stroke);
+                ui.painter().line_segment(
+                    [
+                        center + egui::Vec2::splat(radius * 0.7),
+                        center + egui::Vec2::splat(radius * 1.45),
+                    ],
+                    stroke,
+                );
+                return;
+            }
             Self::Clear => {
                 crate::paint_clear_mark(ui, rect, ink);
                 return;
@@ -206,14 +219,17 @@ fn control_icon_overrides_are_context_local_and_can_be_reset() {
                 egui::Shape::Text(text) => text.galley.text().chars().next(),
                 _ => None,
             });
+        let magnifier = output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Circle(circle) if !circle.stroke.is_empty())
+        });
         output.drop_without_applying_deltas();
-        glyph
+        (glyph, magnifier)
     };
     ControlIcon::Search.set_override(&first, Some(UiIcon::Material(EDIT)));
-    assert_eq!(render(&first), Some(EDIT));
-    assert_eq!(render(&second), Some(SEARCH));
+    assert_eq!(render(&first), (Some(EDIT), false));
+    assert_eq!(render(&second), (None, true));
     ControlIcon::Search.set_override(&first, None);
-    assert_eq!(render(&first), Some(SEARCH));
+    assert_eq!(render(&first), (None, true));
 }
 
 #[cfg(test)]

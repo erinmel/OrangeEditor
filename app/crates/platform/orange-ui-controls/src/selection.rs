@@ -86,6 +86,7 @@ impl BinaryChoice<'_> {
             let bounds = half.shrink(2.0 * zoom);
             let response = responses.map(|items| items[index]);
             let mut ink = theme.text;
+            let mut face = fill;
             if chosen {
                 let highlight = if self.defaulted {
                     fill.lerp_to_gamma(theme.primary, 0.55)
@@ -98,9 +99,17 @@ impl BinaryChoice<'_> {
                     crate::theme::TEXT_CONTRAST,
                 );
                 painter.rect_filled(bounds, OPTION_RADIUS * zoom, highlight);
-            } else if response.is_some_and(Response::hovered) {
-                painter.rect_filled(bounds, OPTION_RADIUS * zoom, theme.bg_elevated());
+                face = highlight;
             }
+            paint_inline_choice_feedback(
+                ui,
+                response,
+                bounds,
+                OPTION_RADIUS * zoom,
+                face,
+                ink,
+                theme.focus_ring,
+            );
             painter.text(
                 bounds.center(),
                 egui::Align2::CENTER_CENTER,
@@ -108,14 +117,6 @@ impl BinaryChoice<'_> {
                 egui::FontId::proportional(12.5 * zoom),
                 ink,
             );
-            if response.is_some_and(Response::has_focus) {
-                painter.rect_stroke(
-                    bounds,
-                    OPTION_RADIUS * zoom,
-                    theme.focus_ring,
-                    StrokeKind::Inside,
-                );
-            }
         }
     }
 }
@@ -206,6 +207,7 @@ impl ChoiceRow<'_> {
             let bounds = part.shrink(2.0 * zoom);
             let response = responses.and_then(|items| items.get(index));
             let mut ink = theme.text;
+            let mut face = fill;
             if self.selected == Some(index) {
                 let highlight = if self.defaulted {
                     fill.lerp_to_gamma(theme.primary, 0.55)
@@ -218,9 +220,17 @@ impl ChoiceRow<'_> {
                     crate::theme::TEXT_CONTRAST,
                 );
                 painter.rect_filled(bounds, OPTION_RADIUS * zoom, highlight);
-            } else if response.is_some_and(Response::hovered) {
-                painter.rect_filled(bounds, OPTION_RADIUS * zoom, theme.bg_elevated());
+                face = highlight;
             }
+            paint_inline_choice_feedback(
+                ui,
+                response,
+                bounds,
+                OPTION_RADIUS * zoom,
+                face,
+                ink,
+                theme.focus_ring,
+            );
             let size = 12.5 * zoom;
             let galley = painter.layout_no_wrap(
                 self.labels[index].to_owned(),
@@ -239,15 +249,35 @@ impl ChoiceRow<'_> {
                 galley
             };
             painter.galley(bounds.center() - galley.size() * 0.5, galley, ink);
-            if response.is_some_and(Response::has_focus) {
-                painter.rect_stroke(
-                    bounds,
-                    OPTION_RADIUS * zoom,
-                    theme.focus_ring,
-                    StrokeKind::Inside,
-                );
-            }
         }
+    }
+}
+
+fn paint_inline_choice_feedback(
+    ui: &Ui,
+    response: Option<&Response>,
+    bounds: Rect,
+    radius: f32,
+    fill: egui::Color32,
+    ink: egui::Color32,
+    focus: Stroke,
+) {
+    let Some(response) = response else { return };
+    let (tint, outline) = crate::interaction_face(ui, response, fill, ink);
+    let painter = ui.painter();
+    if tint != fill {
+        painter.rect_filled(bounds, radius, tint);
+    }
+    response
+        .clone()
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let focused = crate::visible_focus(ui, response);
+    if focused {
+        painter.rect_stroke(bounds, radius, focus, StrokeKind::Inside);
+    }
+    if !outline.is_empty() {
+        let inset = if focused { focus.width } else { 0.0 };
+        painter.rect_stroke(bounds.shrink(inset), radius, outline, StrokeKind::Inside);
     }
 }
 
@@ -285,11 +315,16 @@ pub fn step_buttons(
             } else {
                 theme.bg_input()
             };
+            let (fill, feedback) = crate::interaction_face(ui, &response, fill, theme.text);
             ui.painter().rect(
                 button,
                 5.0 * zoom,
                 fill,
-                theme.control_outline(),
+                if feedback.is_empty() {
+                    theme.control_outline()
+                } else {
+                    feedback
+                },
                 StrokeKind::Inside,
             );
             ui.painter().text(
@@ -358,16 +393,26 @@ pub fn pill_segmented<T: Copy + PartialEq>(
                     let mut show = |ui: &mut Ui| {
                         ui.spacing_mut().item_spacing = vec2(spacing.xs, spacing.xs);
                         ui.spacing_mut().button_padding.x = spacing.lg;
-                        for (index, (_, text)) in options.iter().enumerate() {
+                        ui.visuals_mut().widgets.inactive.fg_stroke.color = theme.text_muted;
+                        ui.visuals_mut().widgets.hovered.fg_stroke.color = theme.text;
+                        ui.visuals_mut().widgets.active.fg_stroke.color = theme.text;
+                        for (index, (option, text)) in options.iter().enumerate() {
+                            let caption = egui::RichText::new(*text);
+                            let caption = if *value == *option {
+                                caption.color(theme.text)
+                            } else {
+                                caption
+                            };
                             let response = ui
                                 .add(
-                                    Button::new(egui::RichText::new(*text).color(theme.text))
+                                    Button::new(caption)
                                         .fill(egui::Color32::TRANSPARENT)
                                         .stroke(Stroke::NONE)
                                         .truncate()
                                         .min_size(vec2(segment_width, height)),
                                 )
-                                .labelled_by(label.id);
+                                .labelled_by(label.id)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
                             if response.clicked() {
                                 next = Some(index);
                             }
@@ -427,10 +472,17 @@ pub fn pill_segmented<T: Copy + PartialEq>(
                 *text,
             )
         });
-        if response.has_focus() && !response.hovered() {
+        if crate::visible_focus(ui, &response) {
             let center = response.rect.center_bottom() - vec2(0.0, 2.0);
             ui.painter()
                 .hline(center.x - 8.0..=center.x + 8.0, center.y, theme.focus_ring);
+        } else if response.hovered() && *value != *option {
+            let center = response.rect.center_bottom() - vec2(0.0, 3.0);
+            ui.painter().hline(
+                center.x - 6.0..=center.x + 6.0,
+                center.y,
+                Stroke::new(1.0, theme.text_muted),
+            );
         }
     }
     group
@@ -541,20 +593,31 @@ fn notebook_tab(
     selected: bool,
 ) -> bool {
     let rect = response.rect;
-    if selected || response.hovered() || response.has_focus() {
-        let fill = if selected { theme.primary } else { theme.inset };
-        let stroke = if response.has_focus() || selected {
+    let (fill, ink) = if selected {
+        (theme.primary, theme.on_primary)
+    } else {
+        (theme.inset, theme.text)
+    };
+    let (tint, feedback) = crate::interaction_face(ui, response, fill, ink);
+    let focused = crate::visible_focus(ui, response);
+    if selected || tint != fill || focused {
+        let stroke = if !feedback.is_empty() {
+            feedback
+        } else if focused {
             Stroke::new(1.0, theme.focus)
         } else {
             Stroke::NONE
         };
-        painter.rect(rect, 4, fill, stroke, StrokeKind::Inside);
+        painter.rect(rect, 4, tint, stroke, StrokeKind::Inside);
+        if focused && !feedback.is_empty() {
+            painter.rect_stroke(
+                rect.shrink(1.0),
+                3,
+                Stroke::new(1.0, theme.focus),
+                StrokeKind::Inside,
+            );
+        }
     }
-    let ink = if selected {
-        theme.on_primary
-    } else {
-        theme.text
-    };
     let job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font.clone(), ink);
     let mut job = job;
     job.wrap.max_width = (rect.width() - 4.0).max(0.0);
@@ -820,7 +883,16 @@ fn paint_selection(
             .lerp(segments[to].rect.max, position.fract()),
     );
     let fill = theme.surface_elevated.lerp_to_gamma(theme.primary, 0.21);
-    let outline = theme.control_outline();
+    let (fill, feedback) = if (position - target).abs() < f32::EPSILON {
+        crate::interaction_face(ui, &segments[index], fill, theme.text)
+    } else {
+        (fill, Stroke::NONE)
+    };
+    let outline = if feedback.is_empty() {
+        theme.control_outline()
+    } else {
+        feedback
+    };
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
     ui.painter().set(
         shape,
@@ -1337,7 +1409,12 @@ fn rotary_with(
             Some(&response),
         );
     }
-    response
+    let cursor = if response.dragged() {
+        egui::CursorIcon::Grabbing
+    } else {
+        egui::CursorIcon::Grab
+    };
+    response.on_hover_and_drag_cursor(cursor)
 }
 
 /// The dial face: ticks over three quarters of a turn, those up to the value in the
@@ -1394,7 +1471,10 @@ fn paint_dial(
         theme.muted_text
     };
     let well = theme.background(surface).lerp_to_gamma(theme.text, 0.05);
-    painter.circle_filled(center, inner - 2.0, well);
+    let (well, feedback) = response.map_or((well, Stroke::NONE), |response| {
+        crate::interaction_face(ui, response, well, theme.text)
+    });
+    painter.circle(center, inner - 2.0, well, feedback);
     if response.is_some_and(Response::has_focus) {
         painter.circle_stroke(center, inner - 2.0, Stroke::new(1.0, theme.focus));
     }
@@ -1566,7 +1646,7 @@ fn paint_rotary(
                 stroke,
             ));
         };
-        let focus = if response.is_some_and(Response::has_focus) {
+        let focus = if response.is_some_and(|response| crate::visible_focus(ui, response)) {
             theme.focus
         } else {
             theme.border
@@ -1576,12 +1656,15 @@ fn paint_rotary(
         } else {
             theme.muted_text
         };
-        painter.circle_filled(
-            center,
-            radius * 0.76,
-            theme.background(surface).lerp_to_gamma(theme.text, 0.08),
-        );
+        let well = theme.background(surface).lerp_to_gamma(theme.text, 0.08);
+        let (well, feedback) = response.map_or((well, Stroke::NONE), |response| {
+            crate::interaction_face(ui, response, well, theme.text)
+        });
+        painter.circle_filled(center, radius * 0.76, well);
         painter.circle_stroke(center, radius * 0.76, Stroke::new(1.0, focus));
+        if !feedback.is_empty() {
+            painter.circle_stroke(center, radius * 0.76 - 2.0, feedback);
+        }
         arc(0.0, 1.0, Stroke::new(2.5, theme.border));
         let zero = if style == KnobStyle::Bipolar && start < 0.0 && end > 0.0 {
             -start / span
@@ -2166,10 +2249,10 @@ impl SliderTrack {
             );
         }
         paint_stops(painter, theme.primary, idle);
-        let engaged = response.is_some_and(|r| r.hovered() || r.dragged() || r.has_focus());
+        let focused = response.is_some_and(|response| crate::visible_focus(ui, response));
         let fill = if !enabled {
             theme.muted_text
-        } else if engaged {
+        } else if focused {
             theme.focus
         } else {
             theme.text
@@ -2184,8 +2267,11 @@ impl SliderTrack {
             ThumbStyle::Diamond => (egui::Vec2::splat(size * 1.35), 0),
             ThumbStyle::Tick => (vec2(2.5, size * 1.45), 1),
         };
-        let thumb = Rect::from_center_size(self.thumb, shape.min(self.rect.size()));
-        if response.is_some_and(Response::has_focus) {
+        let (hover, press) = response.map_or((0.0, 0.0), crate::pointer_state);
+        let scale = 1.0 + hover * 0.14 + press * 0.08;
+        let thumb = Rect::from_center_size(self.thumb, (shape * scale).min(self.rect.size()));
+        let (fill, feedback) = crate::thumb_face(palette, fill, (hover, press));
+        if focused {
             painter.rect_stroke(
                 thumb.expand(2.0),
                 6,
@@ -2202,10 +2288,10 @@ impl SliderTrack {
                     thumb.left_center(),
                 ],
                 fill,
-                Stroke::NONE,
+                feedback,
             ));
         } else {
-            painter.rect_filled(thumb, radius, fill);
+            painter.rect(thumb, radius, fill, feedback, StrokeKind::Inside);
         }
     }
 }
@@ -2262,6 +2348,7 @@ fn slider_input(ui: &mut Ui, slider: Slider<'_>, height: f32) -> Response {
         ))
     })
     .inner
+    .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal)
 }
 
 #[cfg(test)]
@@ -2347,6 +2434,38 @@ mod tests {
     }
 
     #[test]
+    fn tonal_slider_thumb_uses_the_accent_and_one_point_outline_on_hover() {
+        let ctx = egui::Context::default();
+        crate::UiTokens::install(&ctx, crate::ThemeMode::Dark, crate::Density::Compact);
+        let tokens = crate::UiTokens::resolve(&ctx);
+        let frame = |events| {
+            ctx.run_ui(input(250.0, events), |ui| {
+                tokens.scope(ui, None, |ui, _| {
+                    continuous_slider(ui, Surface::Panel, &mut 0.5, 0.0..=1.0);
+                });
+            })
+        };
+        let idle = frame(vec![]);
+        let point = idle.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.fill == tokens.theme.text && (8.0..15.0).contains(&rect.rect.height()) =>
+            {
+                Some(rect.rect.center())
+            }
+            _ => None,
+        });
+        idle.drop_without_applying_deltas();
+        let point = point.expect("idle slider thumb");
+        let hovered = frame(vec![egui::Event::PointerMoved(point)]);
+        let outlined_thumb = hovered.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect.center().distance(point) < 0.5
+                && rect.fill == tokens.theme.primary && (rect.stroke.width - 1.0).abs() < 0.01)
+        });
+        hovered.drop_without_applying_deltas();
+        assert!(outlined_thumb);
+    }
+
+    #[test]
     fn groups_slide_one_highlight_and_respect_zero_motion() {
         for options in [
             &[(0, "Names only"), (1, "Node cards")][..],
@@ -2392,6 +2511,55 @@ mod tests {
             assert!(left < middle && middle < right);
             assert_eq!(frame(0.33, 0, 0.0), left);
         }
+    }
+
+    #[test]
+    fn hovering_the_destination_does_not_paint_a_second_segment_pill() {
+        let ctx = egui::Context::default();
+        crate::UiTokens::install(&ctx, crate::ThemeMode::Dark, crate::Density::Compact);
+        let frame = |time, mut selected, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    ..input(400.0, events)
+                },
+                |ui| {
+                    let label = ui.label("Bands");
+                    segmented(
+                        ui,
+                        Surface::Panel,
+                        &label,
+                        &mut selected,
+                        &[(0, "Low"), (1, "Low mid"), (2, "High mid"), (3, "High")],
+                    );
+                },
+            )
+        };
+        let initial = frame(0.0, 0, vec![]);
+        let destination = orange_testkit::ui::text_center(&initial.shapes, "High").unwrap();
+        let theme = crate::UiTokens::resolve(&ctx).theme;
+        let highlight = theme.surface_elevated.lerp_to_gamma(theme.primary, 0.21);
+        let pill_height = initial
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == highlight => Some(rect.rect.height()),
+                _ => None,
+            })
+            .unwrap();
+        initial.drop_without_applying_deltas();
+        frame(0.02, 3, vec![egui::Event::PointerMoved(destination)]).drop_without_applying_deltas();
+        let moving = frame(0.10, 3, vec![]);
+        let pills = moving
+            .shapes
+            .iter()
+            .filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.fill.is_opaque() && (rect.rect.height() - pill_height).abs() < 0.5)
+            })
+            .count();
+        moving.drop_without_applying_deltas();
+        assert_eq!(pills, 1);
     }
 
     #[test]

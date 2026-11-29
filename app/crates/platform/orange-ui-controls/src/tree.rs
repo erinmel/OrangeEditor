@@ -419,17 +419,14 @@ pub fn label_leaf(
     label: &str,
     current: bool,
 ) -> Response {
-    let row = leaf(ui, surface, height, label, current, Sense::click());
+    let row = tree_row(ui, height, label, current, Sense::click());
+    let ink = if current {
+        selected_row_ink(ui, surface, &row)
+    } else {
+        crate::list_row(ui, surface, &row, false);
+        ControlColors::of(ui).text
+    };
     if ui.is_rect_visible(row.rect) {
-        let colors = ControlColors::of(ui);
-        let fill = if current {
-            colors
-                .background(surface)
-                .lerp_to_gamma(colors.primary, 0.55)
-        } else {
-            colors.secondary
-        };
-        let ink = crate::theme::ensure_contrast(colors.text, fill, crate::theme::TEXT_CONTRAST);
         let inset = row.rect.shrink2(egui::vec2(SPACE_MEDIUM, 0.0));
         let font = egui::TextStyle::Body.resolve(ui.style());
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, ink);
@@ -441,6 +438,34 @@ pub fn label_leaf(
             .galley(egui::pos2(inset.left(), top), galley, ink);
     }
     row
+}
+
+fn selected_row_ink(ui: &Ui, surface: Surface, row: &Response) -> egui::Color32 {
+    let colors = ControlColors::of(ui);
+    let theme = crate::UiTokens::for_surface(ui, surface).theme;
+    let surrounding = colors.background(surface);
+    let base = surrounding.lerp_to_gamma(colors.primary, 0.88);
+    let (hover, press) = crate::pointer_state(row);
+    let fill = base.lerp_to_gamma(
+        crate::solid_accent_ink(surrounding),
+        hover * 0.08 + press * 0.08,
+    );
+    let ink = crate::solid_accent_ink(fill);
+    if ui.is_rect_visible(row.rect) {
+        let outline = if crate::visible_focus(ui, row) {
+            crate::focus_against(theme.focus_ring, fill)
+        } else {
+            theme.control_outline()
+        };
+        ui.painter_at(row.rect).rect(
+            row.rect,
+            theme.radii().radius_sm,
+            fill,
+            outline,
+            egui::StrokeKind::Inside,
+        );
+    }
+    ink
 }
 
 /// One node of a [`TreeView`]. A node without children is a leaf.
@@ -690,22 +715,29 @@ impl<'a> TreeView<'a> {
         } = *leaf_row;
         let row = tree_row(ui, height, node.label, current, sense);
         if let Some(open) = open {
-            let tokens = crate::UiTokens::for_surface(ui, surface);
-            crate::paint_list_row(
-                ui,
-                surface,
-                &row,
-                current,
-                branch_fill(tokens, self.style.branch_background),
-            );
             row.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::TreeItem, row.enabled(), node.label)
             });
             ui.ctx()
                 .accesskit_node_builder(row.id, |access| access.set_expanded(open));
-        } else {
-            crate::list_row(ui, surface, &row, current);
         }
+        let selection_ink = if current {
+            Some(selected_row_ink(ui, surface, &row))
+        } else {
+            if open.is_some() {
+                let tokens = crate::UiTokens::for_surface(ui, surface);
+                crate::paint_list_row(
+                    ui,
+                    surface,
+                    &row,
+                    false,
+                    branch_fill(tokens, self.style.branch_background),
+                );
+            } else {
+                crate::list_row(ui, surface, &row, false);
+            }
+            None
+        };
         if let Some(checked) = node.checked {
             row.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::CheckBox, row.enabled(), checked, node.label)
@@ -738,7 +770,7 @@ impl<'a> TreeView<'a> {
                     } else {
                         -std::f32::consts::FRAC_PI_2
                     },
-                    colors.muted_text,
+                    selection_ink.unwrap_or(colors.muted_text),
                 );
                 text.min.x += 15.0;
             }
@@ -749,7 +781,12 @@ impl<'a> TreeView<'a> {
                 .enumerate()
             {
                 let column = column_rect(text, self.column_headers.len(), index, column_width);
-                row_text(ui, column, (*value).into(), colors.muted_text);
+                row_text(
+                    ui,
+                    column,
+                    (*value).into(),
+                    selection_ink.unwrap_or(colors.muted_text),
+                );
             }
             for _ in self.column_headers {
                 text.max.x -= column_width;
@@ -789,7 +826,12 @@ impl<'a> TreeView<'a> {
                 }
                 text.min.x += side + SPACE_SMALL;
             }
-            row_text(ui, text, node.label.into(), colors.text);
+            row_text(
+                ui,
+                text,
+                node.label.into(),
+                selection_ink.unwrap_or(colors.text),
+            );
         }
         row
     }

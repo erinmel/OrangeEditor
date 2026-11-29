@@ -906,6 +906,25 @@ Field borders and focus indicators draw inside the field so the text and
 neighboring controls stay in place. Validation messages can extend the row
 vertically beneath the field.
 
+Tonal Islands controls respond to the pointer with an immediate fill change
+and deepen it on press. Controls shade their own surface, mark, or thumb and
+keep the hit area fixed. High Contrast can add a pointer outline. Keyboard
+focus and text validation keep their own indicators. Secondary buttons keep
+a neutral resting fill and tertiary buttons pick up the surrounding surface.
+Link buttons use a thicker underline on press. Numeric edit errors use the
+same field outline and inline message as text validation on the frame that
+rejects the commit. Calendar days shade their current surface, including
+weekend or range fills. Text areas distinguish the hovered and held scrollbar
+thumb, and their resize grips keep the resize cursor during a drag.
+Solid accent buttons use a stronger fill change while keeping readable ink.
+Segmented controls keep one moving selection pill. Hover over another option
+emphasizes its label without painting a second pill. Slider and scrollbar
+thumbs can grow within their existing track space while hovered or held.
+Value slider and standalone scrollbar thumbs use an accent fill and a
+one-point outline during pointer interaction. Labelled tree rows use a
+strong accent fill and contrast-matched text for the current selection.
+Enclosed tabs use a raised active tab joined to the strip at its bottom edge.
+
 The shared `orange_ui_controls::color_picker` popup uses a saturation and
 brightness square, vertical hue and alpha bars, and editable 8-bit RGB or
 RGBA channels. The alpha bar and swatches composite the selected color over

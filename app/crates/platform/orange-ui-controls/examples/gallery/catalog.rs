@@ -775,8 +775,8 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
     let styles = [
         ("Solid", ButtonStyle::Solid, ButtonGeometry::ROUNDED),
         ("Outline", ButtonStyle::Outline, ButtonGeometry::PILL),
-        ("Ghost", ButtonStyle::Ghost, ButtonGeometry::SQUARE),
-        ("Tonal", ButtonStyle::Tonal, ButtonGeometry::COMPACT),
+        ("Ghost", ButtonStyle::Ghost, ButtonGeometry::ROUNDED),
+        ("Tonal", ButtonStyle::Tonal, ButtonGeometry::ROUNDED),
         ("Link", ButtonStyle::Link, ButtonGeometry::NO_BORDER),
     ];
     ui.add_space(4.0);
