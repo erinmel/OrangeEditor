@@ -1,4 +1,4 @@
-use egui::{Button, Response, Ui};
+dd .use egui::{Button, Response, Ui};
 
 use crate::{Action, Surface, UiTokens, button, fields::TextField};
 
@@ -51,7 +51,7 @@ pub fn sidebar_row_styled(
             .accesskit_node_builder(response.id, |node| node.set_expanded(open));
     }
     if ui.is_rect_visible(rect) {
-        let palette = crate::Theme::of(ui);
+        let palette = crate::ControlColors::of(ui);
         let base = style.background.unwrap_or(palette.panel);
         let fill = if selected {
             base.lerp_to_gamma(palette.primary, 0.18)
@@ -235,59 +235,6 @@ pub fn splitter(
     ui.painter()
         .rect_filled(egui::Rect::from_center_size(center, size), 2, color);
     response
-}
-
-/// A settings switch with its label on the left and the control aligned to the right.
-pub fn settings_toggle(ui: &mut Ui, value: &mut bool, label: &str) {
-    settings_row(
-        ui,
-        32.0,
-        48.0,
-        |ui| {
-            ui.add(egui::Label::new(label).truncate());
-        },
-        |ui| {
-            crate::checkbox(ui, Surface::Dialog, crate::CheckStyle::Toggle, value, "")
-                .accessible_name(label);
-        },
-    );
-}
-
-/// Pointer activation for a tree branch. Keyboard activation always toggles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TreeActivation {
-    Click,
-    DoubleClick,
-}
-
-impl TreeActivation {
-    pub fn toggled(self, row: &Response) -> bool {
-        match self {
-            Self::Click => row.clicked(),
-            Self::DoubleClick => {
-                row.double_clicked()
-                    || (row.clicked() && !row.clicked_by(egui::PointerButton::Primary))
-            }
-        }
-    }
-}
-
-/// Draws a caller-owned branch and evaluates its children only while it is open.
-/// Nest calls in the child closure to render deeper branches.
-pub fn tree_branch<R>(
-    ui: &mut Ui,
-    label: &str,
-    open: &mut bool,
-    style: TreeRowStyle,
-    activation: TreeActivation,
-    icon: impl FnOnce(&Ui, egui::Rect, egui::Color32),
-    children: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    let row = sidebar_row_styled(ui, label, false, Some(*open), style, icon);
-    if activation.toggled(&row) {
-        *open = !*open;
-    }
-    open.then(|| ui.indent(row.id, children).inner)
 }
 
 pub fn breadcrumbs(ui: &mut Ui, labels: &[&str]) -> Option<usize> {
@@ -614,6 +561,9 @@ pub fn stepper(ui: &mut Ui, tokens: UiTokens, labels: &[&str], active: &mut usiz
 #[derive(Debug, Default)]
 pub struct SearchDropdown {
     query: String,
+    highlighted: Option<usize>,
+    was_open: bool,
+    composing: bool,
 }
 
 impl SearchDropdown {
@@ -654,6 +604,8 @@ impl SearchDropdown {
         spec: crate::ButtonSpec,
     ) -> Response {
         let before = *selected;
+        let mut opened = false;
+        let mut accepted = false;
         let mut response = ui
             .push_id(id, |ui| {
                 crate::dropdown_button(
@@ -662,8 +614,37 @@ impl SearchDropdown {
                     spec.enabled(spec.enabled && !options.is_empty()),
                     options.get(*selected).copied().unwrap_or_default(),
                     |ui| {
+                        opened = !ui.is_sizing_pass();
+                        let mut keyboard = [false; 3];
                         if let Some(hint) = search_hint {
-                            TextField {
+                            let filter_id = id.with("filter");
+                            if opened && !self.was_open {
+                                ui.memory_mut(|memory| memory.request_focus(filter_id));
+                                self.highlighted = None;
+                            }
+                            if ui.memory(|memory| memory.has_focus(filter_id)) {
+                                let ime_event = ui.input(|input| {
+                                    let mut used = false;
+                                    for event in &input.events {
+                                        if let egui::Event::Ime(event) = event {
+                                            self.composing = matches!(
+                                                event, egui::ImeEvent::Preedit { text, .. } if !text.is_empty()
+                                            );
+                                            used = true;
+                                        }
+                                    }
+                                    used
+                                });
+                                if !ime_event && !self.composing {
+                                    keyboard = crate::consume_plain_keys(
+                                        ui, [egui::Key::ArrowUp, egui::Key::ArrowDown, egui::Key::Enter],
+                                    );
+                                    if keyboard[0] || keyboard[1] {
+                                        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                                    }
+                                }
+                            }
+                            let field = TextField {
                                 placeholder: hint,
                                 clear_label: Some(hint),
                                 char_limit: Some(128),
@@ -671,9 +652,12 @@ impl SearchDropdown {
                             }
                             .show(
                                 ui,
-                                id.with("filter"),
+                                filter_id,
                                 &mut self.query,
                             );
+                            if field.changed() {
+                                self.highlighted = None;
+                            }
                         } else {
                             ui.input_mut(|input| {
                                 input.events.retain(|event| {
@@ -689,6 +673,7 @@ impl SearchDropdown {
                                 });
                             });
                         }
+                        let [up, down, enter] = keyboard;
                         egui::ScrollArea::vertical()
                             .max_height(200.0)
                             .show(ui, |ui| {
@@ -705,13 +690,30 @@ impl SearchDropdown {
                                         search_rank(&self.query, option).unwrap_or(usize::MAX)
                                     });
                                 }
+                                if search_hint.is_some() {
+                                    let position = self.highlighted.and_then(|index| {
+                                        visible.iter().position(|&(candidate, _)| candidate == index)
+                                    });
+                                    let next = match position {
+                                        Some(position) if down => position.saturating_add(1).min(visible.len().saturating_sub(1)),
+                                        Some(position) if up => position.saturating_sub(1),
+                                        None if up => visible.len().saturating_sub(1),
+                                        _ => position.unwrap_or_default(),
+                                    };
+                                    self.highlighted = visible.get(next).map(|&(index, _)| index);
+                                }
                                 for (index, option) in visible {
-                                    let row = ui.selectable_label(*selected == index, option);
-                                    if before != *selected && *selected == index {
+                                    let highlighted = self.highlighted == Some(index);
+                                    let row = ui.selectable_label(
+                                        if search_hint.is_some() { highlighted } else { *selected == index },
+                                        option,
+                                    );
+                                    if (highlighted && (up || down)) || (before != *selected && *selected == index) {
                                         row.scroll_to_me(Some(egui::Align::Center));
                                     }
-                                    if row.clicked() {
+                                    if row.clicked() || (enter && highlighted) {
                                         *selected = index;
+                                        accepted = true;
                                         self.query.clear();
                                         ui.close();
                                     }
@@ -722,8 +724,17 @@ impl SearchDropdown {
             })
             .inner
             .response;
+        self.was_open = opened;
+        if !opened {
+            self.composing = false;
+            self.highlighted = None;
+            self.query.clear();
+        }
         if *selected != before {
             response.mark_changed();
+        }
+        if accepted {
+            response.request_focus();
         }
         response
     }
@@ -933,6 +944,18 @@ impl TableSort {
             self.0 = Some((column, direction == Some((column, false))));
             response.mark_changed();
         }
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            if let Some((_, descending)) = self.0.filter(|&(key, _)| key == column) {
+                let direction = if descending {
+                    egui::accesskit::SortDirection::Descending
+                } else {
+                    egui::accesskit::SortDirection::Ascending
+                };
+                node.set_sort_direction(direction);
+            } else {
+                node.clear_sort_direction();
+            }
+        });
         response
     }
 
@@ -1013,6 +1036,69 @@ fn opening_typeahead_and_typing_again_selects_the_next_match() {
 }
 
 #[test]
+fn searchable_dropdown_commits_the_highlight_only_on_enter() {
+    use egui::{Event, Key, Modifiers, PointerButton};
+
+    let ctx = egui::Context::default();
+    let mut dropdown = SearchDropdown::default();
+    let mut selected = 0;
+    let mut frame = |events| {
+        let mut trigger = None;
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                trigger = Some(dropdown.show(
+                    ui,
+                    egui::Id::unique("searchable-regions"),
+                    &mut selected,
+                    &["Brazil", "Mexico", "Morocco"],
+                    Some("Find region"),
+                    |query, option| search_rank(query, option).is_some(),
+                ));
+            },
+        )
+        .drop_without_applying_deltas();
+        (trigger.unwrap(), selected)
+    };
+    let (trigger, _) = frame(vec![]);
+    let pos = trigger.rect.center();
+    let mouse = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(pos), mouse(true)]);
+    frame(vec![mouse(false)]);
+    frame(vec![]);
+    assert_eq!(frame(vec![Event::Text("m".into())]).1, 0);
+    assert_eq!(frame(vec![key(Key::ArrowDown)]).1, 0);
+    let (trigger, selected) = frame(vec![key(Key::Enter)]);
+    assert_eq!(selected, 2);
+    assert!(trigger.changed());
+    assert!(trigger.has_focus());
+
+    frame(vec![mouse(true)]);
+    frame(vec![mouse(false)]);
+    frame(vec![]);
+    assert_eq!(frame(vec![Event::Text("b".into())]).1, 2);
+    let (trigger, selected) = frame(vec![key(Key::Escape)]);
+    assert_eq!(selected, 2);
+    assert!(!trigger.changed());
+    assert!(trigger.has_focus());
+}
+
+#[test]
 fn table_widths_reserve_action_and_gap_space() {
     let columns = TableColumnWidths::new(300.0, 8.0, 2, Some(60.0));
     assert_eq!(columns.flexible(), 112.0);
@@ -1058,32 +1144,22 @@ impl MultiSelect {
                         }
                         .show(ui, id, &mut self.query);
                         let query = self.query.to_lowercase();
+                        let matching: Vec<(usize, &str)> = options
+                            .iter()
+                            .copied()
+                            .enumerate()
+                            .filter(|(_, option)| option.to_lowercase().contains(&query))
+                            .collect();
                         egui::ScrollArea::vertical()
                             .max_height(180.0)
                             .show(ui, |ui| {
-                                for (i, &option) in options
-                                    .iter()
-                                    .enumerate()
-                                    .filter(|(_, option)| option.to_lowercase().contains(&query))
-                                {
-                                    let mut selected = self.selected.contains(&i);
-                                    if crate::checkbox(
-                                        ui,
-                                        Surface::Dialog,
-                                        crate::CheckStyle::Simple,
-                                        &mut selected,
-                                        option,
-                                    )
-                                    .changed()
-                                    {
-                                        changed = true;
-                                        if selected {
-                                            self.selected.push(i);
-                                        } else {
-                                            self.selected.retain(|index| *index != i);
-                                        }
-                                    }
-                                }
+                                changed |= crate::multi_select(
+                                    ui,
+                                    Surface::Dialog,
+                                    &mut self.selected,
+                                    &matching,
+                                )
+                                .changed();
                             });
                     },
                 );

@@ -96,7 +96,7 @@ pub fn tri_checkbox(
     response
 }
 
-fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
+pub(crate) fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
     let center = rect.center();
     let size = rect.width().min(rect.height());
     let points = [
@@ -244,30 +244,14 @@ impl OptionRow<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tone {
-    #[default]
-    Info,
-    Success,
-    Warning,
-    Danger,
-}
-
-impl Tone {
-    pub fn ink(self, tokens: UiTokens) -> egui::Color32 {
-        match self {
-            Self::Info => tokens.theme.info,
-            Self::Success => tokens.theme.success(),
-            Self::Warning => tokens.theme.warning,
-            Self::Danger => tokens.theme.danger,
-        }
-    }
-}
+pub use crate::theme::Tone;
 
 pub fn badge(ui: &mut Ui, tokens: UiTokens, tone: Tone, label: &str) -> Response {
-    let accent = tone.ink(tokens);
-    let fill = tokens.theme.bg_surface().lerp_to_gamma(accent, 0.12);
-    let ink = crate::theme::ensure_contrast(accent, fill, crate::theme::TEXT_CONTRAST);
+    let fill = tokens
+        .theme
+        .bg_surface()
+        .lerp_to_gamma(tone.ink(tokens), 0.12);
+    let ink = tone.on(tokens.theme, fill, true);
     Frame::new()
         .fill(fill)
         .corner_radius(tokens.theme.radii().radius_pill)
@@ -365,6 +349,40 @@ pub fn toast(ui: &mut Ui, tokens: UiTokens, spec: Toast<'_>) -> ToastAction {
     toast_with_body(ui, tokens, spec, None)
 }
 
+/// Shows a named, keyboard-focusable help trigger with host-supplied content.
+pub fn help_popover<R>(
+    ui: &mut Ui,
+    label: &str,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let trigger = crate::button(
+        ui,
+        crate::Surface::Panel,
+        crate::Action::Secondary,
+        true,
+        egui::Button::new("?"),
+    )
+    .accessible_name(label)
+    .on_hover_text(label);
+    let popup = crate::overlay::show(ui, &trigger, trigger.id.with("help"), Some(260.0), contents);
+    ui.ctx()
+        .accesskit_node_builder(trigger.id, |node| node.set_expanded(popup.is_some()));
+    egui::InnerResponse::new(popup.map(|response| response.inner), trigger)
+}
+
+/// An applied filter with a visible remove mark and a host-supplied action name.
+pub fn filter_chip(ui: &mut Ui, text: &str, remove_label: &str) -> Response {
+    crate::button_with(
+        ui,
+        crate::Surface::Card,
+        crate::ButtonSpec::new(crate::ButtonStyle::Tonal, crate::ButtonTone::Primary)
+            .geometry(crate::ButtonGeometry::PILL),
+        egui::Button::new((text, "×")).truncate(),
+    )
+    .accessible_name(remove_label)
+    .on_hover_text(remove_label)
+}
+
 /// Host-selected timing. Timed notices accept 2 through 120 seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToastLifetime(Option<std::time::Duration>);
@@ -410,7 +428,15 @@ pub fn toast_with_body(
                 let (dot, _) =
                     ui.allocate_exact_size(vec2(9.0, tokens.density.row_height()), Sense::hover());
                 ui.painter().circle_filled(dot.center(), 3.5, indicator);
-                ui.add(Label::new(RichText::new(spec.message).strong().color(ink)).wrap());
+                let message =
+                    ui.add(Label::new(RichText::new(spec.message).strong().color(ink)).wrap());
+                ui.ctx().accesskit_node_builder(message.id, |node| {
+                    node.set_live(egui::accesskit::Live::Polite);
+                    node.set_live_atomic();
+                    if let Some(body) = body {
+                        node.set_description(body);
+                    }
+                });
             });
             if let Some(body) = body {
                 ui.add(Label::new(RichText::new(body).color(ink)).wrap());
@@ -423,16 +449,8 @@ pub fn toast_with_body(
                     let dismiss = crate::button_with(
                         ui,
                         crate::Surface::Dialog,
-                        crate::ButtonSpec::new(
-                            crate::ButtonStyle::Solid,
-                            match spec.tone {
-                                Tone::Info => crate::ButtonTone::Info,
-                                Tone::Success => crate::ButtonTone::Success,
-                                Tone::Warning => crate::ButtonTone::Warning,
-                                Tone::Danger => crate::ButtonTone::Danger,
-                            },
-                        )
-                        .geometry(crate::ButtonGeometry::PILL),
+                        crate::ButtonSpec::new(crate::ButtonStyle::Solid, spec.tone.into())
+                            .geometry(crate::ButtonGeometry::PILL),
                         egui::Button::new(spec.dismiss_label),
                     )
                     .clicked();
@@ -522,8 +540,9 @@ pub struct DialogResponse<A> {
     pub response: Response,
 }
 
-/// Shows a modal with independent body and footer slots. The host owns open state and focus restoration.
-pub fn dialog_with_options<R, A>(
+/// A titled modal with independent body and footer slots. The host owns open state and
+/// focus restoration; [`DialogResponse::close`] says how the person dismissed it.
+pub fn dialog<R, A>(
     ctx: &egui::Context,
     id: egui::Id,
     tokens: UiTokens,
@@ -558,43 +577,6 @@ pub fn dialog_with_options<R, A>(
     }
 }
 
-/// Structured dialog over a viewport-wide backdrop. The caller owns open state
-/// and handles the actions returned by its footer.
-pub fn dialog<R, A>(
-    ctx: &egui::Context,
-    id: egui::Id,
-    tokens: UiTokens,
-    title: &str,
-    close_label: &str,
-    body: impl FnOnce(&mut Ui) -> R,
-    footer: impl FnOnce(&mut Ui, &R) -> A,
-) -> egui::ModalResponse<(A, bool)> {
-    dialog_with_close(ctx, id, tokens, title, Some(close_label), body, footer)
-}
-
-/// Structured dialog with an optional header close action.
-pub fn dialog_with_close<R, A>(
-    ctx: &egui::Context,
-    id: egui::Id,
-    tokens: UiTokens,
-    title: &str,
-    close_label: Option<&str>,
-    body: impl FnOnce(&mut Ui) -> R,
-    footer: impl FnOnce(&mut Ui, &R) -> A,
-) -> egui::ModalResponse<(A, bool)> {
-    render_dialog(
-        ctx,
-        id,
-        tokens,
-        DialogOptions {
-            close_label,
-            ..DialogOptions::new(title)
-        },
-        body,
-        footer,
-    )
-}
-
 fn render_dialog<R, A>(
     ctx: &egui::Context,
     id: egui::Id,
@@ -603,11 +585,9 @@ fn render_dialog<R, A>(
     body: impl FnOnce(&mut Ui) -> R,
     footer: impl FnOnce(&mut Ui, &R) -> A,
 ) -> egui::ModalResponse<(A, bool)> {
-    egui::Modal::new(id)
-        .backdrop_color(egui::Color32::from_black_alpha(160))
+    crate::modal(ctx, id)
         .frame(
-            components::surface_frame(tokens)
-                .fill(tokens.theme.nested_surface(3))
+            crate::dialog_frame(ctx)
                 .inner_margin(egui::Margin::same(tokens.density.spacing().xl as i8)),
         )
         .show(ctx, |ui| {
@@ -686,7 +666,7 @@ fn dialog_dismissal_keeps_explicit_confirmations_open_on_escape() {
                 ..Default::default()
             },
             |ui| {
-                let result = dialog_with_options(
+                let result = dialog(
                     ui.ctx(),
                     egui::Id::unique("dismissal-policy"),
                     UiTokens::resolve(ui.ctx()),
@@ -739,12 +719,14 @@ fn clicking_modal_close_reports_cancellation() {
                     ui.ctx(),
                     egui::Id::unique("close-test"),
                     UiTokens::resolve(ui.ctx()),
-                    "Session",
-                    "Close dialog",
+                    DialogOptions {
+                        close_label: Some("Close dialog"),
+                        ..DialogOptions::new("Session")
+                    },
                     |ui| ui.label("Body"),
                     |ui, _| ui.button("Done").clicked(),
                 );
-                closed |= modal.inner.1;
+                closed |= modal.close == Some(DialogClose::Header);
             },
         );
         let point = output.shapes.iter().find_map(|s| match &s.shape {

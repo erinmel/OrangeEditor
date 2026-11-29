@@ -106,7 +106,7 @@ fn desktop_frames_respect_independent_window_and_menu_radii() {
         style.visuals.menu_corner_radius = 3.into();
     });
     ctx.run_ui(Default::default(), |ui| {
-        assert_eq!(crate::dialog_frame(ui).corner_radius, 7.into());
+        assert_eq!(crate::dialog_frame(ui.ctx()).corner_radius, 7.into());
         assert_eq!(crate::popup_frame(ui).corner_radius, 3.into());
     })
     .drop_without_applying_deltas();

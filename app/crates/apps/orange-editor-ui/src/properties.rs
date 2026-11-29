@@ -1393,7 +1393,15 @@ impl Editor {
         {
             ui.strong(comment.title.as_deref().unwrap_or(t("canvas-comment")));
             ui.add(egui::Label::new(&comment.text).wrap().selectable(true));
-            if ui.button(t("canvas-comment-edit")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("canvas-comment-edit")),
+            )
+            .clicked()
+            {
                 self.apply_comment_action(comments::Action::Edit(comment));
             }
             return;
@@ -1419,7 +1427,15 @@ impl Editor {
                 {
                     self.preview_function(host);
                 }
-                if ui.button(t("delete-them")).clicked() {
+                if orange_ui_controls::button(
+                    ui,
+                    orange_ui_controls::Surface::Panel,
+                    orange_ui_controls::Action::Destructive,
+                    true,
+                    egui::Button::new(t("delete-them")),
+                )
+                .clicked()
+                {
                     let _ = self.remove_nodes(host, &many);
                 }
             } else {
@@ -1560,10 +1576,15 @@ impl Editor {
                             );
                         }
                         if let Some(connection) = self.named_connection(&node)
-                            && ui
-                                .button(t("edit-connection"))
-                                .on_hover_text(&connection.name)
-                                .clicked()
+                            && orange_ui_controls::button(
+                                ui,
+                                orange_ui_controls::Surface::Panel,
+                                orange_ui_controls::Action::Secondary,
+                                true,
+                                egui::Button::new(t("edit-connection")),
+                            )
+                            .on_hover_text(&connection.name)
+                            .clicked()
                         {
                             let connection = connection.clone();
                             self.forms.edit_connection(&connection);
@@ -1573,7 +1594,14 @@ impl Editor {
                             .named_connection(&node)
                             .map(|connection| connection.adapter.clone())
                             .or_else(|| http.then(|| declarations::network::HTTP.to_owned()))
-                            && ui.button(t("add-connection")).clicked()
+                            && orange_ui_controls::button(
+                                ui,
+                                orange_ui_controls::Surface::Panel,
+                                orange_ui_controls::Action::Secondary,
+                                true,
+                                egui::Button::new(t("add-connection")),
+                            )
+                            .clicked()
                         {
                             self.forms.new_connection_for(node.id, &adapter);
                             self.probing = None;
@@ -1584,10 +1612,15 @@ impl Editor {
                             } else {
                                 t("show-failure-routes")
                             };
-                            if ui
-                                .button(label)
-                                .on_hover_text(t("failure-routes-hint"))
-                                .clicked()
+                            if orange_ui_controls::button(
+                                ui,
+                                orange_ui_controls::Surface::Panel,
+                                orange_ui_controls::Action::Secondary,
+                                true,
+                                egui::Button::new(label),
+                            )
+                            .on_hover_text(t("failure-routes-hint"))
+                            .clicked()
                             {
                                 self.canvas.toggle_failure_routes(node.id);
                             }
@@ -1631,7 +1664,14 @@ impl Editor {
                                             host.enum_choices(&doc.draft, ty).is_some()
                                         })
                                     })
-                                && ui.button(t("switch-enum-cases")).clicked()
+                                && orange_ui_controls::button(
+                                    ui,
+                                    orange_ui_controls::Surface::Panel,
+                                    orange_ui_controls::Action::Secondary,
+                                    true,
+                                    egui::Button::new(t("switch-enum-cases")),
+                                )
+                                .clicked()
                             {
                                 change = Some(Change::AddEnumCases);
                             }
@@ -1816,7 +1856,14 @@ impl Editor {
             && named
                 .as_deref()
                 .is_some_and(|id| declared.iter().any(|(key, _)| key == id))
-            && ui.button(t("event-rename")).clicked()
+            && orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("event-rename")),
+            )
+            .clicked()
         {
             self.rename_event_for_node(node.id);
         }
@@ -2056,9 +2103,14 @@ impl Editor {
                             egui::Sense::hover(),
                         );
                         let id = ui.make_persistent_id(("orange-setting-steps", name.as_str()));
-                        if let Some(sign) =
-                            orange_ui_controls::step_buttons(ui, rect, id, Surface::Panel, 1.0)
-                            && let Some(next) = stepper_value(stepper, schema, value, sign)
+                        if let Some(sign) = orange_ui_controls::step_buttons(
+                            ui,
+                            rect,
+                            id,
+                            Surface::Panel,
+                            1.0,
+                            [t("step-decrease"), t("step-increase")],
+                        ) && let Some(next) = stepper_value(stepper, schema, value, sign)
                             && let Ok(next) = Field::Whole.value(&next.to_string())
                         {
                             changed = Some(Change::Setting(pointer.clone(), Some(next)));
@@ -2285,7 +2337,14 @@ impl Editor {
                         .as_deref()
                         .or(port.default.as_deref())
                         .unwrap_or(state);
-                    let response = ui.button(shown).on_hover_text(t("edit-literal"));
+                    let response = orange_ui_controls::button(
+                        ui,
+                        orange_ui_controls::Surface::Panel,
+                        orange_ui_controls::Action::Secondary,
+                        true,
+                        egui::Button::new(shown),
+                    )
+                    .on_hover_text(t("edit-literal"));
                     if response.clicked() {
                         self.begin_value_input(node.id, &port.id);
                     }
@@ -2301,7 +2360,13 @@ impl Editor {
                         let (chip, _) =
                             ui.allocate_exact_size(egui::Vec2::splat(17.0), egui::Sense::hover());
                         orange_ui_controls::color_picker::swatch(ui, chip, color);
-                        let response = ui.button(orange_host::rgba_hex(color));
+                        let response = orange_ui_controls::button(
+                            ui,
+                            orange_ui_controls::Surface::Panel,
+                            orange_ui_controls::Action::Secondary,
+                            true,
+                            egui::Button::new(orange_host::rgba_hex(color)),
+                        );
                         if let Some(text) = pick_color(ui, &response, color) {
                             write = Some(Change::Input(port.id.clone(), Some(text)));
                         }
@@ -2569,13 +2634,10 @@ fn event_timing_fields(
         t("event-debounce"),
         t("event-throttle"),
     ];
-    egui::ComboBox::from_id_salt(("event-timing", node))
-        .selected_text(labels[mode])
-        .show_select(ui, Surface::Panel, |ui| {
-            for (index, label) in labels.into_iter().enumerate() {
-                ui.selectable_value(&mut mode, index, label);
-            }
-        });
+    let id = ui.make_persistent_id(("event-timing", node));
+    let options: [(usize, &str); 3] = std::array::from_fn(|index| (index, labels[index]));
+    let selected = labels[mode];
+    orange_ui_controls::select(ui, Surface::Panel, id, &mut mode, selected, &options);
     let mut interval = current.map_or(250, |timing| timing.interval_ms().get());
     if mode != 0 {
         ui.horizontal(|ui| {

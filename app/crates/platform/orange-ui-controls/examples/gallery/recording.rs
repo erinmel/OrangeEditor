@@ -1,5 +1,5 @@
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -14,7 +14,8 @@ struct Capture {
     captured: AtomicUsize,
     peak: AtomicU32,
     paused: AtomicBool,
-    faulted: AtomicBool,
+    /// Set when the stream ended for good, with the system's reason.
+    fault: Mutex<Option<String>>,
 }
 
 pub(super) struct Recording {
@@ -42,7 +43,7 @@ impl Recording {
             captured: AtomicUsize::new(0),
             peak: AtomicU32::new(0),
             paused: AtomicBool::new(false),
-            faulted: AtomicBool::new(false),
+            fault: Mutex::new(None),
         });
         let rate = config.sample_rate;
         macro_rules! open {
@@ -113,12 +114,9 @@ impl Recording {
         f32::from_bits(self.capture.peak.load(Ordering::Relaxed))
     }
 
-    pub(super) fn faulted(&self) -> bool {
-        self.capture.faulted.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn full(&self) -> bool {
-        self.len() == self.capture.samples.len()
+    /// Why the stream ended, when it ended for good.
+    pub(super) fn fault(&self) -> Option<String> {
+        self.capture.fault.lock().ok()?.clone()
     }
 
     pub(super) fn stop(&mut self) {
@@ -131,22 +129,6 @@ impl Recording {
             .map(|sample| f32::from_bits(sample.load(Ordering::Relaxed)))
             .collect();
         (samples, self.rate)
-    }
-
-    pub(super) fn save(&self, path: &std::path::Path) -> Result<(), hound::Error> {
-        let mut writer = hound::WavWriter::create(
-            path,
-            hound::WavSpec {
-                channels: 1,
-                sample_rate: self.rate,
-                bits_per_sample: 32,
-                sample_format: hound::SampleFormat::Float,
-            },
-        )?;
-        for sample in &self.capture.samples[..self.len()] {
-            writer.write_sample(f32::from_bits(sample.load(Ordering::Relaxed)))?;
-        }
-        writer.finalize()
     }
 }
 
@@ -191,8 +173,19 @@ where
             capture.peak.store(peak.to_bits(), Ordering::Relaxed);
             capture.captured.store(offset, Ordering::Release);
         },
-        move |_| {
-            fault.faulted.store(true, Ordering::Relaxed);
+        move |error: cpal::Error| {
+            // Route changes, overruns and refused real-time priority leave the stream
+            // running; only errors that end it count as a fault.
+            use cpal::ErrorKind;
+            if matches!(
+                error.kind(),
+                ErrorKind::DeviceChanged | ErrorKind::Xrun | ErrorKind::RealtimeDenied
+            ) {
+                return;
+            }
+            if let Ok(mut fault) = fault.fault.lock() {
+                fault.get_or_insert_with(|| error.to_string());
+            }
         },
         None,
     )
@@ -209,10 +202,34 @@ fn elapsed_uses_captured_frames_and_preserves_short_takes() {
             captured: AtomicUsize::new(0),
             peak: AtomicU32::new(0),
             paused: AtomicBool::new(false),
-            faulted: AtomicBool::new(false),
+            fault: Mutex::new(None),
         }),
     };
     assert_eq!(recording.elapsed(), Duration::ZERO);
     recording.capture.captured.store(6_000, Ordering::Release);
     assert_eq!(recording.elapsed(), Duration::from_millis(125));
+}
+
+/// Needs a microphone: `cargo test -p orange-ui-controls --example gallery -- --ignored microphone`
+#[test]
+#[ignore = "needs a microphone"]
+fn microphone_delivers_samples() {
+    let host = cpal::default_host();
+    let device = host.default_input_device().expect("default input");
+    let name = device
+        .description()
+        .map(|d| d.name().to_owned())
+        .unwrap_or_default();
+    let config = device.default_input_config().expect("input config");
+    println!("host {:?}, device {name}, config {config:?}", host.id());
+    let mut recording = Recording::start().expect("start");
+    std::thread::sleep(Duration::from_secs(2));
+    println!(
+        "captured {} samples, peak {}, fault {:?}",
+        recording.len(),
+        recording.peak(),
+        recording.fault()
+    );
+    recording.stop();
+    assert!(recording.len() > 0, "no samples arrived");
 }

@@ -288,7 +288,7 @@ impl Files {
                 {
                     self.load(ui.ctx(), path);
                 }
-                if ui.button("Clear").clicked() {
+                if super::action(ui, "Clear").clicked() {
                     self.loading = None;
                     self.clear_player();
                 }
@@ -317,20 +317,6 @@ impl Files {
         self.playback = None;
         self.position = 0.0;
         self.error = None;
-    }
-
-    pub(super) fn set_recording(&mut self, audio: Arc<[f32]>, rate: u32) {
-        self.clear_player();
-        if !audio.is_empty() && rate > 0 {
-            self.clip = Some(Clip {
-                name: "Recorded take".into(),
-                metadata: format!("{rate} Hz · Mono PCM"),
-                seconds: audio.len() as f32 / rate as f32,
-                waveform: waveform_bands(&audio, 2048),
-                audio,
-                rate,
-            });
-        }
     }
 
     pub(super) fn show_player(&mut self, ui: &mut Ui, tokens: UiTokens) {
@@ -419,26 +405,31 @@ impl Files {
             }
             ui.horizontal_wrapped(|ui| {
                 for (label, offset) in [("-5 s", -5.0), ("+5 s", 5.0)] {
-                    if ui.button(label).clicked() {
+                    if super::action(ui, label).clicked() {
                         self.position = (self.position + offset / clip.seconds).clamp(0.0, 1.0);
                         if let Some(playback) = &self.playback {
                             playback.seek(self.position);
                         }
                     }
                 }
-                ui.checkbox(&mut self.sample_detail, "Sample detail");
+                super::check(ui, &mut self.sample_detail, "Sample detail");
                 let before = self.playback_rate;
-                egui::ComboBox::from_id_salt("playback-rate")
-                    .selected_text(format!("{:.2}x", self.playback_rate))
-                    .show_ui(ui, |ui| {
-                        for speed in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
-                            ui.selectable_value(
-                                &mut self.playback_rate,
-                                speed,
-                                format!("{speed:.2}x"),
-                            );
-                        }
-                    });
+                let speeds =
+                    [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map(|speed| (speed, format!("{speed:.2}x")));
+                let options: Vec<_> = speeds
+                    .iter()
+                    .map(|(speed, label)| (*speed, label.as_str()))
+                    .collect();
+                let current = format!("{:.2}x", self.playback_rate);
+                orange_ui_controls::select(
+                    ui,
+                    orange_ui_controls::Surface::Card,
+                    egui::Id::unique("playback-rate"),
+                    &mut self.playback_rate,
+                    &current,
+                    &options,
+                )
+                .accessible_name("Playback speed");
                 if self.playback_rate != before
                     && let Some(playback) = &self.playback
                 {
@@ -633,7 +624,7 @@ impl Files {
     pub(super) fn folder(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.horizontal_wrapped(|ui| {
             ui.strong("Project folder");
-            if ui.button((Glyph::Browse.atom(), "Browse folder")).clicked()
+            if super::action(ui, (Glyph::Browse.atom(), "Browse folder")).clicked()
                 && let Some(path) = rfd::FileDialog::new().pick_folder()
             {
                 self.folder = path;
@@ -641,7 +632,7 @@ impl Files {
                 self.folders.clear();
                 self.pending_folder = None;
             }
-            if self.browsed_folder && ui.button("Refresh tree").clicked() {
+            if self.browsed_folder && super::action(ui, "Refresh tree").clicked() {
                 self.folders.clear();
                 self.pending_folder = None;
             }
@@ -675,12 +666,19 @@ impl Files {
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
-                    self.path_tree(ui, &self.folder.clone(), 0);
+                    let folder = self.folder.clone();
+                    self.path_tree(ui, &folder);
                 });
         } else {
-            egui::CollapsingHeader::new("Session 01")
-                .default_open(true)
-                .show(ui, |ui| {
+            orange_ui_controls::tree::branch(
+                ui,
+                orange_ui_controls::Surface::Card,
+                "session-01",
+                "Session 01",
+                true,
+                false,
+                orange_ui_controls::TreeStyle::default(),
+                |ui| {
                     let count = self.checked.iter().filter(|&&checked| checked).count();
                     let mut state = match count {
                         0 => CheckState::Off,
@@ -696,7 +694,8 @@ impl Files {
                     {
                         self.fixture_file(ui, index, name);
                     }
-                });
+                },
+            );
         }
     }
 
@@ -704,7 +703,7 @@ impl Files {
         ui.horizontal(|ui| {
             let glyph = super::advanced::icon(ui, Glyph::Wave);
             glyph.on_hover_text("WAV audio");
-            ui.checkbox(&mut self.checked[index], name);
+            super::check(ui, &mut self.checked[index], name);
             if icon_button(ui, Glyph::Play, &format!("Preview {name}")).clicked() {
                 let mut clip = Clip::fixture();
                 clip.name = name.into();
@@ -715,7 +714,7 @@ impl Files {
         });
     }
 
-    fn path_tree(&mut self, ui: &mut Ui, directory: &Path, depth: usize) {
+    fn path_tree(&mut self, ui: &mut Ui, directory: &Path) {
         if let Some((path, receiver)) = &self.pending_folder {
             match receiver.try_recv() {
                 Ok(result) => {
@@ -729,57 +728,131 @@ impl Files {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        let entries = match self.folders.get(directory) {
-            Some(Some(entries)) => Arc::clone(entries),
-            Some(None) => {
-                ui.weak("Folder unavailable");
-                return;
-            }
-            None => {
-                if self.pending_folder.is_none() {
-                    let path = directory.to_owned();
-                    let (tx, rx) = mpsc::sync_channel(1);
-                    self.pending_folder = Some((path.clone(), rx));
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let result = read_folder(&path);
-                        let _ = tx.send(result);
-                        ctx.request_repaint();
-                    });
-                }
-                ui.weak("Loading folder…");
-                return;
-            }
-        };
-        for FolderEntry {
-            path,
-            name,
+        use orange_ui_controls::tree::{TreeEvent, TreeView};
+
+        let root = folder_node(
+            &self.folders,
+            &self.file_filter,
             directory,
-        } in entries.iter()
-        {
-            if !directory && !name.contains(&self.file_filter) {
-                continue;
-            }
-            ui.push_id(path, |ui| {
-                if *directory && depth < 6 {
-                    egui::CollapsingHeader::new(name)
-                        .show(ui, |ui| self.path_tree(ui, path, depth + 1));
-                } else if !directory {
-                    ui.horizontal(|ui| {
-                        super::advanced::icon(ui, Glyph::Wave);
-                        let id = ui.scope_id().with("selected");
-                        let mut selected = ui.ctx().data(|data| data.get_temp(id)).unwrap_or(false);
-                        if ui.checkbox(&mut selected, name).changed() {
-                            ui.ctx().data_mut(|data| data.insert_temp(id, selected));
+            "Project folder",
+            0,
+        )
+        .default_open(true);
+        let tree = TreeView {
+            surface: orange_ui_controls::Surface::Card,
+            default_open: false,
+            ..TreeView::new("project-folder")
+        };
+        let mut preview = None;
+        let response = tree.show_with(ui, &[root], None, "", &Default::default(), |ui, row| {
+            let Some(path) = row.node.key else {
+                return ui.weak(row.node.label);
+            };
+            ui.horizontal(|ui| {
+                super::advanced::icon(ui, Glyph::Wave);
+                let play_width = ui.spacing().interact_size.y + ui.spacing().item_spacing.x;
+                let check_width = (ui.available_width() - play_width).max(0.0);
+                let id = ui.make_persistent_id(path);
+                let mut selected = ui.data(|data| data.get_temp(id)).unwrap_or(false);
+                let response = ui
+                    .allocate_ui(egui::vec2(check_width, row.height), |ui| {
+                        ui.set_width(check_width);
+                        let name = row.node.label;
+                        let label = format!("{} {name}", if selected { "☑" } else { "☐" });
+                        let response = orange_ui_controls::tree::label_leaf(
+                            ui,
+                            row.surface,
+                            row.height,
+                            &label,
+                            selected,
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                response.enabled(),
+                                selected,
+                                name,
+                            )
+                        });
+                        if response.clicked() {
+                            selected = !selected;
+                            ui.data_mut(|data| data.insert_temp(id, selected));
                         }
-                        if icon_button(ui, Glyph::Play, "Load audio preview").clicked() {
-                            self.load(ui.ctx(), path.clone());
-                        }
-                    });
+                        response
+                    })
+                    .inner;
+                if icon_button(ui, Glyph::Play, "Load audio preview").clicked() {
+                    preview = Some(path.to_path_buf());
                 }
+                response
+            })
+            .inner
+        });
+        let request = response.events.into_iter().find_map(|event| match event {
+            TreeEvent::LoadChildren(path) => path.map(Path::to_path_buf),
+            _ => None,
+        });
+        if let Some(path) = preview {
+            self.load(ui.ctx(), path);
+        }
+        if self.pending_folder.is_none()
+            && let Some(path) = request
+        {
+            let (tx, rx) = mpsc::sync_channel(1);
+            self.pending_folder = Some((path.clone(), rx));
+            let ctx = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let result = read_folder(&path);
+                let _ = tx.send(result);
+                ctx.request_repaint();
             });
         }
     }
+}
+
+fn folder_node<'a>(
+    folders: &'a HashMap<PathBuf, Option<Arc<[FolderEntry]>>>,
+    filter: &str,
+    directory: &'a Path,
+    name: &'a str,
+    depth: usize,
+) -> orange_ui_controls::tree::TreeNode<'a, Option<&'a Path>> {
+    use orange_ui_controls::tree::TreeNode;
+    let Some(cached) = folders.get(directory) else {
+        let mut branch = TreeNode::lazy(Some(directory), name);
+        branch
+            .children
+            .push(TreeNode::leaf(None, "Loading folder."));
+        return branch;
+    };
+    let children = if let Some(entries) = cached {
+        let children: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| {
+                if entry.directory && depth < 6 {
+                    Some(folder_node(
+                        folders,
+                        filter,
+                        &entry.path,
+                        &entry.name,
+                        depth + 1,
+                    ))
+                } else if !entry.directory && entry.name.contains(filter) {
+                    Some(TreeNode::leaf(Some(entry.path.as_path()), &entry.name))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if children.is_empty() {
+            vec![TreeNode::leaf(None, "No matching files")]
+        } else {
+            children
+        }
+    } else {
+        vec![TreeNode::leaf(None, "Folder unavailable")]
+    };
+    TreeNode::branch(Some(directory), name, children)
 }
 
 fn read_folder(directory: &Path) -> Option<Arc<[FolderEntry]>> {

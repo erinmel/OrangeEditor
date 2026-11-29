@@ -1053,7 +1053,15 @@ impl Editor {
                                     change = Some(kept);
                                 }
                                 ui.separator();
-                                if ui.button(t("delete")).clicked() {
+                                if orange_ui_controls::button(
+                                    ui,
+                                    orange_ui_controls::Surface::Panel,
+                                    orange_ui_controls::Action::Destructive,
+                                    true,
+                                    egui::Button::new(t("delete")),
+                                )
+                                .clicked()
+                                {
                                     remove = Some(id.clone());
                                     ui.close();
                                 }
@@ -1258,10 +1266,13 @@ impl Editor {
                 }
                 orange_ui_controls::form_grid("orange-variable-form").show(ui, |ui| {
                     ui.label(t("name"));
-                    let _ = ui.add(
-                        egui::TextEdit::singleline(&mut form.name)
-                            .hint_text(t("variable-name-hint"))
-                            .desired_width(ui.available_width()),
+                    let id = ui.make_persistent_id("variable-name");
+                    orange_ui_controls::text_field(
+                        ui,
+                        Surface::Dialog,
+                        id,
+                        &mut form.name,
+                        t("variable-name-hint"),
                     );
                     ui.end_row();
                     ui.label(t("type"));
@@ -1314,10 +1325,13 @@ impl Editor {
                         );
                         form.initial = initial.unwrap_or_default();
                     } else {
-                        let _ = ui.add(
-                            egui::TextEdit::singleline(&mut form.initial)
-                                .hint_text(t("empty-until-written"))
-                                .desired_width(ui.available_width()),
+                        let id = ui.make_persistent_id("variable-initial");
+                        orange_ui_controls::text_field(
+                            ui,
+                            Surface::Dialog,
+                            id,
+                            &mut form.initial,
+                            t("empty-until-written"),
                         );
                     }
                     ui.end_row();
@@ -1334,7 +1348,14 @@ impl Editor {
                 ui.horizontal(|ui| {
                     let ready = !form.name.trim().is_empty();
                     declare = ui.add_enabled(ready, egui::Button::new(t("add"))).clicked();
-                    cancel = ui.button(t("cancel")).clicked();
+                    cancel = orange_ui_controls::button(
+                        ui,
+                        orange_ui_controls::Surface::Panel,
+                        orange_ui_controls::Action::Secondary,
+                        true,
+                        egui::Button::new(t("cancel")),
+                    )
+                    .clicked();
                 });
             });
         }
@@ -2121,20 +2142,22 @@ pub(super) fn text_fields(
             } else {
                 let mut value = secrets.values.get(field).cloned().unwrap_or_default();
                 let mut revealed = secrets.revealed.contains(field);
-                let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
                 let response = ui
                     .push_id(field, |ui| {
-                        orange_ui_controls::components::password(
+                        orange_ui_controls::fields::TextField {
+                            label: Some(&label),
+                            secret: Some(orange_ui_controls::fields::Secret {
+                                revealed: Some(&mut revealed),
+                                reveal_label: t("connection-secret-show"),
+                                hide_label: t("connection-secret-hide"),
+                            }),
+                            surface: Some(Surface::Dialog),
+                            ..Default::default()
+                        }
+                        .show(
                             ui,
-                            tokens,
+                            ui.make_persistent_id("secret"),
                             &mut value,
-                            &mut revealed,
-                            orange_ui_controls::components::PasswordLabels {
-                                field: &label,
-                                reveal: t("connection-secret-show"),
-                                hide: t("connection-secret-hide"),
-                            },
-                            None,
                         )
                     })
                     .inner;
@@ -2149,7 +2172,15 @@ pub(super) fn text_fields(
                 }
                 if reference.is_some() {
                     ui.weak(t("connection-credential-replace-hint"));
-                    if ui.button(t("connection-credential-keep")).clicked() {
+                    if orange_ui_controls::button(
+                        ui,
+                        orange_ui_controls::Surface::Panel,
+                        orange_ui_controls::Action::Secondary,
+                        true,
+                        egui::Button::new(t("connection-credential-keep")),
+                    )
+                    .clicked()
+                    {
                         secrets.values.remove(field);
                         secrets.revealed.remove(field);
                         changed = true;
@@ -2235,9 +2266,15 @@ fn section_heading(ui: &mut egui::Ui, title: &str, add: &str) -> bool {
     ui.horizontal(|ui| {
         ui.heading(title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.button(icons::text(icons::ADD))
-                .on_hover_text(add)
-                .clicked()
+            orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(icons::text(icons::ADD)),
+            )
+            .on_hover_text(add)
+            .clicked()
         })
         .inner
     })

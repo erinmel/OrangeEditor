@@ -241,12 +241,14 @@ fn button_face(
     icon: char,
     icon_color: Option<egui::Color32>,
     idle_fill: Option<egui::Color32>,
+    sense: egui::Sense,
 ) -> egui::Response {
-    orange_ui_controls::icon_button(
+    orange_ui_controls::icon_button_with_sense(
         ui,
         BUTTON_WIDTH,
         icon_color,
         idle_fill,
+        sense,
         |ui, rect, color| {
             paint_command(ui, rect, icon, color);
         },
@@ -295,15 +297,16 @@ fn tooltip(label: &str, shortcut: &str) -> String {
     }
 }
 
-pub(crate) fn toggle_button(
+pub(crate) fn toggle_button_with_sense(
     ui: &mut egui::Ui,
     icon: char,
     active: bool,
     label: &str,
     shortcut: &str,
+    sense: egui::Sense,
 ) -> egui::Response {
     let fill = active.then_some(ui.visuals().selection.bg_fill);
-    let response = button_face(ui, icon, None, fill);
+    let response = button_face(ui, icon, None, fill, sense);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     response.on_hover_text(tooltip(label, shortcut))
 }
@@ -316,9 +319,20 @@ pub(crate) fn button(
     what: &str,
     shortcut: &str,
 ) -> egui::Response {
+    button_with_sense(ui, enabled, icon, what, shortcut, egui::Sense::click())
+}
+
+pub(crate) fn button_with_sense(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    icon: char,
+    what: &str,
+    shortcut: &str,
+    sense: egui::Sense,
+) -> egui::Response {
     let tip = tooltip(what, shortcut);
     let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
-        button_face(ui, icon, None, None)
+        button_face(ui, icon, None, None, sense)
     });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, what));
     response
@@ -327,7 +341,12 @@ pub(crate) fn button(
 }
 
 /// The execution control keeps its state colors while sharing the toolbar layout.
-pub(crate) fn run_button(ui: &mut egui::Ui, enabled: bool, running: bool) -> egui::Response {
+pub(crate) fn run_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    running: bool,
+    sense: egui::Sense,
+) -> egui::Response {
     let (icon, label) = if running {
         (STOP, t("stop"))
     } else {
@@ -344,7 +363,7 @@ pub(crate) fn run_button(ui: &mut egui::Ui, enabled: bool, running: bool) -> egu
     };
     let fill = running.then_some(egui::Color32::from_rgb(180, 40, 57));
     let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
-        button_face(ui, icon, Some(color), fill)
+        button_face(ui, icon, Some(color), fill, sense)
     });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response

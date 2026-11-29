@@ -697,6 +697,17 @@ impl Editor {
     }
 }
 
+fn comment_submenu(ui: &mut egui::Ui, label: &str, show: impl FnOnce(&mut egui::Ui)) {
+    let trigger = orange_ui_controls::button(
+        ui,
+        orange_ui_controls::Surface::Panel,
+        orange_ui_controls::Action::Secondary,
+        true,
+        egui::Button::new(label),
+    );
+    overlay::show(ui, &trigger, trigger.id.with("submenu"), None, show);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1018,9 +1029,4 @@ mod tests {
             [comment]
         );
     }
-}
-
-fn comment_submenu(ui: &mut egui::Ui, label: &str, show: impl FnOnce(&mut egui::Ui)) {
-    let trigger = ui.button(label);
-    overlay::show(ui, &trigger, trigger.id.with("submenu"), None, show);
 }

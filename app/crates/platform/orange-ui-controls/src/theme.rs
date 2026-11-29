@@ -218,6 +218,17 @@ impl Theme {
         self.tip
     }
 
+    /// The palette colour of a semantic tone.
+    pub const fn tone(self, tone: Tone) -> Color32 {
+        match tone {
+            Tone::Neutral => self.text_muted,
+            Tone::Info => self.info,
+            Tone::Success => self.success(),
+            Tone::Warning => self.warning,
+            Tone::Danger => self.danger,
+        }
+    }
+
     /// Broadcast meter inks preserve the green, amber and red reading order
     /// across themes, including palettes with a non-green success accent.
     pub const fn meter_zone_inks(self) -> [Color32; 3] {
@@ -418,7 +429,7 @@ impl UiTokens {
         if let Some(tokens) = Self::installed(ui.ctx()) {
             return tokens;
         }
-        let existing = crate::Theme::of(ui);
+        let existing = crate::ControlColors::of(ui);
         let base = if ui.visuals().dark_mode {
             Theme::DARK
         } else {
@@ -736,6 +747,65 @@ impl Divider {
             ui.painter().vline(rect.center().x, rect.y_range(), stroke);
         }
         rect
+    }
+}
+
+/// The semantic tones shared by badges, notes, status dots and other feedback.
+/// Domain states such as [`crate::note::NoteTone`] and
+/// [`crate::service_status::Status`] map onto these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Tone {
+    Neutral,
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Danger,
+}
+
+impl Tone {
+    pub const ALL: [Self; 5] = [
+        Self::Neutral,
+        Self::Info,
+        Self::Success,
+        Self::Warning,
+        Self::Danger,
+    ];
+
+    /// The tone's colour in the installed palette.
+    pub fn ink(self, tokens: UiTokens) -> Color32 {
+        tokens.theme.tone(self)
+    }
+
+    /// The tone's colour moved just far enough to stay legible on `background`:
+    /// 4.5:1 for `text`, 3:1 for icons, dots and borders.
+    pub fn on(self, theme: Theme, background: Color32, text: bool) -> Color32 {
+        let minimum = if text { TEXT_CONTRAST } else { UI_CONTRAST };
+        ensure_contrast(theme.tone(self), background, minimum)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn every_palette_keeps_every_tone_legible_on_its_surfaces() {
+    for theme in [
+        Theme::LIGHT,
+        Theme::DARK,
+        Theme::MONOKAI,
+        Theme::SPRUCE,
+        Theme::PARCHMENT,
+        Theme::BUBBLEGUM,
+        Theme::MIDNIGHT_CONTRAST,
+        Theme::high_contrast_light(),
+        Theme::high_contrast_dark(),
+    ] {
+        for tone in Tone::ALL {
+            for background in [theme.bg_surface(), theme.surface_elevated] {
+                let fill = background.lerp_to_gamma(theme.tone(tone), 0.12);
+                assert!(contrast(tone.on(theme, fill, true), fill) >= TEXT_CONTRAST);
+                assert!(contrast(tone.on(theme, background, false), background) >= UI_CONTRAST);
+            }
+        }
     }
 }
 

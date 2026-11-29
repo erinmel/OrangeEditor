@@ -274,37 +274,14 @@ impl Editor {
         host: &mut Host,
         plugins: &mut dyn FnMut(&mut egui::Ui),
     ) -> bool {
-        let palette = orange_ui_controls::Theme::of(ui);
-        let footer_height = CONTROL_HEIGHT + SPACE_MEDIUM * 2.0;
-        let footer_y = content.bottom() - footer_height;
-        let compact = content.width() < 540.0;
-        let nav_width = (content.width() * 0.23).clamp(152.0, 195.0);
-        let strip_height = CONTROL_HEIGHT + SPACE_MEDIUM * 2.0;
-        let nav_rect = egui::Rect::from_min_max(
-            content.min,
-            if compact {
-                egui::pos2(content.right(), content.top() + strip_height)
-            } else {
-                egui::pos2(content.left() + nav_width, content.bottom())
-            },
-        );
-        ui.painter()
-            .rect_filled(nav_rect, self.corners.docks, palette.panel);
-        let mut header = settings_pane(
-            ui,
-            "settings-search-sidebar",
-            egui::Rect::from_min_max(
-                nav_rect.min + egui::Vec2::splat(SPACE_MEDIUM),
-                egui::pos2(
-                    if compact {
-                        nav_rect.center().x + 18.0
-                    } else {
-                        nav_rect.right() - SPACE_MEDIUM
-                    },
-                    nav_rect.top() + SPACE_MEDIUM + CONTROL_HEIGHT,
-                ),
-            ),
-        );
+        let orange_ui_controls::settings::ShellPanes {
+            layout,
+            search: mut header,
+            navigation: mut nav,
+            mut page,
+            footer,
+        } = orange_ui_controls::settings::Shell::default().show(ui, content, self.corners.docks);
+        let compact = layout.compact;
         let changed = self.settings_search_ui(&mut header);
 
         let previous = self.settings_tab;
@@ -338,44 +315,11 @@ impl Editor {
         }
         let matches = ranks.map(|rank| rank.is_some());
 
-        let navigation = if compact {
-            egui::Rect::from_min_max(
-                egui::pos2(nav_rect.center().x + 24.0, nav_rect.top() + SPACE_MEDIUM),
-                egui::pos2(
-                    nav_rect.right() - SPACE_MEDIUM,
-                    nav_rect.bottom() - SPACE_SMALL,
-                ),
-            )
-        } else {
-            egui::Rect::from_min_max(
-                nav_rect.min + egui::vec2(SPACE_MEDIUM, strip_height),
-                egui::pos2(nav_rect.right() - SPACE_MEDIUM, footer_y - SPACE_SMALL),
-            )
-        };
-        let mut nav = settings_pane(ui, "settings-navigation", navigation);
         self.settings_navigation(&mut nav, matches, compact, !query.is_empty());
         if previous != self.settings_tab || !matches.iter().any(|&found| found) {
             self.shortcut_edit = None;
         }
 
-        let mut page = settings_pane(
-            ui,
-            "settings-page",
-            egui::Rect::from_min_max(
-                if compact {
-                    egui::pos2(
-                        content.left() + SPACE_MEDIUM,
-                        nav_rect.bottom() + SPACE_MEDIUM,
-                    )
-                } else {
-                    egui::pos2(nav_rect.right() + SPACE_LARGE, content.top() + SPACE_MEDIUM)
-                },
-                egui::pos2(
-                    content.right() - SPACE_MEDIUM,
-                    if compact { footer_y } else { content.bottom() } - SPACE_MEDIUM,
-                ),
-            ),
-        );
         page.style_mut().spacing.scroll = dock::workspace_scroll();
         if matches.iter().any(|&found| found) {
             if self.settings_tab != Section::Shortcuts {
@@ -425,13 +369,10 @@ impl Editor {
         } else {
             page.label(egui::RichText::new(t("settings-empty")).strong());
         }
-        let left = content.left() + SPACE_MEDIUM;
-        let right = nav_rect.right() - SPACE_MEDIUM;
-        let area = egui::Rect::from_min_max(
-            egui::pos2(left, footer_y + SPACE_MEDIUM),
-            egui::pos2(right, content.bottom() - SPACE_MEDIUM),
-        );
-        let mut actions = settings_pane(ui, "settings-footer", area);
+        let Some(mut actions) = footer else {
+            return false;
+        };
+        let area = layout.footer.unwrap_or(actions.max_rect());
         ControlSize::Standard.apply(actions.spacing_mut());
         controls::button(
             &mut actions,
@@ -655,36 +596,36 @@ impl Editor {
         }
         if self.settings_tab == Section::Panels {
             ui.add_space(SPACE_LARGE);
-            settings_group(ui, t("settings-panels"), |ui| {
-                orange_ui_controls::navigation::settings_toggle(
+            orange_ui_controls::settings::group(ui, t("settings-panels"), |ui| {
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.dock.names,
                     t("dock-show-names"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.panels.nodes,
                     t("show-left-panel"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.panels.properties,
                     t("show-right-panel"),
                 );
             });
             ui.add_space(SPACE_LARGE);
-            settings_group(ui, t("tree-appearance"), |ui| {
-                orange_ui_controls::navigation::settings_toggle(
+            orange_ui_controls::settings::group(ui, t("tree-appearance"), |ui| {
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.tree_style.guides,
                     t("tree-guides"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.tree_style.arrows,
                     t("tree-arrows"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.tree_style.branch_background,
                     t("tree-background"),
@@ -695,28 +636,24 @@ impl Editor {
             self.toolbar_options(ui, true);
         }
         if self.settings_tab == Section::Panels {
-            settings_group(ui, t("status-visibility"), |ui| {
-                orange_ui_controls::navigation::settings_toggle(
+            orange_ui_controls::settings::group(ui, t("status-visibility"), |ui| {
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.bars.status,
                     t("status-show"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.bars.zoom,
                     t("zoom-controls"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.bars.graph_state,
                     t("graph-info"),
                 );
-                orange_ui_controls::navigation::settings_toggle(
-                    ui,
-                    &mut self.bars.cpu,
-                    t("status-cpu"),
-                );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(ui, &mut self.bars.cpu, t("status-cpu"));
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.bars.network,
                     t("status-network"),
@@ -725,7 +662,7 @@ impl Editor {
         }
         if self.settings_tab == Section::Canvas {
             ui.add_space(SPACE_LARGE);
-            settings_group(ui, t("settings-canvas"), |ui| {
+            orange_ui_controls::settings::group(ui, t("settings-canvas"), |ui| {
                 setting_row(ui, t("grid-type"), |ui, label| {
                     self.grid_type_choice(ui, label)
                 });
@@ -774,12 +711,8 @@ impl Editor {
                     }
                 });
                 ui.add_space(SPACE_SMALL);
-                orange_ui_controls::navigation::settings_toggle(
-                    ui,
-                    &mut self.canvas.snap,
-                    t("snap-grid"),
-                );
-                orange_ui_controls::navigation::settings_toggle(
+                orange_ui_controls::settings::switch_row(ui, &mut self.canvas.snap, t("snap-grid"));
+                orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.canvas.scroll_pans,
                     t("wheel-pans"),
@@ -790,7 +723,7 @@ impl Editor {
 
     fn corner_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let visuals = &ctx.style_of(ctx.theme()).visuals;
-        settings_group(ui, t("corner-radius"), |ui| {
+        orange_ui_controls::settings::group(ui, t("corner-radius"), |ui| {
             radius_slider(ui, t("radius-docks"), &mut self.corners.docks);
             for (radius, default, label) in [
                 (
@@ -847,8 +780,8 @@ impl Editor {
                         response.rect.max - egui::vec2(5.0, 30.0),
                     );
                     let painter = ui.painter_at(response.rect);
-                    let light = orange_ui_controls::Theme::from_visuals(&light.visuals);
-                    let dark = orange_ui_controls::Theme::from_visuals(&dark.visuals);
+                    let light = orange_ui_controls::ControlColors::from_visuals(&light.visuals);
+                    let dark = orange_ui_controls::ControlColors::from_visuals(&dark.visuals);
                     let (first, split) = match choice {
                         Light => (light, None),
                         Dark => (dark, None),
@@ -878,7 +811,7 @@ impl Editor {
             });
         });
         let previous = self.high_contrast;
-        orange_ui_controls::navigation::settings_toggle(
+        orange_ui_controls::settings::switch_row(
             ui,
             &mut self.high_contrast,
             t("appearance-high-contrast"),
@@ -996,47 +929,10 @@ fn radius_slider(ui: &mut egui::Ui, title: &str, value: &mut u8) -> bool {
     changed
 }
 
-fn settings_pane(ui: &mut egui::Ui, id: &str, rect: egui::Rect) -> egui::Ui {
-    let mut pane = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
-    pane.set_clip_rect(pane.clip_rect().intersect(rect));
-    pane
-}
-
-fn settings_group(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    ui.label(egui::RichText::new(title).size(14.0).strong());
-    ui.scope(contents);
-}
-
 fn setting_row(
     ui: &mut egui::Ui,
     title: &str,
     contents: impl FnOnce(&mut egui::Ui, &egui::Response),
 ) {
-    const LABEL_WIDTH: f32 = 124.0;
-    if ui.available_width() >= LABEL_WIDTH + SPACE_MEDIUM + CHOICE_WIDTH {
-        ui.horizontal_top(|ui| {
-            let label = ui
-                .allocate_ui_with_layout(
-                    egui::vec2(LABEL_WIDTH, CONTROL_HEIGHT),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_min_width(LABEL_WIDTH);
-                        ui.add(egui::Label::new(title).truncate())
-                    },
-                )
-                .inner;
-            let width = ui.available_width().min(CHOICE_WIDTH);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_max_width(width);
-                contents(ui, &label);
-            });
-        });
-    } else {
-        let label = ui.label(title);
-        let width = ui.available_width().min(CHOICE_WIDTH);
-        ui.scope(|ui| {
-            ui.set_max_width(width);
-            contents(ui, &label);
-        });
-    }
+    orange_ui_controls::settings::row(ui, title, CHOICE_WIDTH, contents);
 }

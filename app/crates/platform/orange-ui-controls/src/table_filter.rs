@@ -76,15 +76,16 @@ impl ColumnFilter {
     }
 }
 
-/// Determines which conditions are valid and how their operands are parsed.
+/// The kind of value a table column holds. It decides which filter conditions are
+/// valid and how their operands are parsed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FilterKind {
+pub enum ColumnKind {
     Text,
     Number,
     Duration,
 }
 
-impl FilterKind {
+impl ColumnKind {
     pub const fn conditions(self) -> &'static [Condition] {
         match self {
             Self::Text => &[
@@ -181,7 +182,7 @@ impl<K: Clone + Ord> ColumnFilterDraft<K> {
         }
     }
 
-    pub fn apply(&self, kind: FilterKind) -> Result<AppliedColumnFilter<K>, FilterError> {
+    pub fn apply(&self, kind: ColumnKind) -> Result<AppliedColumnFilter<K>, FilterError> {
         if !kind.conditions().contains(&self.condition) {
             return Err(FilterError::UnsupportedCondition);
         }
@@ -190,7 +191,7 @@ impl<K: Clone + Ord> ColumnFilterDraft<K> {
         let rule = match self.condition {
             Condition::Any => FilterRule::Any,
             _ if first.is_empty() => return Err(FilterError::MissingFirst),
-            condition if kind == FilterKind::Text => {
+            condition if kind == ColumnKind::Text => {
                 FilterRule::Text(condition, first.to_lowercase())
             }
             condition => {
@@ -337,18 +338,18 @@ fn invalid_filter_drafts_leave_applied_state_unchanged() {
         last: "2:00".into(),
         excluded: BTreeSet::from([72]),
     };
-    let applied = draft.apply(FilterKind::Duration).unwrap();
+    let applied = draft.apply(ColumnKind::Duration).unwrap();
     assert!(applied.matches_number(&61, 61.0));
     assert!(!applied.matches_number(&72, 72.0));
     assert!(!applied.matches_number(&42, 42.0));
     draft.last = "0:30".into();
     assert!(matches!(
-        draft.apply(FilterKind::Duration),
+        draft.apply(ColumnKind::Duration),
         Err(FilterError::ReversedBounds)
     ));
     draft.last = "1:60".into();
     assert!(matches!(
-        draft.apply(FilterKind::Duration),
+        draft.apply(ColumnKind::Duration),
         Err(FilterError::InvalidLast)
     ));
     assert_eq!(applied.draft().last, "2:00");
@@ -361,7 +362,7 @@ fn distinct_keys_exclude_equal_values_across_order_and_labels() {
         excluded: BTreeSet::from([61_u16]),
         ..ColumnFilterDraft::default()
     };
-    let filter = draft.apply(FilterKind::Duration).unwrap();
+    let filter = draft.apply(ColumnKind::Duration).unwrap();
     let mut rows = [(61_u16, "1:01"), (72, "1:12"), (61, "00:01:01")];
     rows.reverse();
     let retained: Vec<_> = rows

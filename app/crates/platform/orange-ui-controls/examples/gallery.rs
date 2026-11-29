@@ -12,18 +12,25 @@ mod desktop_media;
 mod files;
 #[path = "gallery/media.rs"]
 mod media;
+#[path = "gallery/pages.rs"]
+mod pages;
 #[path = "gallery/playback.rs"]
 mod playback;
+#[path = "gallery/profiles.rs"]
+mod profiles;
 #[path = "gallery/recording.rs"]
 mod recording;
 #[cfg(test)]
 #[path = "gallery/tests.rs"]
 mod tests;
+#[path = "gallery/tree_examples.rs"]
+mod tree_examples;
 #[path = "gallery/workspace.rs"]
 mod workspace;
 
 use catalog::{ENTRIES, Fixture, State};
 use eframe::egui::{self, Frame, Ui};
+use orange_ui_controls::catalogue::CatalogueState;
 use orange_ui_controls::{
     BorderPolicy, Density, SurfaceLayer, ThemeMode, UiTokens, components, theme::Theme,
 };
@@ -64,100 +71,33 @@ impl PreviewHeight {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Section {
-    Appearance,
-    Actions,
-    Inputs,
-    Selection,
-    Data,
-    Workspace,
-    Media,
-}
-
-impl Section {
-    const ALL: [Self; 7] = [
-        Self::Appearance,
-        Self::Actions,
-        Self::Inputs,
-        Self::Selection,
-        Self::Data,
-        Self::Workspace,
-        Self::Media,
-    ];
-
-    fn names(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Appearance => ("Appearance", "Appearance & layout foundations"),
-            Self::Actions => ("Buttons & menus", "Buttons, menus & status"),
-            Self::Inputs => ("Inputs & pickers", "Inputs, pickers & notes"),
-            Self::Selection => ("Selection", "Selection, sliders & navigation"),
-            Self::Data => ("Date & tables", "Date, time & data tables"),
-            Self::Workspace => ("Workspace", "Workspace and catalogue"),
-            Self::Media => ("Media", "Audio, video & camera media"),
-        }
-    }
-
-    fn contains(self, entry: catalog::Entry) -> bool {
-        use catalog::Widget;
-        self == match entry.widget {
-            Widget::Card => Self::Appearance,
-            Widget::Buttons | Widget::Menu(_) => Self::Actions,
-            Widget::Text | Widget::Color | Widget::Note(_) | Widget::Password => Self::Inputs,
-            Widget::Sliders | Widget::Choices | Widget::Pill => Self::Selection,
-            Widget::Modal => Self::Data,
-        }
-    }
-
-    fn demos(self) -> &'static [(&'static str, advanced::Demo)] {
-        use advanced::Demo;
-        match self {
-            Self::Actions => &[
-                (
-                    "Menus searchable dropdowns typeahead multiselect toolbar",
-                    Demo::Menus,
-                ),
-                ("Feedback notices progress status loading", Demo::Feedback),
-                ("Service connections status Twitch YouTube", Demo::Services),
-            ],
-            Self::Selection => &[
-                (
-                    "Selection controls checkboxes radio switches tabs tonal pill bordered underline enclosed",
-                    Demo::Selection,
-                ),
-                ("Pagination and steps", Demo::Navigation),
-            ],
-            Self::Data => &[
-                ("Time clock timer interval", Demo::DateTime),
-                ("Calendar date range year month", Demo::Calendar),
-                ("Dialogs confirmation form settings", Demo::Dialogs),
-                ("Sortable track table filters", Demo::SortableTable),
-            ],
-            Self::Appearance | Self::Inputs | Self::Workspace | Self::Media => &[],
-        }
-    }
-}
-
 struct Gallery {
     fixtures: Vec<[Fixture; 2]>,
     entry_heights: Vec<PreviewHeight>,
-    audio_height: PreviewHeight,
-    folder_height: PreviewHeight,
-    player_height: PreviewHeight,
-    media_heights: [PreviewHeight; 3],
     media: media::Media,
-    demo_heights: [PreviewHeight; Section::ALL.len()],
-    catalogue: orange_ui_controls::catalogue::CatalogueState,
+    /// The sidebar search; its navigation drives the tree and previews the current match.
+    search: CatalogueState,
+    /// The page at the top of the view, by index into [`pages::PAGES`].
+    page: usize,
+    /// A page to bring to the top of the view on the next frame.
+    scroll_to: Option<usize>,
+    /// Frames spent bringing `scroll_to` to the top.
+    scroll_frames: u8,
+    /// Whether the tree should scroll its selected row into view.
+    reveal_in_tree: bool,
+    page_heights: Vec<PreviewHeight>,
+    /// Where each page started in the scrolled content last frame.
+    page_offsets: Vec<Option<f32>>,
+    catalogue: CatalogueState,
     catalogue_mode: u8,
     catalogue_arrows: bool,
     catalogue_guides: bool,
+    catalogue_branch_background: bool,
     selected_command: Option<&'static str>,
     palette: usize,
     density: Density,
-    filter: String,
     alphabetical: bool,
     audio: audio::Preview,
-    section: Option<Section>,
     outlines: Option<BorderPolicy>,
     easing: orange_ui_controls::Easing,
     animate: bool,
@@ -171,7 +111,8 @@ struct Gallery {
 
 /// With `ORANGE_GALLERY_SHOT=<file.bmp>` the gallery saves one picture of its window once
 /// it has settled, then closes, so the controls can be checked without someone watching.
-/// `ORANGE_GALLERY_SIZE=<width>x<height>` sets the window size for it.
+/// `ORANGE_GALLERY_SIZE=<width>x<height>` sets the window size for it, and
+/// `ORANGE_GALLERY_PAGE=<page id>` opens a page from `pages::PAGES` first.
 struct Shot {
     path: String,
     frames: u32,
@@ -237,23 +178,26 @@ impl Default for Gallery {
                 .map(|_| std::array::from_fn(|_| Fixture::sample()))
                 .collect(),
             entry_heights: vec![PreviewHeight::default(); ENTRIES.len()],
-            audio_height: PreviewHeight::default(),
-            folder_height: PreviewHeight::default(),
-            player_height: PreviewHeight::default(),
-            media_heights: Default::default(),
             media: media::Media::new(),
-            demo_heights: [PreviewHeight::default(); Section::ALL.len()],
-            catalogue: Default::default(),
+            search: CatalogueState::default(),
+            page: std::env::var("ORANGE_GALLERY_PAGE").map_or(0, |id| pages::index_of(&id)),
+            scroll_to: std::env::var("ORANGE_GALLERY_PAGE")
+                .ok()
+                .map(|id| pages::index_of(&id)),
+            reveal_in_tree: true,
+            scroll_frames: 0,
+            page_heights: vec![PreviewHeight::default(); pages::PAGES.len()],
+            page_offsets: vec![None; pages::PAGES.len()],
+            catalogue: CatalogueState::default(),
             catalogue_mode: 2,
             catalogue_arrows: true,
             catalogue_guides: true,
+            catalogue_branch_background: true,
             selected_command: None,
             palette: 0,
             density: Density::Compact,
-            filter: String::new(),
             alphabetical: false,
             audio: audio::Preview::default(),
-            section: None,
             outlines: None,
             easing: Default::default(),
             animate: true,
@@ -300,24 +244,16 @@ impl Gallery {
                         .outer_margin(tokens.density.spacing().xs)
                         .inner_margin(tokens.density.spacing().md),
                 )
-                .show(ui, |ui| self.toolbar(ui, tokens));
+                .show(ui, |ui| self.header(ui, tokens));
             self.media.update(ui.ctx());
-            egui::ScrollArea::vertical()
-                .id_salt(("gallery-content", self.section, self.filter.is_empty()))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    Frame::new()
-                        .fill(tokens.theme.layer(SurfaceLayer::Base))
-                        .inner_margin(tokens.density.spacing().lg)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            self.sections(ui, tokens);
-                        });
-                });
+            let content = ui
+                .available_rect_before_wrap()
+                .shrink(tokens.density.spacing().xs);
+            ui.allocate_rect(content, egui::Sense::hover());
+            self.shell(ui, tokens, content);
             if let Some(seconds) = self.patterns.take_timestamp() {
                 self.files.seek_to(seconds);
-                self.filter.clear();
-                self.section = Some(Section::Media);
+                self.open(pages::index_of("player"));
                 ui.ctx().request_repaint();
             }
             self.media.fullscreen_video(ui);
@@ -326,23 +262,11 @@ impl Gallery {
         });
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, tokens: UiTokens) {
+    fn header(&mut self, ui: &mut Ui, tokens: UiTokens) {
         use orange_ui_controls::{Action, Surface, button, overlay};
 
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new("Component gallery").size(18.0).strong());
-            let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
-            let focus = ui.input_mut(|input| input.consume_shortcut(&shortcut));
-            let search = advanced::search_field(
-                ui,
-                "component-search",
-                &mut self.filter,
-                "Find a component",
-                150.0,
-            );
-            if focus {
-                search.request_focus();
-            }
             let appearance = button(
                 ui,
                 Surface::Panel,
@@ -355,76 +279,295 @@ impl Gallery {
                 &appearance,
                 appearance.id.with("appearance-options"),
                 None,
-                |ui| {
-                    self.appearance_options(ui, tokens);
-                },
+                |ui| self.appearance_options(ui, tokens),
             );
         });
-        ui.horizontal(|ui| {
-            if ui.available_width() >= 900.0 {
-                for section in std::iter::once(None).chain(Section::ALL.into_iter().map(Some)) {
-                    let label = section.map_or("All components", |section| section.names().0);
-                    if button(
-                        ui,
-                        Surface::Panel,
-                        Action::Toggle(self.section == section && self.filter.is_empty()),
-                        true,
-                        egui::Button::new(label),
-                    )
-                    .clicked()
-                    {
-                        self.section = section;
-                        self.filter.clear();
+    }
+
+    /// Jumps to a page in the full view and returns to browsing.
+    fn open(&mut self, page: usize) {
+        self.page = page;
+        self.scroll_to = Some(page);
+        self.scroll_frames = 0;
+        self.search.clear_search();
+    }
+
+    fn shell(&mut self, ui: &mut Ui, tokens: UiTokens, content: egui::Rect) {
+        use orange_ui_controls::settings::{Shell, ShellPanes};
+        use orange_ui_controls::tree::TreeView;
+
+        const SEARCH: &str = "component-search";
+        let ShellPanes {
+            layout,
+            search: mut header,
+            mut navigation,
+            mut page,
+            ..
+        } = Shell {
+            footer: false,
+            sidebar_fraction: 0.26,
+            sidebar_min: 180.0,
+            sidebar_max: 250.0,
+            ..Shell::default()
+        }
+        .show(ui, content, tokens.theme.radii().radius_lg);
+
+        // The search behaves like a menu: typing filters the tree and the pages,
+        // Up and Down preview a match, Enter jumps to it and Escape clears.
+        let search_id = header.make_persistent_id(SEARCH);
+        let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::K);
+        if header.input_mut(|input| input.consume_shortcut(&shortcut)) {
+            header.memory_mut(|memory| memory.request_focus(search_id));
+        }
+        if self.search.is_searching()
+            && header.memory(|memory| memory.has_focus(search_id))
+            && header.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.search.clear_search();
+            self.scroll_to = Some(self.page);
+        }
+        let input = self.search.search_input(&mut header, search_id);
+        let width = header.available_width();
+        let field = advanced::search_field(
+            &mut header,
+            SEARCH,
+            self.search.query_mut(),
+            "Find a component  (Ctrl+K)",
+            width,
+        );
+        let nodes = pages::tree(self.alphabetical);
+        let query = self.search.query().trim().to_owned();
+        let searching = !query.is_empty();
+        let shown: Vec<usize> = TreeView::matching_keys(&nodes, &query)
+            .into_iter()
+            .filter_map(|node| match node {
+                pages::Node::Page(index) => Some(index),
+                pages::Node::Section(_) => None,
+            })
+            .collect();
+        let search = self.search.update(input, &field, shown.len());
+        if searching && let Some(current) = (0..shown.len()).find(|&i| search.is_current(i)) {
+            if search.reveal(current) {
+                self.scroll_to = Some(shown[current]);
+                self.scroll_frames = 0;
+            }
+            self.page = shown[current];
+        }
+
+        let mut opened = None;
+        if layout.compact {
+            let options: Vec<_> = shown
+                .iter()
+                .map(|&index| (index, pages::PAGES[index].title))
+                .collect();
+            let mut chosen = self.page;
+            orange_ui_controls::select(
+                &mut navigation,
+                orange_ui_controls::Surface::Panel,
+                egui::Id::unique("gallery-page-select"),
+                &mut chosen,
+                pages::PAGES[self.page].title,
+                &options,
+            );
+            if chosen != self.page {
+                opened = Some(chosen);
+            }
+        } else {
+            let reveal = std::mem::take(&mut self.reveal_in_tree);
+            let selected = self.page;
+            egui::ScrollArea::vertical()
+                .id_salt("gallery-navigation")
+                .auto_shrink([false, false])
+                .show(&mut navigation, |ui| {
+                    if shown.is_empty() {
+                        ui.weak("No matching components");
+                        return;
                     }
-                }
-            } else {
-                let label = if self.filter.trim().is_empty() {
-                    self.section
-                        .map_or("All components", |section| section.names().0)
-                } else {
-                    "Search results"
-                };
-                let section_menu = button(
-                    ui,
-                    Surface::Panel,
-                    Action::Secondary,
-                    true,
-                    egui::Button::new(label),
-                )
-                .accessible_name(format!("Gallery section: {label}"));
-                overlay::show(
-                    ui,
-                    &section_menu,
-                    section_menu.id.with("sections"),
-                    None,
-                    |ui| {
-                        for section in
-                            std::iter::once(None).chain(Section::ALL.into_iter().map(Some))
-                        {
-                            let label =
-                                section.map_or("All components", |section| section.names().0);
-                            if ui
-                                .selectable_label(
-                                    self.section == section && self.filter.is_empty(),
-                                    label,
-                                )
-                                .clicked()
-                            {
-                                self.section = section;
-                                self.filter.clear();
-                                overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+                    let response = TreeView {
+                        surface: orange_ui_controls::Surface::Panel,
+                        ..TreeView::new("gallery-pages")
+                    }
+                    .show_with(
+                        ui,
+                        &nodes,
+                        Some(pages::Node::Page(selected)),
+                        &query,
+                        &search,
+                        |ui, row| {
+                            let leaf = orange_ui_controls::tree::label_leaf(
+                                ui,
+                                row.surface,
+                                row.height,
+                                row.node.label,
+                                row.current,
+                            );
+                            if reveal && row.node.key == pages::Node::Page(selected) {
+                                leaf.scroll_to_me(None);
                             }
-                        }
-                    },
-                );
+                            leaf
+                        },
+                    );
+                    if let Some(pages::Node::Page(index)) = response.activated {
+                        opened = Some(index);
+                    }
+                });
+        }
+        if let Some(index) = opened {
+            self.open(index);
+        }
+
+        // A jump sets the scroll offset from where the page started last frame. It
+        // repeats for a few frames because earlier pages may still settle their heights.
+        let scroll_to = self.scroll_to;
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt(("gallery-content", searching))
+            .auto_shrink([false, false]);
+        if let Some(offset) = scroll_to.and_then(|index| self.page_offsets[index]) {
+            area = area.vertical_scroll_offset(offset);
+        }
+        let mut in_view = None;
+        let mut equalizer_shown = false;
+        let equalizer = pages::index_of("equalizer");
+        area.show(&mut page, |ui| {
+            ui.set_width(ui.available_width());
+            let origin = ui.min_rect().top();
+            let top = ui.clip_rect().top() + 48.0;
+            if shown.is_empty() {
+                ui.weak("No matching components");
+            }
+            for (position, &index) in shown.iter().enumerate() {
+                if position > 0 {
+                    ui.add_space(tokens.density.spacing().xl);
+                }
+                let start = ui.cursor().top();
+                self.page_offsets[index] = Some(start - origin);
+                let visible = ui
+                    .push_id(("page", index), |ui| self.show_page(ui, tokens, index))
+                    .inner;
+                if start <= top || in_view.is_none() {
+                    in_view = Some(index);
+                }
+                equalizer_shown |= index == equalizer && visible;
             }
         });
+        if scroll_to.is_some() {
+            self.scroll_frames += 1;
+            if self.scroll_frames >= 3 {
+                self.scroll_to = None;
+                self.scroll_frames = 0;
+            } else {
+                page.ctx().request_repaint();
+            }
+        }
+        if !equalizer_shown {
+            self.audio.suspend_preview();
+        }
+        // Scroll-spy: while browsing, the tree follows the page at the top of the view.
+        if !searching
+            && scroll_to.is_none()
+            && let Some(index) = in_view
+            && index != self.page
+        {
+            self.page = index;
+            self.reveal_in_tree = true;
+        }
+    }
+
+    /// Draws one page and returns whether its body was drawn.
+    fn show_page(&mut self, ui: &mut Ui, tokens: UiTokens, index: usize) -> bool {
+        let page = pages::PAGES[index];
+        ui.weak(page.section.title());
+        ui.label(egui::RichText::new(page.title).size(20.0).strong());
+        ui.label(page.summary);
+        ui.add_space(tokens.density.spacing().md);
+        let mut heights = std::mem::take(&mut self.page_heights);
+        let visible = heights[index].show(ui, tokens, |ui| self.page_body(ui, tokens, index));
+        self.page_heights = heights;
+        visible
+    }
+
+    fn page_body(&mut self, ui: &mut Ui, tokens: UiTokens, index: usize) {
+        use pages::Part;
+
+        let page = pages::PAGES[index];
+        let entries: Vec<_> = page
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Entry(id) => ENTRIES.iter().position(|entry| entry.id == *id),
+                _ => None,
+            })
+            .collect();
+        card_grid(ui, entries.len(), 300.0, 2, |ui, i| {
+            self.entry(ui, tokens, entries[i]);
+        });
+        let demos: Vec<_> = page
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Demo(demo) => Some(*demo),
+                _ => None,
+            })
+            .collect();
+        if !demos.is_empty() {
+            self.patterns.show(ui, tokens, &demos);
+        }
+        let tiles: Vec<_> = page
+            .parts
+            .iter()
+            .copied()
+            .filter(|part| part.is_tile())
+            .collect();
+        card_grid(ui, tiles.len(), 295.0, 2, |ui, i| {
+            ui.push_id(tiles[i], |ui| {
+                components::card(ui, tokens, |ui| self.part(ui, tokens, tiles[i]));
+            });
+        });
+        for &part in page.parts {
+            if !part.is_tile() && !matches!(part, Part::Entry(_) | Part::Demo(_)) {
+                ui.push_id(part, |ui| self.part(ui, tokens, part));
+            }
+        }
+    }
+
+    fn part(&mut self, ui: &mut Ui, tokens: UiTokens, part: pages::Part) {
+        use pages::Part;
+
+        match part {
+            Part::Entry(_) | Part::Demo(_) => {}
+            Part::Palettes => {
+                self.palette_tiles(ui, tokens, 5);
+            }
+            Part::Motion => components::card(ui, tokens, |ui| self.motion(ui, tokens)).inner,
+            Part::Scrollbars => self.scrollbars(ui, tokens),
+            Part::FilePicker => self.files.picker(ui, tokens),
+            Part::FolderTree => self.files.folder(ui, tokens),
+            Part::Equalizer => {
+                components::card(ui, tokens, |ui| self.audio.show(ui, tokens));
+            }
+            Part::Player => {
+                components::card(ui, tokens, |ui| self.files.show(ui, tokens));
+            }
+            Part::Recorder => self.media.recorder(ui, tokens),
+            Part::Video => self.media.video(ui, tokens),
+            Part::Camera => self.media.camera(ui),
+            Part::Toolbar => workspace::show(ui, tokens),
+            Part::Catalogue => {
+                components::card(ui, tokens, |ui| self.catalogue_example(ui, tokens));
+            }
+        }
     }
 
     fn appearance_options(&mut self, ui: &mut Ui, tokens: UiTokens) {
         let width = (ui.ctx().content_rect().width() - 32.0).clamp(120.0, 254.0);
         ui.set_width(width);
-        ui.checkbox(&mut self.alphabetical, "Sort A-Z");
+        orange_ui_controls::checkbox(
+            ui,
+            orange_ui_controls::Surface::Dialog,
+            orange_ui_controls::CheckStyle::Simple,
+            &mut self.alphabetical,
+            "Sort pages A-Z",
+        );
         let density = ui.strong("Density");
         if orange_ui_controls::pill_segmented(
             ui,
@@ -481,149 +624,9 @@ impl Gallery {
         });
     }
 
-    fn sections(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        let query = self.filter.to_lowercase();
-        let matches = |label: &str| {
-            let label = label.to_lowercase();
-            query.split_whitespace().all(|term| label.contains(term))
-        };
-        let mut found = false;
-        let section_filter = self.section.filter(|_| query.trim().is_empty());
-        if section_filter.is_some_and(|section| section != Section::Media) {
-            self.audio.suspend_preview();
-        }
-        for (group, section) in Section::ALL.into_iter().enumerate() {
-            if section_filter.is_some_and(|selected| section != selected) {
-                continue;
-            }
-            let whole = matches(section.names().1);
-            let mut entries: Vec<_> = ENTRIES
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| section.contains(**entry) && (whole || matches(entry.title)))
-                .map(|(index, _)| index)
-                .collect();
-            let mut demos: Vec<_> = section
-                .demos()
-                .iter()
-                .filter(|(label, _)| whole || matches(label))
-                .copied()
-                .collect();
-            if self.alphabetical {
-                entries.sort_by_key(|&index| ENTRIES[index].title);
-                demos.sort_by_key(|&(label, _)| label);
-            }
-            let palettes = section == Section::Appearance
-                && (whole || matches("Theme palettes density scrollbars responsive grid"));
-            let file_picker = section == Section::Inputs
-                && (whole
-                    || matches("File and folder selection multiple browse drop zone path picker"));
-            let folder_tree = section == Section::Inputs
-                && (whole || matches("Project folder tree file browser"));
-            let audio = section == Section::Media
-                && (whole || matches("Parametric EQ FFT analyzer stereo peak RMS meters"));
-            let workspace = section == Section::Workspace
-                && (whole
-                    || matches("Workspace toolbar drag and drop reorder catalogue tree search"));
-            let player = section == Section::Media
-                && (whole || matches("Audio player waveform WAV sample detail scrubber"));
-            let media = [
-                matches("Audio recorder input dBFS record microphone"),
-                matches("Video player playback fullscreen"),
-                matches("Camera preview mirror snapshot"),
-            ]
-            .map(|matched| section == Section::Media && (whole || matched));
-            if !audio && section == Section::Media {
-                self.audio.suspend_preview();
-            }
-            if entries.is_empty()
-                && demos.is_empty()
-                && !(palettes
-                    || file_picker
-                    || folder_tree
-                    || audio
-                    || player
-                    || workspace
-                    || media.contains(&true))
-            {
-                continue;
-            }
-            if found {
-                ui.add_space(tokens.density.spacing().lg);
-            }
-            found = true;
-            ui.push_id(section, |ui| {
-                ui.label(egui::RichText::new(section.names().1).size(17.0).strong());
-                if palettes {
-                    self.appearance(ui, tokens);
-                }
-                card_grid(ui, entries.len(), 300.0, 2, |ui, i| {
-                    self.entry(ui, tokens, entries[i])
-                });
-                if !demos.is_empty() {
-                    ui.push_id(&query, |ui| {
-                        self.demo_heights[group].show(ui, tokens, |ui| {
-                            let demos: Vec<_> = demos.iter().map(|&(_, demo)| demo).collect();
-                            self.patterns.show(ui, tokens, &demos);
-                        })
-                    });
-                }
-                if workspace {
-                    workspace::show(ui, tokens);
-                    components::card(ui, tokens, |ui| self.catalogue_example(ui, tokens));
-                }
-                if file_picker || folder_tree {
-                    self.folder_height.show(ui, tokens, |ui| {
-                        let count = usize::from(file_picker) + usize::from(folder_tree);
-                        card_grid(ui, count, 295.0, 2, |ui, index| {
-                            components::card(ui, tokens, |ui| {
-                                if file_picker && index == 0 {
-                                    self.files.picker(ui, tokens);
-                                } else {
-                                    self.files.folder(ui, tokens);
-                                }
-                            });
-                        });
-                    });
-                }
-                if audio
-                    && !self.audio_height.show(ui, tokens, |ui| {
-                        components::card(ui, tokens, |ui| self.audio.show(ui, tokens));
-                    })
-                {
-                    self.audio.suspend_preview();
-                }
-                if player {
-                    self.player_height.show(ui, tokens, |ui| {
-                        components::card(ui, tokens, |ui| self.files.show(ui, tokens));
-                    });
-                }
-                let visible: Vec<_> = media
-                    .into_iter()
-                    .enumerate()
-                    .filter_map(|(index, show)| show.then_some(index))
-                    .collect();
-                card_grid(ui, visible.len(), 295.0, 2, |ui, item| {
-                    let index = visible[item];
-                    ui.push_id(("media", index), |ui| {
-                        self.media_heights[index].show(ui, tokens, |ui| {
-                            components::card(ui, tokens, |ui| match index {
-                                0 => self.media.recorder(ui, tokens),
-                                1 => self.media.video(ui, tokens),
-                                _ => self.media.camera(ui),
-                            });
-                        });
-                    });
-                });
-            });
-        }
-        if !found {
-            ui.weak("No matching components");
-        }
-    }
-
     fn catalogue_example(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        use orange_ui_controls::{CheckStyle, Surface, TreeStyle, catalogue, checkbox, layout};
+        use orange_ui_controls::tree::{TreeNode, TreeView};
+        use orange_ui_controls::{CheckStyle, Surface, TreeStyle, catalogue, checkbox, tree};
 
         const SEARCH: &str = "workspace-catalogue";
         const GROUPS: [(&str, &str, &[&str]); 4] = [
@@ -641,16 +644,15 @@ impl Gallery {
             &mut self.catalogue_mode,
             &[(0, "Tree"), (1, "A–Z"), (2, "Search")],
         );
-        if self.catalogue_mode != 1 {
-            ui.horizontal_wrapped(|ui| {
-                for (value, label) in [
-                    (&mut self.catalogue_arrows, "Disclosure arrows"),
-                    (&mut self.catalogue_guides, "Vertical guides"),
-                ] {
-                    checkbox(ui, Surface::Card, CheckStyle::Simple, value, label);
-                }
-            });
-        }
+        ui.horizontal_wrapped(|ui| {
+            for (value, label) in [
+                (&mut self.catalogue_arrows, "Disclosure arrows"),
+                (&mut self.catalogue_guides, "Vertical guides"),
+                (&mut self.catalogue_branch_background, "Branch background"),
+            ] {
+                checkbox(ui, Surface::Card, CheckStyle::Simple, value, label);
+            }
+        });
         let field = (self.catalogue_mode == 2).then(|| {
             let search_id = ui.make_persistent_id(SEARCH);
             if mode.changed() {
@@ -669,117 +671,106 @@ impl Gallery {
         if field.is_none() {
             self.catalogue.clear_search();
         }
-        let query = self.catalogue.query().trim().to_lowercase();
-        let searching = !query.is_empty();
-        let matches = |title: &str| title.to_lowercase().contains(&query);
-        let rows: Vec<_> = GROUPS
-            .iter()
-            .filter_map(|&(group, subgroup, titles)| {
-                let titles: Vec<_> = titles
-                    .iter()
-                    .copied()
-                    .filter(|title| matches(group) || matches(subgroup) || matches(title))
-                    .collect();
-                (!titles.is_empty()).then_some((group, subgroup, titles))
-            })
-            .collect();
-        let visible_count = rows.iter().map(|(_, _, titles)| titles.len()).sum();
+        let group_of = |title: &str| {
+            GROUPS
+                .iter()
+                .find(|(_, _, titles)| titles.contains(&title))
+                .map_or("", |(group, _, _)| *group)
+        };
+        let nodes: Vec<TreeNode<'static, &'static str>> = if self.catalogue_mode == 1 {
+            let mut titles: Vec<_> = GROUPS
+                .iter()
+                .flat_map(|(_, _, titles)| titles.iter().copied())
+                .collect();
+            titles.sort_unstable();
+            titles
+                .into_iter()
+                .map(|title| TreeNode::leaf(title, title))
+                .collect()
+        } else {
+            GROUPS
+                .chunk_by(|a, b| a.0 == b.0)
+                .map(|rows| {
+                    TreeNode::branch(
+                        rows[0].0,
+                        rows[0].0,
+                        rows.iter()
+                            .map(|&(_, subgroup, titles)| {
+                                TreeNode::branch(
+                                    subgroup,
+                                    subgroup,
+                                    titles
+                                        .iter()
+                                        .map(|&title| TreeNode::leaf(title, title))
+                                        .collect(),
+                                )
+                            })
+                            .collect(),
+                    )
+                })
+                .collect()
+        };
+        let query = self.catalogue.query().trim().to_owned();
+        let count = TreeView::match_count(&nodes, &query);
         let navigation = field
             .map_or_else(catalogue::SearchNavigation::default, |(input, field)| {
-                self.catalogue.update(input, &field, visible_count)
+                self.catalogue.update(input, &field, count)
             });
-        if visible_count == 0 {
+        if count == 0 {
             ui.weak("No matching commands");
         }
-        let mut index = 0;
-        let mut draw_row = |ui: &mut Ui, title: &'static str, glyph: advanced::Glyph| {
-            let current = navigation.is_current(index) || self.selected_command == Some(title);
-            let row = catalogue::result_row(
-                ui,
-                Surface::Card,
-                tokens.density.row_height(),
-                title,
-                current,
-                egui::Sense::click(),
-            );
-            let start = row.rect.left_center() + egui::vec2(tokens.density.spacing().md, 0.0);
-            glyph.draw(
-                ui,
-                egui::Rect::from_center_size(start + egui::vec2(8.0, 0.0), egui::Vec2::splat(16.0)),
-                tokens.theme.text_muted,
-            );
-            ui.painter_at(row.rect).text(
-                start + egui::vec2(24.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                title,
-                egui::TextStyle::Body.resolve(ui.style()),
-                tokens.theme.text,
-            );
-            if navigation.reveal(index) {
-                row.scroll_to_me(None);
-            }
-            if row.clicked() || navigation.activate(index) {
-                self.selected_command = Some(title);
-            }
-            index += 1;
+        let view = TreeView {
+            surface: Surface::Card,
+            style: TreeStyle {
+                guides: self.catalogue_guides,
+                arrows: self.catalogue_arrows,
+                branch_background: self.catalogue_branch_background,
+            },
+            ..TreeView::new("command-catalogue")
         };
-        if self.catalogue_mode == 1 {
-            let mut commands: Vec<_> = rows
-                .iter()
-                .flat_map(|(group, _, titles)| {
-                    titles.iter().map(|&title| (title, catalogue_glyph(group)))
-                })
-                .collect();
-            commands.sort_unstable_by_key(|&(title, _)| title);
-            for (title, glyph) in commands {
-                draw_row(ui, title, glyph);
-            }
-            return;
-        }
-        let tree = TreeStyle {
-            guides: self.catalogue_guides,
-            arrows: self.catalogue_arrows,
-            branch_background: true,
-        };
-        for group_rows in rows.chunk_by(|a, b| a.0 == b.0) {
-            let group = group_rows[0].0;
-            layout::island(tokens, tokens.theme.radii().radius_lg)
-                .fill(tokens.theme.nested_surface(1))
-                .stroke(egui::Stroke::new(1.0, tokens.theme.border_subtle().color))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    catalogue::branch(
-                        ui,
-                        Surface::Card,
-                        group,
-                        group,
-                        true,
-                        searching,
-                        tree,
-                        |ui| {
-                            for &(_, subgroup, ref titles) in group_rows {
-                                catalogue::branch(
-                                    ui,
-                                    Surface::Card,
-                                    (group, subgroup),
-                                    subgroup,
-                                    true,
-                                    searching,
-                                    tree,
-                                    |ui| {
-                                        for &title in titles {
-                                            draw_row(ui, title, catalogue_glyph(group));
-                                        }
-                                    },
-                                );
-                            }
-                        },
-                    );
-                });
+        let response = view.show_with(
+            ui,
+            &nodes,
+            self.selected_command,
+            &query,
+            &navigation,
+            |ui, row| {
+                let title = row.node.label;
+                let leaf = tree::leaf(
+                    ui,
+                    row.surface,
+                    row.height,
+                    title,
+                    row.current,
+                    egui::Sense::click(),
+                );
+                let start = leaf.rect.left_center() + egui::vec2(tokens.density.spacing().md, 0.0);
+                catalogue_glyph(group_of(title)).draw(
+                    ui,
+                    egui::Rect::from_center_size(
+                        start + egui::vec2(8.0, 0.0),
+                        egui::Vec2::splat(16.0),
+                    ),
+                    tokens.theme.text_muted,
+                );
+                ui.painter_at(leaf.rect).text(
+                    start + egui::vec2(24.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    title,
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    tokens.theme.text,
+                );
+                leaf
+            },
+        );
+        if let Some(command) = response.activated {
+            self.selected_command = Some(command);
         }
         if let Some(command) = self.selected_command {
             ui.weak(format!("Selected: {command}"));
         }
+        ui.separator();
+        tree_examples::show(ui, tokens, view.style);
     }
 
     fn entry(&mut self, ui: &mut Ui, tokens: UiTokens, index: usize) {
@@ -807,25 +798,29 @@ impl Gallery {
         });
     }
 
-    fn appearance(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        self.palette_tiles(ui, tokens, 5);
-        ui.add_space(tokens.density.spacing().md);
+    fn motion(&mut self, ui: &mut Ui, tokens: UiTokens) {
+        use orange_ui_controls::{Action, Easing, Surface};
+
+        ui.heading("Motion and corners");
         let before = (self.animate, self.easing);
         ui.horizontal_wrapped(|ui| {
             components::switch(ui, tokens, &mut self.animate, "Motion");
-            egui::ComboBox::from_id_salt("gallery-motion")
-                .selected_text(easing_label(self.easing))
-                .show_ui(ui, |ui| {
-                    use orange_ui_controls::Easing;
-                    for preset in [
-                        Easing::Linear,
-                        Easing::EaseInOut,
-                        Easing::EaseOutCubic,
-                        Easing::SpringSnappy,
-                    ] {
-                        ui.selectable_value(&mut self.easing, preset, easing_label(preset));
-                    }
-                });
+            let presets = [
+                Easing::Linear,
+                Easing::EaseInOut,
+                Easing::EaseOutCubic,
+                Easing::SpringSnappy,
+            ]
+            .map(|preset| (preset, easing_label(preset)));
+            let current = easing_label(self.easing);
+            orange_ui_controls::select(
+                ui,
+                Surface::Card,
+                egui::Id::unique("gallery-motion"),
+                &mut self.easing,
+                current,
+                &presets,
+            );
         });
         if (self.animate, self.easing) != before {
             orange_ui_controls::AnimationConfig::set_enabled(ui.ctx(), self.animate);
@@ -838,22 +833,45 @@ impl Gallery {
             );
         }
         let mut radii = tokens.theme.radii();
-        ui.horizontal_wrapped(|ui| {
-            for (value, label) in [
-                (&mut radii.radius_sm, "Small"),
-                (&mut radii.radius_md, "Medium"),
-                (&mut radii.radius_lg, "Large"),
-                (&mut radii.radius_pill, "Pill"),
-            ] {
-                ui.label(label);
-                ui.add(egui::DragValue::new(value)).accessible_name(label);
+        for (value, label) in [
+            (&mut radii.radius_sm, "Small radius"),
+            (&mut radii.radius_md, "Medium radius"),
+            (&mut radii.radius_lg, "Large radius"),
+            (&mut radii.radius_pill, "Pill radius"),
+        ] {
+            let mut number = f64::from(*value);
+            orange_ui_controls::fields::NumberField {
+                label,
+                range: 0.0..=255.0,
+                step: 1.0,
+                step_labels: ["Decrease", "Increase"],
             }
-            if ui.button("Reset radii").clicked() {
-                UiTokens::set_radii(ui.ctx(), None);
-            } else if radii != tokens.theme.radii() {
-                UiTokens::set_radii(ui.ctx(), Some(radii));
+            .show(ui, &mut number);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the stepper clamps to the u8 range"
+            )]
+            {
+                *value = number.round() as u8;
             }
-        });
+        }
+        if orange_ui_controls::button(
+            ui,
+            Surface::Card,
+            Action::Secondary,
+            true,
+            egui::Button::new("Reset radii"),
+        )
+        .clicked()
+        {
+            UiTokens::set_radii(ui.ctx(), None);
+        } else if radii != tokens.theme.radii() {
+            UiTokens::set_radii(ui.ctx(), Some(radii));
+        }
+    }
+
+    fn scrollbars(&mut self, ui: &mut Ui, tokens: UiTokens) {
         components::card(ui, tokens, |ui| {
             use orange_ui_controls::scroll_view::{Layout, RailStyle, ScrollView, ThumbShape};
             ui.heading("Scrollbars");
@@ -918,12 +936,12 @@ impl Gallery {
             });
             ui.add_space(tokens.density.spacing().sm);
             ui.strong("Stepped rail");
-            use orange_ui_controls::scroll_view::{Orientation, Scrollbar, StepButtons};
+            use orange_ui_controls::scroll_view::{Orientation, ScrollButtons, Scrollbar};
             Scrollbar {
                 orientation: Orientation::Horizontal,
                 thumb: ThumbShape::GripPattern,
                 rail: RailStyle::TickMarks,
-                buttons: Some(StepButtons {
+                buttons: Some(ScrollButtons {
                     previous: "Scroll left",
                     next: "Scroll right",
                     fraction: 0.12,
@@ -1016,10 +1034,10 @@ fn theme_tile(
         rect.min + vec2(5.0, 5.0),
         pos2(rect.right() - 5.0, rect.top() + 58.0),
     );
-    let light = orange_ui_controls::Theme::from_palette(Theme::LIGHT);
-    let dark = orange_ui_controls::Theme::from_palette(Theme::DARK);
+    let light = orange_ui_controls::ControlColors::from_palette(Theme::LIGHT);
+    let dark = orange_ui_controls::ControlColors::from_palette(Theme::DARK);
     let (first, split) = palette.map_or((light, Some(dark)), |theme| {
-        (orange_ui_controls::Theme::from_palette(theme), None)
+        (orange_ui_controls::ControlColors::from_palette(theme), None)
     });
     orange_ui_controls::paint_theme_preview(&painter, sample, first, split);
     let available = rect.width() - 10.0;
@@ -1100,4 +1118,46 @@ fn main() -> eframe::Result {
             Ok(Box::new(gallery))
         }),
     )
+}
+
+/// A secondary command on a card, so demo chrome uses the controls it demonstrates.
+fn action<'a>(ui: &mut Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
+    use orange_ui_controls::{Action, Surface};
+    orange_ui_controls::button(
+        ui,
+        Surface::Card,
+        Action::Secondary,
+        true,
+        egui::Button::new(text),
+    )
+}
+
+/// A secondary command in a dialog footer.
+fn dialog_action<'a>(ui: &mut Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
+    use orange_ui_controls::{Action, Surface};
+    orange_ui_controls::button(
+        ui,
+        Surface::Dialog,
+        Action::Secondary,
+        true,
+        egui::Button::new(text),
+    )
+}
+
+/// A command row inside a popup menu.
+fn menu_action<'a>(ui: &mut Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
+    use orange_ui_controls::{Action, Surface};
+    orange_ui_controls::button(
+        ui,
+        Surface::Dialog,
+        Action::Menu,
+        true,
+        egui::Button::new(text),
+    )
+}
+
+/// A themed checkbox on a card.
+fn check(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Response {
+    use orange_ui_controls::{CheckStyle, Surface};
+    orange_ui_controls::checkbox(ui, Surface::Card, CheckStyle::Simple, value, label)
 }

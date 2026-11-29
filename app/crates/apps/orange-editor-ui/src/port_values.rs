@@ -106,7 +106,14 @@ impl ValueForm {
         let shows_text = !matches!(self.editor, LiteralEditor::Option { .. }) || self.some;
         if shows_text {
             let response = if self.editor == LiteralEditor::Plain {
-                ui.add(egui::TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY))
+                let id = ui.make_persistent_id("plain-port-value");
+                orange_ui_controls::text_field(
+                    ui,
+                    orange_ui_controls::Surface::Dialog,
+                    id,
+                    &mut self.text,
+                    "",
+                )
             } else {
                 self.json_editor(ui)
             };
@@ -284,7 +291,17 @@ impl Editor {
             |ui| {
                 ui.set_width(ui.available_width().min(420.0));
                 let apply = form.fields(ui);
-                (apply, ui.button(t("cancel")).clicked())
+                (
+                    apply,
+                    orange_ui_controls::button(
+                        ui,
+                        orange_ui_controls::Surface::Panel,
+                        orange_ui_controls::Action::Secondary,
+                        true,
+                        egui::Button::new(t("cancel")),
+                    )
+                    .clicked(),
+                )
             },
         );
         if modal.inner.1 || modal.should_close() {

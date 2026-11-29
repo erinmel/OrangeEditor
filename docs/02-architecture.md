@@ -37,7 +37,7 @@ The default-enabled `icons` feature supplies the `UiIcon` adapter and its
 Material, Phosphor and Lucide assets. `native-dialogs` supplies an
 `rfd` adapter for file, multi-file and folder selection; a host may handle the
 picker response directly. The desktop gallery's `eframe`, WAV and output-device
-dependencies are example-only. Meters consume host measurements and the
+dependencies are example-only; its camera and video demos use `orange-media`. Meters consume host measurements and the
 frequency utilities take caller-owned filter state and caller-provided buffers.
 The documentation's browser examples use `orange-docs-web`, a development crate
 that draws the shared controls with eframe/WebGL on `wasm32-unknown-unknown`.
@@ -52,6 +52,7 @@ apps        orange-desktop   orange-editor-ui   orange-cli
 platform    orange-host ── orange-packages ── orange-guest (Wasm) ── orange-native (dll)
               │              orange-sdk   orange-vault   orange-sandbox
 services    orange-audio   orange-net   orange-files        (ServicePackages on orange-sdk)
+            orange-media                                     (cameras and video decoding)
               │
 core        orange-runtime ← orange-compiler ← orange-model    orange-kernel   orange-bundled
 dev         orange-testkit   orange-measure   orange-plugin-example
@@ -77,6 +78,7 @@ own; the Wasm guest interface (WIT) and its toolchain are in `sdk/`.
 | `orange-vault` | Credentials in the operating system's store |
 | `orange-host` | The session every front end attaches to: drafts, flows, effects, services |
 | `orange-audio`, `orange-net`, `orange-files` | The base service packages |
+| `orange-media` | Cameras and video file decoding through the operating system's own media frameworks; no UI dependency |
 | `orange-editor-ui` | The egui editor as a library |
 | `orange-desktop`, `orange-cli` | The `orange-editor` window and the `orange` terminal runner |
 

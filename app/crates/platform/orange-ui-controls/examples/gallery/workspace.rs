@@ -115,14 +115,14 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
                                     .accessible_name(format!("Drag {}", item.label()))
                                     .on_hover_cursor(egui::CursorIcon::Grab);
                                 reorder.source(&grip, item);
-                                let move_button = ui.button(item.label());
+                                let move_button = super::action(ui, item.label());
                                 egui::Popup::menu(&move_button).show(|ui| {
                                     let label = if area == 0 {
                                         "Remove from toolbar"
                                     } else {
                                         "Add to toolbar"
                                     };
-                                    if ui.button(label).clicked() {
+                                    if super::menu_action(ui, label).clicked() {
                                         pending_move = Some((item, 1 - area));
                                         ui.close();
                                     }
@@ -232,7 +232,7 @@ fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {
     if !overflow.is_empty() {
         layout::toolbar_overflow(ui, "More commands", |ui| {
             for item in overflow {
-                if ui.button(item.label()).clicked() {
+                if super::menu_action(ui, item.label()).clicked() {
                     active = Some(item);
                     orange_ui_controls::overlay::close(
                         ui,

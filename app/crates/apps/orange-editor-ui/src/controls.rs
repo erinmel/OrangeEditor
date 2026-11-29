@@ -24,7 +24,7 @@ pub fn search(ui: &mut egui::Ui, salt: &str, query: &mut String, hint: &str) -> 
         query,
         hint,
         icons::centered(icons::SEARCH),
-        icons::centered(icons::CLOSE),
         t("clear-search"),
+        None,
     )
 }

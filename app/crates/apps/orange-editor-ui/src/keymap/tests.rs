@@ -13,13 +13,13 @@ fn typed_shortcuts_round_trip_and_report_collisions() {
         "Shift+Tab",
         "+",
     ] {
-        let binding = parse_shortcut(typed).expect(typed);
-        assert_eq!(parse_shortcut(&format_shortcut(binding)), Some(binding));
+        let binding = shortcut::parse(typed).expect(typed);
+        assert_eq!(shortcut::parse(&shortcut::format(binding)), Some(binding));
     }
-    assert_eq!(parse_shortcut("Ctrl+Alt"), None);
-    assert_eq!(parse_shortcut("Hyper+S"), None);
+    assert_eq!(shortcut::parse("Ctrl+Alt"), None);
+    assert_eq!(shortcut::parse("Hyper+S"), None);
     let keys = Keymap::default();
-    let save = parse_shortcut(&keys.label("save")).unwrap();
+    let save = shortcut::parse(&keys.label("save")).unwrap();
     assert_eq!(keys.conflict("duplicate", save), Some("save"));
     assert_eq!(keys.conflict("save", save), None);
 }
@@ -33,7 +33,7 @@ fn older_shortcuts_keep_their_binding_when_it_conflicts_with_a_new_default() {
     }));
     assert_eq!(keys.0["duplicate"], original("left-panel"));
     assert_eq!(keys.0["left-panel"], None);
-    assert_eq!(keys.0["arrange"], parse_shortcut("Command+3"));
+    assert_eq!(keys.0["arrange"], shortcut::parse("Command+3"));
     assert_eq!(keys.0["right-panel"], original("right-panel"));
 }
 
@@ -126,8 +126,8 @@ fn recording_an_inline_shortcut_keeps_all_modifiers() {
     let edit = editor.shortcut_edit.as_ref().unwrap();
     assert!(!edit.recording);
     assert_eq!(
-        parse_shortcut(&edit.text),
-        Some(normalized(modifiers, Key::K))
+        shortcut::parse(&edit.text),
+        Some(shortcut::normalize(modifiers, Key::K))
     );
     assert_eq!(editor.canvas.keys.0["save"], original("save"));
 }
@@ -150,8 +150,8 @@ fn shortcut_search_matches_localized_groups_and_labels_together() {
     assert!(matches("portapapeles").is_none());
     assert!(editor.shortcut_search_rank("ejecucion").is_some());
     assert_eq!(
-        parse_shortcut("ctrl+mayús+intro"),
-        Some(normalized(
+        shortcut::parse("ctrl+mayús+intro"),
+        Some(shortcut::normalize(
             Modifiers::CTRL.plus(Modifiers::SHIFT),
             Key::Enter
         ))
@@ -362,7 +362,7 @@ fn live_recorder_shows_held_modifiers_and_keeps_control_with_special_keys() {
             },
         );
         let shown = result.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.text() == modifier_prefix(normalized_modifiers(mods))
+            egui::Shape::Text(text) if text.galley.text() == shortcut::modifier_prefix(shortcut::normalize_modifiers(mods))
         ));
         result.drop_without_applying_deltas();
         shown
@@ -385,8 +385,8 @@ fn live_recorder_shows_held_modifiers_and_keeps_control_with_special_keys() {
     let edit = editor.shortcut_edit.as_ref().unwrap();
     assert!(!edit.recording);
     assert_eq!(
-        parse_shortcut(&edit.text),
-        Some(normalized(mods, Key::PageUp))
+        shortcut::parse(&edit.text),
+        Some(shortcut::normalize(mods, Key::PageUp))
     );
     editor.begin_shortcut_edit("duplicate", original("duplicate"));
     frame(
@@ -402,8 +402,8 @@ fn live_recorder_shows_held_modifiers_and_keeps_control_with_special_keys() {
     let edit = editor.shortcut_edit.as_ref().unwrap();
     assert!(!edit.recording);
     assert_eq!(
-        parse_shortcut(&edit.text),
-        Some(normalized(Modifiers::COMMAND, Key::V))
+        shortcut::parse(&edit.text),
+        Some(shortcut::normalize(Modifiers::COMMAND, Key::V))
     );
 }
 

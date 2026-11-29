@@ -1,18 +1,18 @@
-use crate::{Action, Surface, Theme, role_colors};
+use crate::{Action, ControlColors, Surface, role_colors};
 
 /// Paints the same miniature interface in each theme. The optional second
 /// theme occupies the lower-right side of a diagonal split.
 pub fn paint_theme_preview(
     painter: &egui::Painter,
     rect: egui::Rect,
-    theme: Theme,
-    other: Option<Theme>,
+    theme: ControlColors,
+    other: Option<ControlColors>,
 ) {
     use egui::{Rect, Stroke, pos2, vec2};
     if rect.width() < 26.0 || rect.height() <= 0.0 || !rect.is_finite() {
         return;
     }
-    let draw = |theme: Theme, half: Option<f32>| {
+    let draw = |theme: ControlColors, half: Option<f32>| {
         let fill = |bounds: Rect, radius: u8, color| {
             let Some(sign) = half else {
                 painter.rect_filled(bounds, radius, color);

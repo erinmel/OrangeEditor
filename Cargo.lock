@@ -2328,6 +2328,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3593,6 +3595,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "orange-media"
+version = "0.1.1-preview"
+dependencies = [
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "orange-model"
 version = "0.1.1-preview"
 dependencies = [
@@ -3709,10 +3719,12 @@ dependencies = [
  "egui_material_icons",
  "futures-lite",
  "hound",
+ "image",
  "jiff",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "orange-audio",
+ "orange-media",
  "orange-testkit",
  "rfd",
  "windows-sys 0.61.2",

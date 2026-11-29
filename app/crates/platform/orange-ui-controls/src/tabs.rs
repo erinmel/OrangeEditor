@@ -36,6 +36,8 @@ impl TabStyle {
         current: T,
         tabs: impl IntoIterator<Item = Tab<'a, T>>,
     ) -> Option<TabEvent<T>> {
+        let tabs = tabs.into_iter().collect::<Vec<_>>();
+        let entry = tabs.iter().position(|tab| tab.id == current).unwrap_or(0);
         let theme = tokens.theme;
         let spacing = tokens.density.spacing();
         let radii = theme.radii();
@@ -76,7 +78,9 @@ impl TabStyle {
                                 let indicator = ui.painter().add(egui::Shape::Noop);
                                 let mut active = None;
                                 let mut event = None;
-                                for tab in tabs {
+                                let mut buttons = Vec::new();
+                                let mut identities = Vec::new();
+                                for (index, tab) in tabs.into_iter().enumerate() {
                                     let group = ui
                                         .push_id(tab.id, |ui| {
                                             ui.horizontal(|ui| {
@@ -99,6 +103,11 @@ impl TabStyle {
                                                 }
                                                 let tab_button = ui.add(
                                                     Button::new(atoms)
+                                                        .sense(if index == entry {
+                                                            egui::Sense::click()
+                                                        } else {
+                                                            egui::Sense::CLICK
+                                                        })
                                                         .fill(egui::Color32::TRANSPARENT)
                                                         .stroke(Stroke::NONE)
                                                         .min_size(vec2(0.0, height)),
@@ -118,12 +127,21 @@ impl TabStyle {
                                                     )
                                                 });
                                                 theme.focus(ui, &tab_button);
+                                                buttons.push(tab_button.clone());
+                                                identities.push(tab.id);
                                                 if tab_button.clicked() {
+                                                    tab_button.request_focus();
                                                     event = Some(TabEvent::Select(tab.id));
                                                 }
                                                 if let Some(label) = tab.close_label {
                                                     let response = close_button(ui, tokens, label);
-                                                    if response.clicked() {
+                                                    if response.clicked()
+                                                        || (tab_button.has_focus()
+                                                            && crate::consume_plain_keys(
+                                                                ui,
+                                                                [egui::Key::Delete],
+                                                            )[0])
+                                                    {
                                                         event = Some(TabEvent::Close(tab.id));
                                                     }
                                                 }
@@ -133,6 +151,22 @@ impl TabStyle {
                                     if tab.id == current {
                                         active = Some(group.rect);
                                     }
+                                }
+                                if let Some(TabEvent::Close(closed)) = event {
+                                    if let Some(index) =
+                                        identities.iter().position(|&tab| tab == closed)
+                                        && let Some(next) = buttons.get(index + 1).or_else(|| {
+                                            index
+                                                .checked_sub(1)
+                                                .and_then(|previous| buttons.get(previous))
+                                        })
+                                    {
+                                        next.request_focus();
+                                    }
+                                } else if let Some(index) =
+                                    crate::layout::move_group_focus(ui, &buttons, false)
+                                {
+                                    event = Some(TabEvent::Select(identities[index]));
                                 }
                                 if self == Self::UnderlineTabs && ui.min_rect().is_positive() {
                                     let row = ui.min_rect();
@@ -217,11 +251,12 @@ impl TabStyle {
 }
 
 fn close_button(ui: &mut Ui, tokens: UiTokens, label: &str) -> Response {
-    crate::icon_button(
+    crate::icon_button_with_sense(
         ui,
         tokens.density.row_height().min(22.0),
         None,
         None,
+        egui::Sense::CLICK,
         |ui, rect, ink| {
             for sign in [-1.0, 1.0] {
                 let delta = vec2(3.0, 3.0 * sign);

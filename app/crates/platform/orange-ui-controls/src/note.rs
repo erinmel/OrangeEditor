@@ -1,6 +1,8 @@
 use egui::{Button, Label, RichText, Stroke, Ui};
 
-use crate::{UiTokens, theme::Theme};
+use crate::UiTokens;
+#[cfg(test)]
+use crate::theme::Theme;
 
 #[derive(Clone, Copy, Debug)]
 pub enum NoteTone {
@@ -11,12 +13,13 @@ pub enum NoteTone {
 }
 
 impl NoteTone {
-    fn ink(self, theme: Theme) -> egui::Color32 {
+    /// The theme.tone(tone) tone the note is drawn in.
+    pub const fn tone(self) -> crate::Tone {
         match self {
-            Self::Info => theme.info,
-            Self::Tip => theme.success(),
-            Self::Warning => theme.warning,
-            Self::Danger => theme.danger,
+            Self::Info => crate::Tone::Info,
+            Self::Tip => crate::Tone::Success,
+            Self::Warning => crate::Tone::Warning,
+            Self::Danger => crate::Tone::Danger,
         }
     }
 
@@ -178,9 +181,9 @@ impl Note<'_> {
             return None;
         }
         let theme = tokens.theme;
-        let semantic = self.tone.ink(theme);
-        let fill = theme.bg_surface().lerp_to_gamma(semantic, 0.09);
-        let accent = crate::theme::ensure_contrast(semantic, fill, crate::theme::UI_CONTRAST);
+        let tone = self.tone.tone();
+        let fill = theme.bg_surface().lerp_to_gamma(theme.tone(tone), 0.09);
+        let accent = tone.on(theme, fill, false);
         let text = crate::theme::ensure_contrast(theme.text, fill, crate::theme::TEXT_CONTRAST);
         let body = ui.next_auto_id().with("note-body");
         let border = theme.container_border();
@@ -222,7 +225,7 @@ impl Note<'_> {
                                 (NoteAction::Collapse, collapse)
                             };
                             let response =
-                                action.show(ui, tokens, label, fill, semantic, show_labels);
+                                action.show(ui, tokens, label, fill, theme.tone(tone), show_labels);
                             if response.clicked() {
                                 state.collapsed = !state.collapsed;
                             }
@@ -232,7 +235,7 @@ impl Note<'_> {
                         }
                         if let Some(label) = self.dismiss_label
                             && NoteAction::Dismiss
-                                .show(ui, tokens, label, fill, semantic, show_labels)
+                                .show(ui, tokens, label, fill, theme.tone(tone), show_labels)
                                 .clicked()
                         {
                             state.dismissed = true;

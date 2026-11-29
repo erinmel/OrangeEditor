@@ -1,9 +1,16 @@
 //! Main toolbar actions and persistent customization.
 use super::*;
 use crate::bar_spacing::Spacing;
-use orange_ui_controls::drag_feedback;
+use orange_ui_controls::{drag_feedback, layout::ToolbarFocus};
 
 const GROUP_GAP: f32 = 4.0;
+
+#[derive(Clone, Copy)]
+enum PaletteCommand {
+    Toolbar(Action),
+    Settings,
+    Problems,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -118,6 +125,79 @@ impl Action {
 
     fn default_group(self) -> usize {
         usize::from(matches!(self, Self::Check | Self::Run)) * 2
+    }
+}
+
+impl Editor {
+    pub(super) fn show_command_palette(&mut self, ui: &egui::Ui, host: &mut Host) {
+        use orange_ui_controls::command_palette::{Command, PaletteEvent};
+
+        let Some(mut palette) = self.command_palette.take() else {
+            return;
+        };
+        let open = self.document.is_some();
+        let mut entries = Vec::new();
+        for action in Action::ALL {
+            if action.spacing().is_some() || action == Action::Grid {
+                continue;
+            }
+            let (label, _, key, _) = action.details();
+            let (label, key) = if action == Action::Run && self.is_running() {
+                ("stop", "stop")
+            } else {
+                (label, key)
+            };
+            entries.push((
+                PaletteCommand::Toolbar(action),
+                t(label),
+                self.canvas.keys.label(key),
+                self.toolbar_command_enabled(action, open),
+            ));
+        }
+        entries.push((
+            PaletteCommand::Settings,
+            t("editor-command-settings"),
+            self.canvas.keys.label("settings"),
+            true,
+        ));
+        entries.push((
+            PaletteCommand::Problems,
+            t("editor-command-problems"),
+            String::new(),
+            open,
+        ));
+        let commands: Vec<_> = entries
+            .iter()
+            .map(|(id, label, shortcut, enabled)| Command {
+                id: *id,
+                label,
+                shortcut,
+                enabled: *enabled,
+            })
+            .collect();
+        match palette.show(
+            ui,
+            egui::Id::unique("orange-command-palette"),
+            [
+                t("editor-command-palette"),
+                t("editor-command-search"),
+                t("editor-command-empty"),
+            ],
+            &commands,
+        ) {
+            None => self.command_palette = Some(palette),
+            Some(PaletteEvent::Dismiss) => {}
+            Some(PaletteEvent::Activate(command)) => match command {
+                PaletteCommand::Toolbar(action) => self.execute_toolbar_command(ui, host, action),
+                PaletteCommand::Settings => self.settings_open = true,
+                PaletteCommand::Problems => {
+                    self.panels.log = true;
+                    self.log_events = false;
+                    self.problems_filter = None;
+                    self.problems_search.clear();
+                }
+            },
+        }
     }
 }
 
@@ -298,7 +378,15 @@ impl Editor {
 
     pub(super) fn toolbar_options(&mut self, ui: &mut egui::Ui, full: bool) {
         if !full {
-            if ui.button(t("customize-toolbar")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("customize-toolbar")),
+            )
+            .clicked()
+            {
                 self.settings_open = true;
                 self.settings_tab = settings::Section::Toolbar;
                 self.settings_search.clear();
@@ -354,78 +442,47 @@ impl Editor {
                             let (label, icon, _, _) = action.details();
                             let title = action.title();
                             let mut visible = self.toolbar_options.visible(action);
-                            let mut action_label = None;
-                            let mut move_button = None;
-                            let rect = ui
+                            let row = ui
                                 .push_id(label, |ui| {
-                                    orange_ui_controls::navigation::settings_row(
+                                    orange_ui_controls::layout::ToolbarSetting {
+                                        title,
+                                        grip: (icons::DRAG, t("toolbar-drag-action")),
+                                        move_label: move_title,
+                                        move_name: &tf(
+                                            "toolbar-move-action-name",
+                                            &[("command", title.into())],
+                                        ),
+                                        trailing_width: move_width + 50.0,
+                                    }
+                                    .show(
                                         ui,
-                                        34.0,
-                                        move_width + 50.0,
-                                        |ui| {
-                                            let grip = orange_ui_controls::navigation::drag_grip(
-                                                ui,
-                                                icons::DRAG,
-                                                t("toolbar-drag-action"),
-                                            );
-                                            reorder.source(&grip, action);
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::Vec2::splat(16.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            icons::paint_command(
-                                                ui,
-                                                rect,
-                                                icon,
-                                                ui.visuals().selection.stroke.color,
-                                            );
-                                            action_label = Some(
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(title).size(14.0),
-                                                    )
-                                                    .sense(egui::Sense::click())
-                                                    .truncate(),
-                                                ),
-                                            );
-                                        },
-                                        |ui| {
-                                            move_button =
-                                                Some(ui.button(move_title).accessible_name(tf(
-                                                    "toolbar-move-action-name",
-                                                    &[("command", title.into())],
-                                                )));
-                                            if action.spacing().is_none() {
-                                                orange_ui_controls::checkbox(
-                                                    ui,
-                                                    Surface::Dialog,
-                                                    orange_ui_controls::CheckStyle::Toggle,
-                                                    &mut visible,
-                                                    "",
-                                                )
-                                                .accessible_name(title);
-                                            }
-                                        },
+                                        action.spacing().is_none().then_some(&mut visible),
+                                        |ui, rect, ink| icons::paint_command(ui, rect, icon, ink),
                                     )
                                 })
                                 .inner;
+                            reorder.source(&row.grip, action);
                             self.toolbar_options.set_visible(action, visible);
-                            if let Some(move_button) = move_button {
-                                egui::Popup::menu(&move_button).show(|ui| {
-                                    self.toolbar_action_menu_contents(ui, action, group, &actions);
-                                });
-                            }
-                            if let Some(label) = action_label {
-                                self.toolbar_action_menu(&label, action, group, &actions);
-                            }
-                            rows.push((group, action, rect));
+                            egui::Popup::menu(&row.move_button).show(|ui| {
+                                self.toolbar_action_menu_contents(ui, action, group, &actions);
+                            });
+                            self.toolbar_action_menu(&row.label, action, group, &actions);
+                            rows.push((group, action, row.rect));
                         }
                     });
                 zones.push((group, frame.response.rect));
                 ui.add_space(6.0);
             }
             self.toolbar_drop(ui, &zones, &rows);
-            if ui.button(t("toolbar-reset")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("toolbar-reset")),
+            )
+            .clicked()
+            {
                 self.toolbar_options = Toolbar::default();
             }
         } else {
@@ -606,8 +663,8 @@ impl Editor {
         ui: &mut egui::Ui,
         host: &mut Host,
         open: bool,
-        trailing: f32,
-    ) {
+        (trailing, trailing_count): (f32, usize),
+    ) -> (ToolbarFocus, Vec<egui::Response>) {
         let gap = ui.spacing().item_spacing.x;
         let button = icons::BUTTON_WIDTH + gap;
         let groups = [0, 1, 2].map(|group| {
@@ -673,6 +730,20 @@ impl Editor {
             .clamp(widths[0], (right - widths[1]).max(widths[0]));
         let starts = [0.0, center, right];
         self.toolbar_open_space(ui, command_width, starts, widths, &groups);
+        let enabled_count = groups
+            .iter()
+            .flatten()
+            .filter(|&&action| {
+                action.spacing().is_none() && self.toolbar_command_enabled(action, open)
+            })
+            .count()
+            + usize::from(!overflow.is_empty());
+        let mut focus = ToolbarFocus::new(
+            ui,
+            ui.scope_id().with("toolbar-focus"),
+            enabled_count + trailing_count,
+        );
+        let mut commands = Vec::new();
         for (index, actions) in groups.iter().enumerate() {
             if actions.is_empty() {
                 continue;
@@ -681,23 +752,57 @@ impl Editor {
             if distance > gap {
                 ui.add_space(distance - gap);
             }
-            self.toolbar_edit_commands(ui, host, open, actions, spacer, false);
+            commands.extend(self.toolbar_edit_commands(
+                ui,
+                host,
+                open,
+                actions,
+                spacer,
+                Some(&mut focus),
+            ));
         }
         if !overflow.is_empty() {
             let distance = origin + command_width - ui.cursor().left();
             if distance > gap {
                 ui.add_space(distance - gap);
             }
-            ui.push_id("toolbar-command-overflow", |ui| {
-                orange_ui_controls::layout::toolbar_overflow(
-                    ui,
-                    t("toolbar-more-commands"),
-                    |ui| {
-                        self.toolbar_edit_commands(ui, host, open, &overflow, 0.0, true);
-                    },
-                );
-            });
+            let overflow_button = ui
+                .push_id("toolbar-command-overflow", |ui| {
+                    orange_ui_controls::layout::toolbar_overflow_with_sense(
+                        ui,
+                        t("toolbar-more-commands"),
+                        focus.sense(true),
+                        |ui| {
+                            let commands =
+                                self.toolbar_edit_commands(ui, host, open, &overflow, 0.0, None);
+                            orange_ui_controls::layout::move_group_focus(ui, &commands, true);
+                        },
+                    )
+                })
+                .inner;
+            let previous_focus = ui.memory(|memory| memory.focused());
+            let ids = ui.scope_id().with("visible-toolbar-commands");
+            let previously_visible = ui
+                .data(|data| data.get_temp::<Vec<egui::Id>>(ids))
+                .unwrap_or_default();
+            if previous_focus.is_some_and(|id| {
+                previously_visible.contains(&id)
+                    && commands.iter().all(|response| response.id != id)
+            }) {
+                overflow_button.request_focus();
+            }
+            commands.push(overflow_button);
         }
+        ui.data_mut(|data| {
+            data.insert_temp(
+                ui.scope_id().with("visible-toolbar-commands"),
+                commands
+                    .iter()
+                    .map(|response| response.id)
+                    .collect::<Vec<_>>(),
+            )
+        });
+        (focus, commands)
     }
 
     fn toolbar_open_space(
@@ -733,7 +838,7 @@ impl Editor {
         let response = ui.interact(
             rect,
             ui.scope_id().with("toolbar-open-space"),
-            egui::Sense::click_and_drag(),
+            egui::Sense::CLICK | egui::Sense::DRAG,
         );
         response.context_menu(|ui| self.toolbar_options(ui, false));
         if self.window_toolbar {
@@ -762,13 +867,20 @@ impl Editor {
         }
     }
 
-    fn toolbar_run(&mut self, ui: &mut egui::Ui, host: &mut Host, open: bool, in_menu: bool) {
+    fn toolbar_run(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut Host,
+        open: bool,
+        menu: Option<egui::Sense>,
+    ) -> egui::Response {
+        let in_menu = menu.is_none();
         let running = self.is_running();
         let blocked = self
             .document
             .as_ref()
             .is_some_and(|document| document.run_blocked);
-        let enabled = running || open && !blocked;
+        let enabled = self.toolbar_command_enabled(Action::Run, open);
         let (hint, key) = if running {
             ("stop-with-key", "stop")
         } else {
@@ -777,27 +889,27 @@ impl Editor {
         let response = if in_menu {
             ui.add_enabled(enabled, egui::Button::new(t(key)))
         } else {
-            icons::run_button(ui, enabled, running)
+            icons::run_button(
+                ui,
+                enabled,
+                running,
+                menu.unwrap_or_else(egui::Sense::click),
+            )
         };
-        if response
+        let response = response
             .on_hover_text(tf(hint, &[("key", self.canvas.keys.label(key).into())]))
             .on_disabled_hover_text(t(if blocked {
                 "run-blocked-hint"
             } else {
                 "run-hint"
-            }))
-            .clicked()
-        {
+            }));
+        if response.clicked() {
             if in_menu {
                 close_toolbar_overflow(ui);
             }
-            if running {
-                self.stop(host);
-            } else {
-                ui.memory_mut(egui::Memory::stop_text_input);
-                self.run_asked = true;
-            }
+            self.execute_toolbar_command(ui, host, Action::Run);
         }
+        response
     }
 
     fn toolbar_edit_commands(
@@ -807,17 +919,13 @@ impl Editor {
         open: bool,
         actions: &[Action],
         spacer: f32,
-        in_menu: bool,
-    ) {
+        mut focus: Option<&mut ToolbarFocus>,
+    ) -> Vec<egui::Response> {
+        let in_menu = focus.is_none();
         let mut previous = None;
-        let selection = self.canvas.selection();
-        let group = self.canvas.selected_group().map(|group| group.id.clone());
-        let wire = if selection.is_empty() && group.is_none() {
-            self.canvas.selected_wire().cloned()
-        } else {
-            None
-        };
-        for &action in actions {
+        let mut commands = Vec::new();
+        let mut actions = actions.iter().copied().peekable();
+        while let Some(action) = actions.next() {
             if let Some(kind) = action.spacing() {
                 let (rect, _) = ui.allocate_exact_size(
                     egui::vec2(kind.extent(spacer), ui.spacing().interact_size.y),
@@ -835,23 +943,98 @@ impl Editor {
                 }
             }
             previous = Some(category);
+            let enabled = self.toolbar_command_enabled(action, open);
+            let sense = focus
+                .as_mut()
+                .map_or_else(egui::Sense::click, |group| group.sense(enabled));
+            if action == Action::Save
+                && actions.peek() == Some(&Action::SaveAs)
+                && let Some(group) = focus.as_mut()
+            {
+                actions.next();
+                let menu_sense = group.sense(self.toolbar_command_enabled(Action::SaveAs, open));
+                let (main, menu, save_as) = ui
+                    .push_id(label, |ui| {
+                        use orange_ui_controls::{ButtonSpec, ButtonStyle, ButtonTone};
+                        let save = egui::Button::new(icons::centered(icon))
+                            .min_size(egui::vec2(icons::BUTTON_WIDTH, 0.0))
+                            .sense(sense);
+                        orange_ui_controls::split_button_with_sense(
+                            ui,
+                            Surface::Panel,
+                            ButtonSpec::new(ButtonStyle::Ghost, ButtonTone::Neutral)
+                                .enabled(enabled),
+                            save,
+                            t("save-as"),
+                            menu_sense,
+                            |ui, keyboard| {
+                                let response = controls::button(
+                                    ui,
+                                    Surface::Dialog,
+                                    controls::Action::Menu,
+                                    true,
+                                    egui::Button::new(t("save-as")),
+                                );
+                                if keyboard {
+                                    response.request_focus();
+                                }
+                                let activate = response.clicked();
+                                if activate {
+                                    ui.close();
+                                }
+                                activate
+                            },
+                        )
+                        .inner
+                    })
+                    .inner;
+                let main = main.accessible_name(t(label)).on_hover_text(t(label));
+                if main.clicked() {
+                    self.execute_toolbar_command(ui, host, Action::Save);
+                } else if save_as == Some(true) {
+                    menu.request_focus();
+                    self.execute_toolbar_command(ui, host, Action::SaveAs);
+                }
+                commands.extend([main, menu]);
+                continue;
+            }
             match action {
                 Action::Run => {
-                    self.toolbar_run(ui, host, open, in_menu);
+                    commands.push(
+                        ui.push_id(label, |ui| {
+                            self.toolbar_run(ui, host, open, (!in_menu).then_some(sense))
+                        })
+                        .inner,
+                    );
                     continue;
                 }
                 Action::Check => {
-                    let response = if in_menu {
-                        ui.add_enabled(open, egui::Button::new((icons::centered(icon), t(label))))
-                    } else {
-                        icons::button(ui, open, icons::CHECK, t("check-graph-hint"), "")
-                    };
+                    let response = ui
+                        .push_id(label, |ui| {
+                            if in_menu {
+                                ui.add_enabled(
+                                    open,
+                                    egui::Button::new((icons::centered(icon), t(label))),
+                                )
+                            } else {
+                                icons::button_with_sense(
+                                    ui,
+                                    open,
+                                    icons::CHECK,
+                                    t("check-graph-hint"),
+                                    "",
+                                    sense,
+                                )
+                            }
+                        })
+                        .inner;
                     if response.clicked() {
-                        self.check(host);
+                        self.execute_toolbar_command(ui, host, Action::Check);
                         if in_menu {
                             close_toolbar_overflow(ui);
                         }
                     }
+                    commands.push(response);
                     continue;
                 }
                 _ => {}
@@ -863,7 +1046,13 @@ impl Editor {
             };
             if action == Action::Grid {
                 if in_menu {
-                    let trigger = ui.button(t(label));
+                    let trigger = controls::button(
+                        ui,
+                        Surface::Dialog,
+                        controls::Action::Menu,
+                        true,
+                        egui::Button::new(t(label)),
+                    );
                     orange_ui_controls::overlay::show(
                         ui,
                         &trigger,
@@ -871,87 +1060,122 @@ impl Editor {
                         None,
                         |ui| self.grid_menu(ui),
                     );
+                    commands.push(trigger);
                     continue;
                 }
-                let grid = icons::button(ui, true, icon, t(label), "");
+                let grid = ui
+                    .push_id(label, |ui| {
+                        icons::button_with_sense(ui, enabled, icon, t(label), "", sense)
+                    })
+                    .inner;
                 egui::Popup::menu(&grid)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         ui.set_width(ui.available_width().min(250.0));
                         self.grid_menu(ui);
                     });
+                commands.push(grid);
                 continue;
             }
-            let enabled = match action {
-                Action::New | Action::Open => true,
-                Action::Undo => self.can_undo().0,
-                Action::Redo => self.can_undo().1,
-                Action::Group => open && !selection.is_empty() && group.is_none(),
-                Action::Ungroup => group.is_some(),
-                Action::Arrange => open && selection.len() > 1,
-                Action::Unlink => wire.is_some(),
-                _ => open,
-            };
-            let response = if in_menu {
-                ui.add_enabled(
-                    enabled,
-                    egui::Button::new((icons::centered(icon), t(label)))
-                        .selected(action == Action::Snap && self.canvas.snap),
-                )
-                .on_hover_text(shortcut)
-            } else if action == Action::Snap {
-                icons::toggle_button(ui, icon, self.canvas.snap, t(label), &shortcut)
-                    .on_hover_text(t("snap-grid-hint"))
-            } else {
-                icons::button(ui, enabled, icon, t(label), &shortcut)
-            };
+            let response = ui
+                .push_id(label, |ui| {
+                    if in_menu {
+                        ui.add_enabled(
+                            enabled,
+                            egui::Button::new((icons::centered(icon), t(label)))
+                                .selected(action == Action::Snap && self.canvas.snap),
+                        )
+                        .on_hover_text(shortcut)
+                    } else if action == Action::Snap {
+                        icons::toggle_button_with_sense(
+                            ui,
+                            icon,
+                            self.canvas.snap,
+                            t(label),
+                            &shortcut,
+                            sense,
+                        )
+                        .on_hover_text(t("snap-grid-hint"))
+                    } else {
+                        icons::button_with_sense(ui, enabled, icon, t(label), &shortcut, sense)
+                    }
+                })
+                .inner;
             if response.clicked() {
                 if in_menu {
                     close_toolbar_overflow(ui);
                 }
-                match action {
-                    Action::New => self.ask(FileRequest::New),
-                    Action::Open => self.ask(FileRequest::Open),
-                    Action::Save => {
-                        if let Err(error) = self.save() {
-                            self.say(error);
-                        }
-                    }
-                    Action::SaveAs => self.ask(FileRequest::SaveAs),
-                    Action::Undo => self.undo(host),
-                    Action::Redo => self.redo(host),
-                    Action::Group => {
-                        let _ = self.group_selection(host, t("group"));
-                    }
-                    Action::Ungroup => {
-                        if let Some(id) = &group {
-                            let _ = self.ungroup(host, id);
-                        }
-                    }
-                    Action::Arrange => {
-                        let _ = self.arrange_selection();
-                    }
-                    Action::Unlink => {
-                        if let Some(wire) = &wire {
-                            let _ = self.remove_wire(host, wire);
-                        }
-                    }
-                    Action::Fit => self.canvas.fit(),
-                    Action::Snap => self.canvas.snap = !self.canvas.snap,
-                    Action::Grid
-                    | Action::Check
-                    | Action::Run
-                    | Action::Spacer
-                    | Action::SpacerTwo
-                    | Action::SpacerThree
-                    | Action::Fixed
-                    | Action::FixedTwo
-                    | Action::FixedThree
-                    | Action::Divider
-                    | Action::DividerTwo
-                    | Action::DividerThree => {}
+                self.execute_toolbar_command(ui, host, action);
+            }
+            commands.push(response);
+        }
+        commands
+    }
+
+    fn toolbar_command_enabled(&self, action: Action, open: bool) -> bool {
+        let selection = self.canvas.selection();
+        let group = self.canvas.selected_group();
+        match action {
+            Action::New | Action::Open => self.file_dialogs,
+            Action::Grid => true,
+            Action::SaveAs => open && self.file_dialogs,
+            Action::Undo => self.can_undo().0,
+            Action::Redo => self.can_undo().1,
+            Action::Group => open && !selection.is_empty() && group.is_none(),
+            Action::Ungroup => group.is_some(),
+            Action::Arrange => open && selection.len() > 1,
+            Action::Unlink => {
+                selection.is_empty() && group.is_none() && self.canvas.selected_wire().is_some()
+            }
+            Action::Run => {
+                self.is_running()
+                    || (open
+                        && !self
+                            .document
+                            .as_ref()
+                            .is_some_and(|document| document.run_blocked))
+            }
+            _ => open,
+        }
+    }
+
+    fn execute_toolbar_command(&mut self, ui: &egui::Ui, host: &mut Host, action: Action) {
+        match action {
+            Action::New => self.ask(FileRequest::New),
+            Action::Open => self.ask(FileRequest::Open),
+            Action::Save => {
+                if let Err(error) = self.save() {
+                    self.say(error);
                 }
             }
+            Action::SaveAs => self.ask(FileRequest::SaveAs),
+            Action::Undo => self.undo(host),
+            Action::Redo => self.redo(host),
+            Action::Group => {
+                let _ = self.group_selection(host, t("group"));
+            }
+            Action::Ungroup => {
+                if let Some(id) = self.canvas.selected_group().map(|group| group.id.clone()) {
+                    let _ = self.ungroup(host, &id);
+                }
+            }
+            Action::Arrange => {
+                let _ = self.arrange_selection();
+            }
+            Action::Unlink => {
+                if let Some(wire) = self.canvas.selected_wire().cloned() {
+                    let _ = self.remove_wire(host, &wire);
+                }
+            }
+            Action::Fit => self.canvas.fit(),
+            Action::Snap => self.canvas.snap = !self.canvas.snap,
+            Action::Check => self.check(host),
+            Action::Run if self.is_running() => self.stop(host),
+            Action::Run => {
+                ui.memory_mut(egui::Memory::stop_text_input);
+                self.run_asked = true;
+            }
+            _ => {}
         }
     }
 }
@@ -982,7 +1206,11 @@ mod tests {
                 },
                 |ui| {
                     ui.spacing_mut().interact_size.y = 28.0;
-                    ui.horizontal(|ui| editor.toolbar_groups(ui, &mut host, true, 54.0));
+                    ui.horizontal(|ui| {
+                        let (focus, commands) =
+                            editor.toolbar_groups(ui, &mut host, true, (54.0, 0));
+                        focus.finish(ui, &commands);
+                    });
                 },
             );
             let shapes = std::mem::take(&mut output.shapes);

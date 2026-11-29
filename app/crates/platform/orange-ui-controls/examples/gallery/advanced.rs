@@ -12,7 +12,7 @@ use orange_ui_controls::{
     overlay,
     patterns::{self, CheckState, OptionRow, OptionStyle, Tone},
     service_status::{self, ServiceRow, Status},
-    table_filter::{AppliedColumnFilter, ColumnFilterDraft, Condition, FilterError, FilterKind},
+    table_filter::{AppliedColumnFilter, ColumnFilterDraft, ColumnKind, Condition, FilterError},
 };
 
 #[derive(Clone, Copy)]
@@ -25,7 +25,6 @@ pub(super) enum Glyph {
     Copy,
     Edit,
     Play,
-    Close,
     Trash,
     Browse,
 }
@@ -43,7 +42,6 @@ impl Glyph {
             Self::Copy => UiIcon::Lucide(Lucide::Copy),
             Self::Edit => UiIcon::Material(orange_ui_controls::icons::EDIT),
             Self::Play => UiIcon::Lucide(Lucide::Play),
-            Self::Close => UiIcon::Lucide(Lucide::X),
             Self::Trash => UiIcon::Lucide(Lucide::Trash),
             Self::Browse => UiIcon::Lucide(Lucide::FolderOpen),
         }
@@ -77,7 +75,6 @@ impl Glyph {
                 Self::Copy => "C",
                 Self::Edit => "E",
                 Self::Play => ">",
-                Self::Close => "x",
                 Self::Trash => "D",
                 Self::Browse => "F",
             },
@@ -112,15 +109,14 @@ pub(super) fn search_field(
     hint: &str,
     width: f32,
 ) -> Response {
-    orange_ui_controls::search_sized(
+    orange_ui_controls::search(
         ui,
         id,
         value,
         hint,
         Glyph::Search.atom(),
-        Glyph::Close.atom(),
         "Clear search",
-        width,
+        Some(width),
     )
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -199,6 +195,7 @@ pub(super) struct Catalog {
     inline_month: CalendarDate,
     range_month: CalendarDate,
     range: CalendarRange,
+    applied_range: CalendarRange,
     interval: RepeatInterval,
     timer_seconds: f64,
     timer_started: Option<f64>,
@@ -260,6 +257,7 @@ impl Default for Catalog {
             inline_month: local_day(),
             range_month: local_day(),
             range: CalendarRange::default(),
+            applied_range: CalendarRange::default(),
             interval: RepeatInterval {
                 count: std::num::NonZeroU16::new(10).unwrap(),
                 unit: IntervalUnit::Minutes,
@@ -280,10 +278,11 @@ impl Default for Catalog {
     }
 }
 
-#[derive(Clone, Copy, Debug, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Demo {
     Menus,
     Services,
+    Profiles,
     Dialogs,
     DateTime,
     Calendar,
@@ -376,7 +375,7 @@ impl Catalog {
         }
         Divider::Section.show(ui, tokens);
         ui.heading("Checkboxes and switches");
-        ui.checkbox(&mut self.checks[0], "Standard checkbox");
+        super::check(ui, &mut self.checks[0], "Standard checkbox");
         patterns::tri_checkbox(ui, tokens, "Mixed selection", &mut self.mixed);
         for (index, style, title, description, shortcut) in [
             (1, OptionStyle::Chip, "Tags", None, None),
@@ -408,7 +407,7 @@ impl Catalog {
             ui,
             Some(orange_ui_controls::Density::Comfy),
             |ui, tokens| {
-                components::switch_styled(
+                components::switch_with(
                     ui,
                     tokens,
                     &mut self.switches[1],
@@ -418,18 +417,19 @@ impl Catalog {
                 );
             },
         );
-        components::switch_with_thumb(
+        components::switch_with(
             ui,
             tokens,
             &mut self.switches[2],
             "Day / night",
+            components::SwitchLabel::After,
             |ui, rect, ink, on| {
                 if on { Glyph::Sun } else { Glyph::Moon }.draw(ui, rect, ink);
             },
         );
         components::card(ui, tokens, |ui| {
             ui.strong("Audio monitoring");
-            components::switch_styled(
+            components::switch_with(
                 ui,
                 tokens,
                 &mut self.switches[3],
@@ -464,6 +464,7 @@ impl Catalog {
                 match demo {
                     Demo::Menus => self.menus(ui, tokens),
                     Demo::Services => self.service_status(ui),
+                    Demo::Profiles => super::profiles::show(ui, tokens),
                     Demo::Dialogs => self.dialogs(ui, tokens),
                     Demo::DateTime => self.pickers(ui, tokens),
                     Demo::Calendar => self.calendars(ui),
@@ -478,17 +479,20 @@ impl Catalog {
                         ui.heading("Pagination and steps");
                         let first_item = self.page.saturating_mul(self.page_size);
                         let before = self.page_size;
-                        egui::ComboBox::from_id_salt("page-size")
-                            .selected_text(format!("{} per page", self.page_size))
-                            .show_ui(ui, |ui| {
-                                for size in [10, 20, 50, 100] {
-                                    ui.selectable_value(
-                                        &mut self.page_size,
-                                        size,
-                                        format!("{size} per page"),
-                                    );
-                                }
-                            });
+                        let current = format!("{} per page", self.page_size);
+                        orange_ui_controls::select(
+                            ui,
+                            Surface::Card,
+                            egui::Id::unique("page-size"),
+                            &mut self.page_size,
+                            &current,
+                            &[
+                                (10, "10 per page"),
+                                (20, "20 per page"),
+                                (50, "50 per page"),
+                                (100, "100 per page"),
+                            ],
+                        );
                         if before != self.page_size {
                             self.page = first_item / self.page_size;
                         }
@@ -618,6 +622,18 @@ impl Catalog {
             ("Voice", 61),
             ("Piano", 72),
         ];
+        if self.track_filters.iter().any(AppliedColumnFilter::active) {
+            ui.horizontal_wrapped(|ui| {
+                for (filter, label) in self.track_filters.iter_mut().zip(["Track", "Duration"]) {
+                    if filter.active()
+                        && patterns::filter_chip(ui, label, &format!("Remove {label} filter"))
+                            .clicked()
+                    {
+                        *filter = Default::default();
+                    }
+                }
+            });
+        }
         let durations = TRACKS.map(|(_, seconds)| format!("{}:{:02}", seconds / 60, seconds % 60));
         let actions = self.table_variant == TableVariant::Actions;
         let tonal = self.table_variant == TableVariant::Tonal;
@@ -646,8 +662,8 @@ impl Catalog {
             .min_row_height(height)
             .show(ui, |ui| {
                 for (column, (name, kind)) in [
-                    ("Track", FilterKind::Text),
-                    ("Duration", FilterKind::Duration),
+                    ("Track", ColumnKind::Text),
+                    ("Duration", ColumnKind::Duration),
                 ]
                 .into_iter()
                 .enumerate()
@@ -782,7 +798,7 @@ impl Catalog {
                     "{visible_count} of {} tracks · {active_filters} filters",
                     TRACKS.len()
                 ));
-                if ui.button("Clear filters").clicked() {
+                if super::action(ui, "Clear filters").clicked() {
                     self.track_filters = Default::default();
                 }
             });
@@ -797,7 +813,7 @@ impl Catalog {
         ui: &mut Ui,
         column: usize,
         name: &str,
-        kind: FilterKind,
+        kind: ColumnKind,
         values: std::collections::BTreeMap<TrackValue, &str>,
         button_width: f32,
     ) {
@@ -842,7 +858,7 @@ impl Catalog {
             ui.set_width(width);
             ui.strong(name);
             let sort_labels = match kind {
-                FilterKind::Text => ["Sort A–Z", "Sort Z–A"],
+                ColumnKind::Text => ["Sort A–Z", "Sort Z–A"],
                 _ => ["Smallest first", "Largest first"],
             };
             ui.horizontal_wrapped(|ui| {
@@ -856,7 +872,7 @@ impl Catalog {
                     }
                 }
                 if self.sort.active().is_some_and(|(key, _)| key == column)
-                    && ui.button("Clear sort").clicked()
+                    && super::action(ui, "Clear sort").clicked()
                 {
                     self.sort.clear();
                 }
@@ -877,7 +893,7 @@ impl Catalog {
                 .show(ui, |ui| {
                     for (&key, &label) in visible() {
                         let mut checked = !draft.excluded.contains(&key);
-                        if ui.checkbox(&mut checked, label).changed() {
+                        if super::check(ui, &mut checked, label).changed() {
                             draft.set_included([&key], checked);
                         }
                     }
@@ -898,7 +914,7 @@ impl Catalog {
                         draft.set_included(visible().map(|(key, _)| key), included);
                     }
                 }
-                if ui.button("Reset draft").clicked() {
+                if super::action(ui, "Reset draft").clicked() {
                     *draft = ColumnFilterDraft::default();
                     query.clear();
                 }
@@ -909,12 +925,12 @@ impl Catalog {
                     FilterError::UnsupportedCondition => "Choose a condition for this column.",
                     FilterError::MissingFirst => "Enter a value.",
                     FilterError::InvalidFirst => match kind {
-                        FilterKind::Duration => "Enter seconds, M:SS or H:MM:SS.",
+                        ColumnKind::Duration => "Enter seconds, M:SS or H:MM:SS.",
                         _ => "Enter a valid number.",
                     },
                     FilterError::MissingLast => "Enter the end value.",
                     FilterError::InvalidLast => match kind {
-                        FilterKind::Duration => "Enter end seconds, M:SS or H:MM:SS.",
+                        ColumnKind::Duration => "Enter end seconds, M:SS or H:MM:SS.",
                         _ => "Enter a valid end number.",
                     },
                     FilterError::ReversedBounds => "The end must be at or after the start.",
@@ -1027,8 +1043,42 @@ impl Catalog {
 
     fn menus(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.heading("Menus and searchable dropdowns");
+        let example = orange_ui_controls::split_button(
+            ui,
+            Surface::Card,
+            orange_ui_controls::ButtonSpec::new(
+                orange_ui_controls::ButtonStyle::Tonal,
+                orange_ui_controls::ButtonTone::Primary,
+            ),
+            Button::new("Save"),
+            "Other save actions",
+            |ui| {
+                let selected = super::menu_action(ui, "Save As").clicked();
+                if selected {
+                    ui.close();
+                }
+                selected
+            },
+        );
+        let feedback = ui.scope_id().with("split-save-result");
+        if example.inner.0.clicked() || example.inner.1 == Some(true) {
+            let message = if example.inner.0.clicked() {
+                "Save selected"
+            } else {
+                "Save As selected"
+            };
+            ui.data_mut(|data| data.insert_temp(feedback, message));
+        }
+        if let Some(message) = ui.data(|data| data.get_temp::<&'static str>(feedback)) {
+            ui.weak(message);
+        }
+        patterns::help_popover(ui, "About save actions", |ui| {
+            ui.label(
+                "Save updates the current file. Save As lets you choose another name or location.",
+            );
+        });
         orange_ui_controls::layout::toolbar(ui, tokens, |ui| {
-            let context = ui.button("Right-click for context menu");
+            let context = super::action(ui, "Right-click for context menu");
             overlay::context_menu(ui, &context, context.id.with("session-menu"), |ui| {
                 self.menu_rows(ui, tokens)
             });
@@ -1108,7 +1158,7 @@ impl Catalog {
 
     fn menu_rows(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.set_width((ui.ctx().content_rect().width() - 24.0).clamp(1.0, 170.0));
-        if components::menu_row_with_icon(
+        if orange_ui_controls::menu::row_with_icon(
             ui,
             tokens,
             "Copy project name",
@@ -1121,7 +1171,7 @@ impl Catalog {
             ui.ctx().copy_text(self.project.clone());
             overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
-        if components::menu_row_with_icon(
+        if orange_ui_controls::menu::row_with_icon(
             ui,
             tokens,
             "Rename",
@@ -1135,17 +1185,19 @@ impl Catalog {
             self.modal = Some(Dialog::Form);
             overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
-        components::menu_separator(ui, tokens);
+        orange_ui_controls::menu::separator(ui, tokens);
         if ui
             .checkbox(&mut self.menu_monitor, "Monitor input")
             .changed()
         {
             overlay::close(ui, overlay::MenuCloseBehavior::KeepOpen);
         }
-        let submenu = components::menu_row(ui, tokens, "Export", None, None, true);
+        let submenu = orange_ui_controls::menu::row(ui, tokens, "Export", None, None, true);
         overlay::show(ui, &submenu, submenu.id.with("export"), Some(132.0), |ui| {
             ui.set_width((ui.ctx().content_rect().width() - 24.0).clamp(1.0, 132.0));
-            if components::menu_row(ui, tokens, "Copy metadata", None, None, false).clicked() {
+            if orange_ui_controls::menu::row(ui, tokens, "Copy metadata", None, None, false)
+                .clicked()
+            {
                 ui.ctx().copy_text(format!("{} · 48 kHz", self.project));
                 overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
             }
@@ -1162,7 +1214,7 @@ impl Catalog {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&self.project);
                     patterns::badge(ui, tokens, Tone::Success, "Ready");
-                    if ui.button("Rename").clicked() {
+                    if super::action(ui, "Rename").clicked() {
                         self.draft.clone_from(&self.project);
                         self.modal = Some(Dialog::Form);
                     }
@@ -1176,43 +1228,45 @@ impl Catalog {
                     "The rehearsal take is ready to review."
                 });
             },
-            |ui| ui.button("Clear take").clicked(),
+            |ui| super::action(ui, "Clear take").clicked(),
         )
         .inner
         {
             self.modal = Some(Dialog::Confirm);
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Form").clicked() {
+            if super::action(ui, "Form").clicked() {
                 self.draft.clone_from(&self.project);
                 self.modal = Some(Dialog::Form);
             }
-            if ui.button("Image preview").clicked() {
+            if super::action(ui, "Image preview").clicked() {
                 self.modal = Some(Dialog::Media);
             }
-            if ui.button("Settings tabs").clicked() {
+            if super::action(ui, "Settings tabs").clicked() {
                 self.modal = Some(Dialog::Settings);
             }
             ui.menu_button("Popover", |ui| {
                 ui.strong("Session defaults");
                 ui.label("48 kHz · 256 samples");
             });
-            ui.button("Tooltip").on_hover_ui(|ui| {
+            super::action(ui, "Tooltip").on_hover_ui(|ui| {
                 ui.strong("Global Search");
                 ui.label("Jump to a component section.");
                 ui.monospace("Ctrl+K");
             });
         });
-        egui::CollapsingHeader::new("Project notebook")
-            .default_open(true)
-            .show(ui, |ui| {
+        orange_ui_controls::tree::section(
+            ui,
+            Surface::Card,
+            egui::CollapsingHeader::new("Project notebook").default_open(true),
+            |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.toggle_value(&mut self.bold, "Bold");
                     if ui.toggle_value(&mut self.checklist, "Checklist").changed() && self.checklist
                     {
                         self.notes.insert_str(0, "☐ ");
                     }
-                    if ui.button("@00:42").clicked() {
+                    if super::action(ui, "@00:42").clicked() {
                         self.timestamp = Some(42.0);
                     }
                 });
@@ -1228,7 +1282,8 @@ impl Catalog {
                         .desired_rows(2)
                         .desired_width(ui.available_width()),
                 );
-            });
+            },
+        );
     }
 
     pub(super) fn show_modal(&mut self, ui: &mut Ui, tokens: UiTokens) {
@@ -1239,7 +1294,7 @@ impl Catalog {
             Dialog::Settings => "Session settings",
             Dialog::Media => "Image preview",
         };
-        let response = patterns::dialog_with_options(
+        let response = patterns::dialog(
             ui.ctx(),
             ui.scope_id().with("patterns-dialog"),
             tokens,
@@ -1306,7 +1361,7 @@ impl Catalog {
                         Button::new(label),
                     )
                     .clicked();
-                    let cancel = ui.button("Cancel").clicked();
+                    let cancel = super::dialog_action(ui, "Cancel").clicked();
                     (accept, cancel)
                 })
                 .inner
@@ -1389,7 +1444,7 @@ impl Catalog {
         ui.separator();
         ui.strong("Inline date");
         month_header(ui, &mut self.inline_month);
-        if ui.button("Today").clicked() {
+        if super::action(ui, "Today").clicked() {
             self.inline_date = local_day();
             self.inline_month = self.inline_date;
         }
@@ -1461,23 +1516,47 @@ impl Catalog {
                             value.map_or_else(|| "Choose date".to_owned(), |date| date.to_string());
                         ui.label(format!("{label}  {value}"));
                     }
-                    if self.range.start.is_some() && ui.button("Clear").clicked() {
+                    if (self.range.start.is_some() || self.applied_range.start.is_some())
+                        && super::action(ui, "Clear dates").clicked()
+                    {
                         self.range = CalendarRange::default();
+                        self.applied_range = CalendarRange::default();
                     }
                 });
                 ui.separator();
                 month_header(ui, &mut self.range_month);
-                if ui.button("Today").clicked() {
+                if super::action(ui, "Today").clicked() {
                     self.range_month = local_day();
                 }
                 draw_months(ui, self);
+                if self.range.start.is_some() && self.range.end.is_none() {
+                    ui.weak("Choose an end date");
+                }
+                let (cancel, apply) = orange_ui_controls::confirm_cancel(
+                    ui,
+                    Surface::Card,
+                    "Apply dates",
+                    "Cancel",
+                    orange_ui_controls::ButtonTone::Primary,
+                    self.range.end.is_some() && self.range != self.applied_range,
+                );
+                if cancel.clicked() {
+                    self.range = self.applied_range;
+                }
+                if apply.clicked() {
+                    self.applied_range = self.range;
+                }
+                if let (Some(start), Some(end)) = (self.applied_range.start, self.applied_range.end)
+                {
+                    ui.weak(format!("Applied: {start} to {end}"));
+                }
             });
     }
 
     fn pickers(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.heading("Time, timer and interval");
         ui.strong("Time of day");
-        ui.checkbox(&mut self.twelve_hour, "12-hour clock");
+        super::check(ui, &mut self.twelve_hour, "12-hour clock");
         self.time.show_picker(
             ui,
             tokens,
@@ -1509,17 +1588,20 @@ impl Catalog {
                 IntervalUnit::Minutes => "minutes",
                 IntervalUnit::Hours => "hours",
             };
-            egui::ComboBox::from_id_salt("interval-unit")
-                .selected_text(label(self.interval.unit))
-                .show_ui(ui, |ui| {
-                    for unit in [
-                        IntervalUnit::Seconds,
-                        IntervalUnit::Minutes,
-                        IntervalUnit::Hours,
-                    ] {
-                        ui.selectable_value(&mut self.interval.unit, unit, label(unit));
-                    }
-                });
+            let current = label(self.interval.unit);
+            orange_ui_controls::select(
+                ui,
+                Surface::Card,
+                egui::Id::unique("interval-unit"),
+                &mut self.interval.unit,
+                current,
+                &[
+                    IntervalUnit::Seconds,
+                    IntervalUnit::Minutes,
+                    IntervalUnit::Hours,
+                ]
+                .map(|unit| (unit, label(unit))),
+            );
         });
         if let Some(count) = std::num::NonZeroU16::new(count) {
             self.interval.count = count;
@@ -1612,7 +1694,7 @@ impl Catalog {
                 ui.ctx().request_repaint_after(Duration::from_millis(100));
             }
         }
-        let change_mode = ui.checkbox(&mut self.stopwatch, "Stopwatch mode").changed();
+        let change_mode = super::check(ui, &mut self.stopwatch, "Stopwatch mode").changed();
         let shown = seconds.ceil() as u64;
         ui.monospace(format!(
             "{:02}:{:02}:{:02}",
@@ -1632,13 +1714,13 @@ impl Catalog {
                 self.timer_seconds = seconds;
                 self.timer_started = (!running).then_some(now);
             }
-            if ui.button("Reset").clicked() || change_mode {
+            if super::action(ui, "Reset").clicked() || change_mode {
                 self.timer_seconds = 0.0;
                 self.timer_started = None;
             }
             if !self.stopwatch {
                 for (label, plus) in [("+1m", 60.0), ("+5m", 300.0), ("+10m", 600.0)] {
-                    if ui.button(label).clicked() {
+                    if super::action(ui, label).clicked() {
                         seconds = (seconds + plus).min(86_400.0);
                         self.timer_seconds = seconds;
                         if self.timer_started.is_some() {
@@ -1691,7 +1773,7 @@ impl Catalog {
                 (Tone::Danger, "Error", "Export unavailable"),
             ] {
                 patterns::badge(ui, tokens, tone, label);
-                if ui.button(format!("Toast {label}")).clicked() {
+                if super::action(ui, format!("Toast {label}")).clicked() {
                     if tone == Tone::Warning {
                         self.deleted = true;
                     }
@@ -1763,7 +1845,7 @@ impl Catalog {
     }
 }
 
-fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, kind: FilterKind) {
+fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, kind: ColumnKind) {
     let condition_label = |condition| match condition {
         Condition::Any => "Any value",
         Condition::Contains => "Contains",
@@ -1775,9 +1857,9 @@ fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, ki
         Condition::Between => "Between",
     };
     let kind_label = ui.label(match kind {
-        FilterKind::Text => "Text condition",
-        FilterKind::Number => "Number condition",
-        FilterKind::Duration => "Duration condition",
+        ColumnKind::Text => "Text condition",
+        ColumnKind::Number => "Number condition",
+        ColumnKind::Duration => "Duration condition",
     });
     let trigger = ui
         .button(condition_label(filter.condition))
@@ -1799,9 +1881,9 @@ fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, ki
         },
     );
     let value_hint = match kind {
-        FilterKind::Text => "Text",
-        FilterKind::Number => "Number",
-        FilterKind::Duration => "Seconds, M:SS or H:MM:SS",
+        ColumnKind::Text => "Text",
+        ColumnKind::Number => "Number",
+        ColumnKind::Duration => "Seconds, M:SS or H:MM:SS",
     };
     if filter.condition != Condition::Any {
         let label = if filter.condition == Condition::Between {
@@ -1856,10 +1938,13 @@ fn local_day() -> CalendarDate {
 fn month_header(ui: &mut Ui, date: &mut CalendarDate) {
     ui.horizontal_wrapped(|ui| {
         let (year, month, day) = date.parts();
-        if ui.button("<").accessible_name("Previous month").clicked() {
+        if super::action(ui, "<")
+            .accessible_name("Previous month")
+            .clicked()
+        {
             *date = date.shift_month(-1);
         }
-        let month_button = ui.button(MONTHS[usize::from(month - 1)]);
+        let month_button = super::action(ui, MONTHS[usize::from(month - 1)]);
         overlay::show(
             ui,
             &month_button,
@@ -1903,7 +1988,10 @@ fn month_header(ui: &mut Ui, date: &mut CalendarDate) {
         {
             *date = CalendarDate::new(year, month, day);
         }
-        if ui.button(">").accessible_name("Next month").clicked() {
+        if super::action(ui, ">")
+            .accessible_name("Next month")
+            .clicked()
+        {
             *date = date.shift_month(1);
         }
     });

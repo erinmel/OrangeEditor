@@ -128,7 +128,7 @@ pub enum Orientation {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct StepButtons<'a> {
+pub struct ScrollButtons<'a> {
     pub previous: &'a str,
     pub next: &'a str,
     /// Fraction of the full movement per step.
@@ -142,7 +142,7 @@ pub struct Scrollbar<'a> {
     pub orientation: Orientation,
     pub thumb: ThumbShape,
     pub rail: RailStyle,
-    pub buttons: Option<StepButtons<'a>>,
+    pub buttons: Option<ScrollButtons<'a>>,
 }
 
 impl Scrollbar<'_> {

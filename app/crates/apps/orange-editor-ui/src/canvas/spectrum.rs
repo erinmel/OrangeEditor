@@ -443,6 +443,37 @@ pub(super) fn band_row(
                 " Hz",
                 t("spectrum-high-hz"),
             );
+            let trigger =
+                crate::icons::button(ui, true, crate::icons::GRID, t("spectrum-band-range"), "");
+            let popup = orange_ui_controls::overlay::show(
+                ui,
+                &trigger,
+                id.with("slider"),
+                Some(230.0),
+                |ui| {
+                    use orange_ui_controls::range_slider::range_slider;
+                    let mut bounds =
+                        [("low_hz", MIN_HZ), ("high_hz", MAX_HZ)].map(|(key, fallback)| {
+                            draft.pending[key].as_f64().map_or(fallback, |hz| hz as f32)
+                        });
+                    let response = range_slider(
+                        ui,
+                        id.with("bounds"),
+                        &mut bounds,
+                        MIN_HZ..=MAX_HZ,
+                        1.0,
+                        [t("spectrum-low-hz"), t("spectrum-high-hz")],
+                    );
+                    let [low, high] = bounds.map(f32::round);
+                    ui.label(format!("{low:.0} – {high:.0} Hz"));
+                    if response.changed() && low < high {
+                        draft.pending["low_hz"] = low.into();
+                        draft.pending["high_hz"] = high.into();
+                    }
+                    response.drag_stopped() || (response.changed() && !response.dragged())
+                },
+            );
+            commit |= popup.is_some_and(|result| result.inner);
         });
     });
     if commit

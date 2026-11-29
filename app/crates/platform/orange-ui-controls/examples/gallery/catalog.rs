@@ -5,9 +5,8 @@ use orange_ui_controls::{
     Action, ButtonGeometry, ButtonSpec, ButtonStyle, ButtonTone, CheckStyle, DialFace, KnobStyle,
     NotchPlacement, NotchStyle, NotebookOrientation, RadioStyle, SliderBehavior, SliderGuide,
     SliderMarks, SliderStyle, StepLabels, Surface, ThumbStyle, UiTokens, button, button_with,
-    checkbox,
-    components::{self, MenuItem, MenuTrigger, PasswordLabels},
-    dial, guided_slider, knob, logarithmic_slider,
+    checkbox, components, dial, guided_slider, knob, logarithmic_slider,
+    menu::{MenuItem, MenuTrigger},
     note::{Note, NoteState, NoteTone},
     notebook, pill_segmented, radio, rotary, stepped_slider,
 };
@@ -131,6 +130,7 @@ pub const ENTRIES: &[Entry] = &[
 
 #[derive(Default)]
 pub struct Fixture {
+    range_bounds: Option<[f32; 2]>,
     note: NoteState,
     segment: u8,
     checked: bool,
@@ -158,7 +158,7 @@ pub struct Fixture {
     text: String,
     email: String,
     stepper: f64,
-    recorder: orange_ui_controls::fields::KeybindRecorder,
+    recorder: orange_ui_controls::shortcut::Recorder,
     shortcut: Option<egui::KeyboardShortcut>,
     track_showcase: [f32; 3],
     areas: [String; 3],
@@ -272,7 +272,7 @@ fn render(
             )
         }
         Widget::Text => {
-            use orange_ui_controls::fields::{TextField, Validation, numeric_stepper};
+            use orange_ui_controls::fields::{TextField, Validation};
             let label = ui.label("Name");
             let id = ui.scope_id().with("name");
             TextField {
@@ -304,14 +304,13 @@ fn render(
             }
             .show(ui, id.with("email"), &mut fixture.email)
             .labelled_by(label.id);
-            numeric_stepper(
-                ui,
-                &mut fixture.stepper,
-                0.0..=120.0,
-                1.0,
-                "Count",
-                ["Decrease count", "Increase count"],
-            );
+            orange_ui_controls::fields::NumberField {
+                label: "Count",
+                range: 0.0..=120.0,
+                step: 1.0,
+                step_labels: ["Decrease count", "Increase count"],
+            }
+            .show(ui, &mut fixture.stepper);
             fixture.recorder.show(
                 ui,
                 &mut fixture.shortcut,
@@ -344,13 +343,16 @@ fn render(
                     })
                     .inner;
                 let id = ui.scope_id().with(("area", index));
-                orange_ui_controls::resizable_text_area(
+                orange_ui_controls::text_area_with_options(
                     ui,
                     Surface::Card,
                     id,
                     &mut fixture.areas[index],
                     "Write a description",
-                    options,
+                    orange_ui_controls::TextAreaOptions {
+                        resize: options,
+                        ..Default::default()
+                    },
                 )
                 .labelled_by(label.id);
             }
@@ -360,6 +362,7 @@ fn render(
             use orange_ui_controls::color_picker::{
                 ColorPickerConfig, EyedropperLabels, FavoriteLabels, Labels, Mode, PickerShape,
             };
+            ui.weak("Drag a swatch onto another picker to copy its color.");
             let shape = ui.label("Picker shape");
             pill_segmented(
                 ui,
@@ -437,7 +440,7 @@ fn render(
         }
         Widget::Note(tone) => {
             if fixture.note.dismissed {
-                let response = ui.button("Restore");
+                let response = super::action(ui, "Restore");
                 if response.clicked() {
                     fixture.note = NoteState::default();
                 }
@@ -511,38 +514,45 @@ fn render(
         }
         Widget::Password => {
             let label = ui.label("Password");
-            let response = components::password(
-                ui,
-                tokens,
-                &mut fixture.password,
-                &mut fixture.revealed,
-                PasswordLabels {
-                    field: "Password",
-                    reveal: "Show password",
-                    hide: "Hide password",
+            let response = orange_ui_controls::fields::TextField {
+                label: Some("Password"),
+                validation: if error {
+                    orange_ui_controls::fields::Validation::Error("Enter a password")
+                } else {
+                    orange_ui_controls::fields::Validation::Default
                 },
-                error.then_some("Enter a password"),
-            )
+                secret: Some(orange_ui_controls::fields::Secret {
+                    revealed: Some(&mut fixture.revealed),
+                    reveal_label: "Show password",
+                    hide_label: "Hide password",
+                }),
+                surface: Some(Surface::Card),
+                ..Default::default()
+            }
+            .show(ui, ui.make_persistent_id("password"), &mut fixture.password)
             .labelled_by(label.id);
             if !error {
                 ui.label("Always private");
-                components::password_with_reveal(
+                orange_ui_controls::fields::TextField {
+                    label: Some("Always private"),
+                    secret: Some(orange_ui_controls::fields::Secret {
+                        revealed: None,
+                        reveal_label: "",
+                        hide_label: "",
+                    }),
+                    surface: Some(Surface::Card),
+                    ..Default::default()
+                }
+                .show(
                     ui,
-                    tokens,
+                    ui.make_persistent_id("masked-password"),
                     &mut fixture.masked_password,
-                    None,
-                    PasswordLabels {
-                        field: "Always private",
-                        reveal: "",
-                        hide: "",
-                    },
-                    None,
                 );
             }
             response
         }
         Widget::Menu(kind) => {
-            ui.checkbox(&mut fixture.extra_item, "Show Rename");
+            super::check(ui, &mut fixture.extra_item, "Show Rename");
             let caption = match kind {
                 MenuTrigger::Button => "Actions",
                 MenuTrigger::Context => "Right-click or press Enter",
@@ -579,7 +589,7 @@ fn render(
                     enabled: true,
                 });
             }
-            if components::menu_with_icons(
+            if orange_ui_controls::menu::show_with_icons(
                 ui,
                 tokens,
                 &trigger,
@@ -605,21 +615,23 @@ fn render(
             trigger
         }
         Widget::Modal => {
-            let response = ui.button("Open modal");
+            let response = super::action(ui, "Open modal");
             fixture.modal |= response.clicked();
             if fixture.modal {
-                let modal = orange_ui_controls::patterns::dialog_with_close(
+                let modal = orange_ui_controls::patterns::dialog(
                     ui.ctx(),
                     Id::unique("gallery-modal").with(response.id),
                     tokens,
-                    "Sync settings",
-                    Some("Close dialog"),
+                    orange_ui_controls::patterns::DialogOptions {
+                        close_label: Some("Close dialog"),
+                        ..orange_ui_controls::patterns::DialogOptions::new("Sync settings")
+                    },
                     |ui| {
                         ui.label("Changes sync when connected.");
                     },
-                    |ui, _| ui.button("Done").clicked(),
+                    |ui, _| super::dialog_action(ui, "Done").clicked(),
                 );
-                if modal.inner.0 || modal.inner.1 || modal.should_close() {
+                if modal.action || modal.close.is_some() {
                     fixture.modal = false;
                     response.request_focus();
                 }
@@ -707,6 +719,32 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
 }
 
 fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
+    ui.label("Frequency range");
+    let [mut low, mut high] = *fixture.range_bounds.get_or_insert([250.0, 1800.0]);
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut low)
+                .range(20.0..=high)
+                .suffix(" Hz"),
+        )
+        .accessible_name("Lower frequency");
+        ui.add(
+            egui::DragValue::new(&mut high)
+                .range(low..=4000.0)
+                .suffix(" Hz"),
+        )
+        .accessible_name("Upper frequency");
+    });
+    let mut bounds = [low, high];
+    orange_ui_controls::range_slider::range_slider(
+        ui,
+        ui.scope_id().with("frequency-range"),
+        &mut bounds,
+        20.0..=4000.0,
+        20.0,
+        ["Lower frequency", "Upper frequency"],
+    );
+    fixture.range_bounds = Some(bounds);
     let label = ui.label(format!("Continuous · {:.0}%", fixture.continuous));
     guided_slider(
         ui,

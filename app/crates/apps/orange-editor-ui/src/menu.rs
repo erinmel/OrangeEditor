@@ -640,14 +640,23 @@ impl Editor {
                             } else {
                                 &shortcut
                             };
-                            if orange_ui_controls::menu_item(
-                                ui,
-                                icons::centered(entry.icon),
-                                entry.label,
-                                shortcut,
-                                entry.enabled,
-                            )
-                            .clicked()
+                            let tokens =
+                                orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+                            if ui
+                                .add_enabled_ui(entry.enabled, |ui| {
+                                    orange_ui_controls::menu::row_with_icon(
+                                        ui,
+                                        tokens,
+                                        entry.label,
+                                        (!shortcut.is_empty()).then_some(shortcut),
+                                        false,
+                                        |ui, rect, ink| {
+                                            icons::paint_command(ui, rect, entry.icon, ink)
+                                        },
+                                    )
+                                })
+                                .inner
+                                .clicked()
                             {
                                 chosen = Some(entry.command);
                             }

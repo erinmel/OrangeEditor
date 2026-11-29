@@ -15,18 +15,18 @@ pub enum Status {
 }
 
 impl Status {
-    fn ink(self, tokens: UiTokens) -> egui::Color32 {
-        let theme = tokens.theme;
+    /// The semantic tone the status is drawn in.
+    pub const fn tone(self) -> crate::Tone {
         match self {
-            Self::Connected => theme.success(),
-            Self::Degraded => theme.warning,
-            Self::Disconnected => theme.danger,
-            Self::Idle => theme.text_muted,
+            Self::Connected => crate::Tone::Success,
+            Self::Degraded => crate::Tone::Warning,
+            Self::Disconnected => crate::Tone::Danger,
+            Self::Idle => crate::Tone::Neutral,
         }
     }
 
     fn dot(self, tokens: UiTokens) -> Atom<'static> {
-        let ink = self.ink(tokens);
+        let ink = self.tone().ink(tokens);
         Atom::paint(Vec2::splat(13.0), move |ui, args| {
             let at = args.rect.center();
             ui.painter()
@@ -102,11 +102,7 @@ pub fn dropdown_with_actions(
                             ui.horizontal(|ui| {
                                 let (dot, _) =
                                     ui.allocate_exact_size(Vec2::splat(13.0), egui::Sense::hover());
-                                let ink = crate::theme::ensure_contrast(
-                                    service.status.ink(tokens),
-                                    fill,
-                                    3.0,
-                                );
+                                let ink = service.status.tone().on(tokens.theme, fill, false);
                                 ui.painter().circle_filled(dot.center(), 3.2, ink);
                                 ui.strong(service.name);
                             });

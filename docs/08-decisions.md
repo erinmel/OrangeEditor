@@ -1066,3 +1066,34 @@ heavy one slows the others' event turns but never flows without events. Deliveri
 queued for a run that is replaced are dropped, as messages to a stopped run are.
 
 **Contracts.** 02 (the host), 03 (C12c host transport).
+
+## ADR-36 - Cameras and video files go through the operating system
+
+**Decision.** `orange-media` lists cameras, captures them and decodes video files
+with the operating system's own media framework. On Windows that is Media
+Foundation through the pinned `windows` crate: device sources for cameras and the
+source reader, with software video processing, for files. Animated GIFs go through
+the Windows Imaging Component, composed with each frame's offset and disposal. The reader picks the
+camera's own uncompressed format that fits the preview before converting to RGB32.
+Frames leave the crate as RGBA8 buffers and audio as mono samples, so it depends on
+no UI toolkit. Capture runs on its own thread, each call starts COM and Media
+Foundation on a thread the crate owns, and the caller only takes the newest frame.
+Microphone input stays on `cpal`, which already uses WASAPI, Core Audio and ALSA.
+
+**Why.** Every Windows install has Media Foundation with H.264 and MJPEG decoding,
+and it is how other desktop apps reach a webcam, so a user installs nothing. The
+gallery's earlier adapter started an FFmpeg process. That failed on machines
+without FFmpeg, and it added a process per stream and a pipe copy per frame.
+
+**Alternatives.** FFmpeg as a process (needs an install, as above) or linked
+(a large native build and codec licensing); a cross-platform camera crate (an
+extra dependency that still needs a separate decoder for files); GStreamer (a
+system install on Windows and macOS).
+
+**Consequences.** Windows is the only implemented backend. macOS (AVFoundation)
+and Linux (V4L2 for cameras; decoding to be chosen) report `Unsupported` until
+they are built and tested on those systems. Codecs follow what the system has, so
+a file plays on one machine and not another when a codec pack differs. A camera
+that another application holds reports `MediaError::InUse`.
+
+**Contracts.** 02 (crates), 22 (media controls).

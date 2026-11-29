@@ -1,6 +1,5 @@
 //! Keyboard navigation and presentation for searchable catalogues.
-use crate::{Surface, TreeStyle};
-use egui::{Id, Key, Modifiers, Response, Sense, Ui};
+use egui::{Id, Key, Modifiers, Response, Ui};
 
 /// Holds the query and current result independently of a catalogue's data and ranking.
 #[derive(Debug, Default)]
@@ -52,6 +51,15 @@ impl CatalogueState {
 
     /// Call before drawing the search field so its caret and focus survive navigation.
     pub fn search_input(&mut self, ui: &mut Ui, search_id: Id) -> SearchInput {
+        self.navigation_input(ui, search_id, false)
+    }
+
+    pub(crate) fn navigation_input(
+        &mut self,
+        ui: &mut Ui,
+        search_id: Id,
+        allow_empty: bool,
+    ) -> SearchInput {
         if !ui.memory(|memory| memory.has_focus(search_id)) {
             self.composing = false;
             return SearchInput::default();
@@ -67,7 +75,7 @@ impl CatalogueState {
                     ime_event = true;
                 }
             }
-            if self.composing || ime_event || !self.is_searching() {
+            if self.composing || ime_event || (!allow_empty && !self.is_searching()) {
                 return SearchInput::default();
             }
             let mut keys = SearchInput::default();
@@ -105,6 +113,16 @@ impl CatalogueState {
         field: &Response,
         result_count: usize,
     ) -> SearchNavigation {
+        self.update_navigation(input, field, result_count, false)
+    }
+
+    pub(crate) fn update_navigation(
+        &mut self,
+        input: SearchInput,
+        field: &Response,
+        result_count: usize,
+        allow_empty: bool,
+    ) -> SearchNavigation {
         if field.changed() || result_count == 0 {
             self.reset_current();
         }
@@ -116,7 +134,9 @@ impl CatalogueState {
             .min(last)
             .saturating_sub(input.up);
         SearchNavigation {
-            current: (self.is_searching() && field.has_focus() && result_count != 0)
+            current: ((allow_empty || self.is_searching())
+                && field.has_focus()
+                && result_count != 0)
                 .then_some(self.current),
             activate: input.enter,
             reveal: field.changed() || input.up != 0 || input.down != 0 || self.current != previous,
@@ -138,53 +158,6 @@ impl SearchNavigation {
     }
 }
 
-/// Draw a branch. Filtered trees open their matching branches independently of browse state.
-#[allow(clippy::too_many_arguments)]
-pub fn branch<R>(
-    ui: &mut Ui,
-    surface: Surface,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    label: impl Into<egui::WidgetText>,
-    default_open: bool,
-    searching: bool,
-    style: TreeStyle,
-    contents: impl FnOnce(&mut Ui) -> R,
-) -> egui::CollapsingResponse<R> {
-    crate::tree_section_styled(
-        ui,
-        surface,
-        egui::CollapsingHeader::new(label)
-            .id_salt((salt, searching))
-            .default_open(default_open || searching)
-            .open(searching.then_some(true)),
-        style,
-        contents,
-    )
-}
-
-/// Allocate a result with shared selection chrome and a plain-text accessible name.
-/// The caller draws the result's text, icons, or preview inside the returned rectangle.
-pub fn result_row(
-    ui: &mut Ui,
-    surface: Surface,
-    height: f32,
-    name: &str,
-    current: bool,
-    sense: Sense,
-) -> Response {
-    let (_, row) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), sense);
-    row.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::accesskit::Role::Button,
-            ui.is_enabled(),
-            current,
-            name,
-        )
-    });
-    crate::list_row(ui, surface, &row, current);
-    row
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,28 +173,6 @@ mod tests {
         assert!(!state.is_searching());
         assert_eq!(state.current, 0);
         assert!(!state.composing);
-    }
-
-    #[test]
-    fn search_opens_matching_branches_without_changing_browse_disclosure() {
-        let context = egui::Context::default();
-        for searching in [false, true, false] {
-            context
-                .run_ui(egui::RawInput::default(), |ui| {
-                    let response = branch(
-                        ui,
-                        Surface::Panel,
-                        "tools",
-                        "Tools",
-                        false,
-                        searching,
-                        TreeStyle::default(),
-                        |ui| ui.label("Measure"),
-                    );
-                    assert_eq!(response.body_returned.is_some(), searching);
-                })
-                .drop_without_applying_deltas();
-        }
     }
 
     #[test]

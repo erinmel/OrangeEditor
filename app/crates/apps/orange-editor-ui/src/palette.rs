@@ -40,7 +40,7 @@ pub(crate) fn result_row(
     let height = preview.map_or(if comment_preview { 84.0 } else { 28.0 }, |(_, size, _)| {
         size.y + 12.0
     });
-    let response = orange_ui_controls::catalogue::result_row(
+    let response = orange_ui_controls::tree::leaf(
         ui,
         crate::controls::Surface::Panel,
         height,
@@ -1053,41 +1053,12 @@ pub(crate) fn catalog_section(definition: &str) -> Option<(&'static str, &'stati
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn category_branch(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
+/// The coloured glyph and help text that lead a category in the node catalogue.
+pub(crate) fn category_icon(
     category: &str,
     definition: &str,
     language: &str,
-    searching: bool,
-    style: orange_ui_controls::TreeStyle,
-    contents: impl FnOnce(&mut egui::Ui),
-) {
-    let (heading, help) = category_heading(category, definition, language);
-    let response = orange_ui_controls::catalogue::branch(
-        ui,
-        crate::controls::Surface::Panel,
-        salt,
-        heading,
-        false,
-        searching,
-        style,
-        contents,
-    )
-    .header_response
-    .on_hover_text(t(help));
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_label(category);
-        node.set_description(t(help));
-    });
-}
-
-fn category_heading(
-    category: &str,
-    definition: &str,
-    language: &str,
-) -> (egui::text::LayoutJob, &'static str) {
+) -> (orange_ui_controls::tree::TreeIcon, &'static str) {
     let group = catalog_group(definition).filter(|group| group.name(language) == category);
     let (glyph, color, help) = group.map_or_else(
         || badge(definition),
@@ -1096,15 +1067,12 @@ fn category_heading(
             (glyph, color, group.help)
         },
     );
-    let mut job = egui::text::LayoutJob::default();
-    let mut content = [0; 4];
-    job.append(
-        glyph.encode_utf8(&mut content),
-        0.0,
-        egui::TextFormat::simple(egui::FontId::new(13.0, crate::icons::family()), color),
-    );
-    job.append(category, 6.0, egui::TextFormat::default());
-    (job, help)
+    let icon = orange_ui_controls::tree::TreeIcon {
+        glyph,
+        color,
+        family: crate::icons::family(),
+    };
+    (icon, help)
 }
 
 fn family(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -2272,7 +2240,10 @@ mod tests {
                     None,
                 );
                 height = row.rect.height();
-                row_layer = Some((row.rect, orange_ui_controls::Theme::of(ui).secondary));
+                row_layer = Some((
+                    row.rect,
+                    orange_ui_controls::ControlColors::of(ui).secondary,
+                ));
             },
         );
         output.textures_delta.clear();

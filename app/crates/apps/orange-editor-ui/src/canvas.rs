@@ -445,8 +445,6 @@ pub struct Canvas {
     boxing: Option<Pos2>,
     /// Where the pointer is, in graph units, while it is over the canvas.
     pointer: Option<Pos2>,
-    /// A number being dragged on a card, shown before it is let go and written.
-    number_drag: Option<(NodeId, String, f32)>,
     /// Text being typed on a card, and whether its field has had the keys yet.
     typing: Option<(NodeId, String, String, bool)>,
     expanded_text: Option<ExpandedText>,
@@ -541,7 +539,6 @@ impl Default for Canvas {
             front: None,
             boxing: None,
             pointer: None,
-            number_drag: None,
             typing: None,
             expanded_text: None,
             text_heights: BTreeMap::new(),
@@ -3463,14 +3460,14 @@ fn stepped(value: Option<&str>, pixels: f32, whole: bool, ty: &str) -> String {
 
 /// A number's field on a card: the value framed like every field, across the whole
 /// field, with its unit dimmed at the right end. A click types; a sideways drag steps.
-fn number_field(
-    ui: &mut egui::Ui,
+fn paint_number_field(
+    ui: &egui::Ui,
     slot: Rect,
-    id: egui::Id,
+    touched: &egui::Response,
     value: Option<&str>,
     default: Option<&str>,
     unit: &str,
-) -> egui::Response {
+) {
     let colors = Palette::of(ui);
     let zoom = slot.height() / card::CONTROL;
     // An input with no value shows its default dimmed, or a dash when it has none.
@@ -3482,18 +3479,11 @@ fn number_field(
     // 0.7071067811865476 reads 0.70711; typing still starts from the exact number.
     let compact = compact_decimal(text);
     let text = compact.as_deref().unwrap_or(text);
-    let touched = ui
-        .interact(slot, id, Sense::click_and_drag())
-        .on_hover_text(t("number-drag-hint"));
     let active = touched.hovered() || touched.dragged();
-    if active {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-    }
     let painter = ui.painter();
     fields::frame(painter, slot, zoom, &colors, active || touched.has_focus());
     let suffix = (!unit.is_empty()).then(|| (unit, colors.weak, FontId::proportional(11.5 * zoom)));
     let _ = fields::field_text_in(painter, slot, zoom, text, ink, suffix);
-    touched
 }
 
 /// A decimal with more than five places, rounded to five without trailing zeros; `None`

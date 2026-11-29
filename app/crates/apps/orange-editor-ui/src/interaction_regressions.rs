@@ -325,8 +325,8 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 ui.horizontal(|ui| {
                     rects = [
                         icons::button(ui, true, icons::SETTINGS, "Settings", "").rect,
-                        icons::run_button(ui, true, false).rect,
-                        icons::run_button(ui, true, true).rect,
+                        icons::run_button(ui, true, false, egui::Sense::click()).rect,
+                        icons::run_button(ui, true, true, egui::Sense::click()).rect,
                         icons::button(ui, false, icons::SAVE, "Save", "").rect,
                     ];
                 });

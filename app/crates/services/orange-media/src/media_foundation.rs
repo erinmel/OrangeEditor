@@ -1,0 +1,588 @@
+//! Media Foundation: camera enumeration and capture through device sources, and file
+//! decoding through the source reader. Every call runs on a thread this module starts
+//! and initializes for COM, so callers on any apartment, including a UI thread, are safe.
+#![allow(unsafe_code)]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+
+use windows::Win32::Media::MediaFoundation::{
+    IMFActivate, IMFAttributes, IMFMediaSource, IMFSample, IMFSourceReader,
+    MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_HW_MFT_FAILED_START_STREAMING,
+    MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_DEFAULT_STRIDE,
+    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
+    MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
+    MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
+    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MF_VERSION, MFAudioFormat_Float,
+    MFCreateAttributes, MFCreateMediaType, MFCreateSourceReaderFromMediaSource,
+    MFCreateSourceReaderFromURL, MFEnumDeviceSources, MFMediaType_Audio, MFMediaType_Video,
+    MFSTARTUP_FULL, MFShutdown, MFStartup, MFVideoFormat_MJPG, MFVideoFormat_NV12,
+    MFVideoFormat_RGB32, MFVideoFormat_YUY2,
+};
+use windows::Win32::System::Com::{
+    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
+use windows_core::{GUID, HSTRING, PWSTR};
+
+use crate::convert::{bgrx_to_rgba, fit_into, mono_resampled};
+use crate::{CameraInfo, CameraOptions, DecodeOptions, Feed, Frame, MediaError};
+
+const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+const FIRST_AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
+const ALL_STREAMS: u32 = MF_SOURCE_READER_ALL_STREAMS.0 as u32;
+/// Media Foundation times are in 100-nanosecond units.
+const TICKS_PER_SECOND: f64 = 10_000_000.0;
+
+fn system(operation: &'static str) -> impl FnOnce(windows_core::Error) -> MediaError {
+    move |error| MediaError::System {
+        operation,
+        detail: error.message(),
+    }
+}
+
+/// COM in the multithreaded apartment and Media Foundation, for the current thread.
+struct Session {
+    com: bool,
+}
+
+impl Session {
+    fn start() -> Result<Self, MediaError> {
+        // SAFETY: called once per thread before any COM call on it. A thread already in
+        // another apartment keeps it (RPC_E_CHANGED_MODE) and is not uninitialized here.
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        // SAFETY: MFStartup has no preconditions beyond COM, which is initialized above.
+        if let Err(error) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) } {
+            if com {
+                // SAFETY: balances the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+            }
+            return Err(system("Starting Media Foundation")(error));
+        }
+        Ok(Self { com })
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // SAFETY: balances the successful MFStartup of this session; every Media
+        // Foundation object of the thread was released before the session drops.
+        let _ = unsafe { MFShutdown() };
+        if self.com {
+            // SAFETY: balances the successful CoInitializeEx of this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Runs `work` on a fresh thread with its own session and waits for the answer.
+pub(crate) fn on_worker<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, MediaError> + Send + 'static,
+) -> Result<T, MediaError> {
+    std::thread::spawn(move || {
+        let _session = Session::start()?;
+        work()
+    })
+    .join()
+    .unwrap_or_else(|_| {
+        Err(MediaError::System {
+            operation: "Media worker",
+            detail: "the worker thread panicked".into(),
+        })
+    })
+}
+
+fn attributes(count: u32) -> Result<IMFAttributes, MediaError> {
+    let mut attributes = None;
+    // SAFETY: the out pointer refers to a live local that receives an owned reference.
+    unsafe { MFCreateAttributes(&mut attributes, count) }
+        .map_err(system("Creating media attributes"))?;
+    attributes.ok_or(MediaError::System {
+        operation: "Creating media attributes",
+        detail: "no attribute store was returned".into(),
+    })
+}
+
+/// The video capture devices, as activation objects.
+fn devices() -> Result<Vec<IMFActivate>, MediaError> {
+    let filter = attributes(1)?;
+    // SAFETY: both GUIDs are static constants that outlive the call.
+    unsafe {
+        filter.SetGUID(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+        )
+    }
+    .map_err(system("Listing cameras"))?;
+    let mut array: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count = 0_u32;
+    // SAFETY: the out pointers refer to live locals; on success Windows hands over an
+    // array of `count` activation objects allocated with CoTaskMemAlloc.
+    unsafe { MFEnumDeviceSources(&filter, &mut array, &mut count) }
+        .map_err(system("Listing cameras"))?;
+    let mut devices = Vec::with_capacity(count as usize);
+    if !array.is_null() {
+        for index in 0..count as usize {
+            // SAFETY: `index` is below `count`, so the element lies in the array, and
+            // taking it moves the reference it owns into the vector exactly once.
+            if let Some(device) = unsafe { (*array.add(index)).take() } {
+                devices.push(device);
+            }
+        }
+        // SAFETY: the array came from CoTaskMemAlloc and every element was moved out.
+        unsafe { CoTaskMemFree(Some(array.cast_const().cast())) };
+    }
+    Ok(devices)
+}
+
+fn string(attributes: &IMFAttributes, key: &GUID) -> Result<String, MediaError> {
+    let mut value = PWSTR::null();
+    let mut length = 0_u32;
+    // SAFETY: `key` outlives the call and the out pointers refer to live locals; Windows
+    // allocates the string with CoTaskMemAlloc.
+    unsafe { attributes.GetAllocatedString(key, &mut value, &mut length) }
+        .map_err(system("Reading a device name"))?;
+    // SAFETY: on success `value` is a valid null-terminated UTF-16 string.
+    let text = unsafe { value.to_string() }.unwrap_or_default();
+    // SAFETY: the string came from CoTaskMemAlloc and is not used after this.
+    unsafe { CoTaskMemFree(Some(value.0.cast_const().cast())) };
+    Ok(text)
+}
+
+pub(crate) fn cameras() -> Result<Vec<CameraInfo>, MediaError> {
+    on_worker(|| {
+        devices()?
+            .iter()
+            .map(|device| {
+                Ok(CameraInfo {
+                    name: string(device, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)?,
+                    id: string(
+                        device,
+                        &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                    )?,
+                })
+            })
+            .collect()
+    })
+}
+
+/// Attributes that let the reader decode and convert to RGB32 for us.
+fn reader_attributes() -> Result<IMFAttributes, MediaError> {
+    let attributes = attributes(2)?;
+    // SAFETY: the GUIDs are static constants. Software transforms keep capture and
+    // decoding independent of GPU decoder availability.
+    unsafe {
+        attributes
+            .SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)
+            .and_then(|()| attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 0))
+    }
+    .map_err(system("Configuring the media reader"))?;
+    Ok(attributes)
+}
+
+/// Reads only `stream`, which must exist.
+fn select_only(reader: &IMFSourceReader, stream: u32) -> windows_core::Result<()> {
+    // SAFETY: the stream constants are valid selectors for any reader.
+    unsafe {
+        reader.SetStreamSelection(ALL_STREAMS, false)?;
+        reader.SetStreamSelection(stream, true)
+    }
+}
+
+/// The size and row stride of RGB32 frames from `reader`'s first video stream.
+struct Layout {
+    width: usize,
+    height: usize,
+    stride: isize,
+}
+
+fn rgb32(reader: &IMFSourceReader) -> windows_core::Result<Layout> {
+    // SAFETY: the media type is a fresh object and the GUIDs are static constants.
+    unsafe {
+        let wanted = MFCreateMediaType()?;
+        wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+        reader.SetCurrentMediaType(FIRST_VIDEO, None, &wanted)?;
+    }
+    layout(reader)
+}
+
+fn layout(reader: &IMFSourceReader) -> windows_core::Result<Layout> {
+    // SAFETY: the reader has a current video type once RGB32 was accepted.
+    let current = unsafe { reader.GetCurrentMediaType(FIRST_VIDEO) }?;
+    // SAFETY: the GUID is a static constant.
+    let size = unsafe { current.GetUINT64(&MF_MT_FRAME_SIZE) }?;
+    let (width, height) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
+    // A missing stride means tightly packed, top-down rows. The attribute holds a
+    // signed value; negative means bottom-up.
+    // SAFETY: the GUID is a static constant.
+    let stride = unsafe { current.GetUINT32(&MF_MT_DEFAULT_STRIDE) }
+        .map_or(width as isize * 4, |stride| stride as i32 as isize);
+    Ok(Layout {
+        width,
+        height,
+        stride,
+    })
+}
+
+/// Copies one RGB32 sample out as an RGBA frame.
+fn frame(sample: &IMFSample, layout: &Layout) -> Option<Frame> {
+    // SAFETY: the sample is a live object returned by ReadSample.
+    let buffer = unsafe { sample.ConvertToContiguousBuffer() }.ok()?;
+    let mut data = std::ptr::null_mut();
+    let mut length = 0_u32;
+    // SAFETY: the out pointers refer to live locals; the buffer stays locked until the
+    // matching Unlock below and is not used after it.
+    unsafe { buffer.Lock(&mut data, None, Some(&mut length)) }.ok()?;
+    let frame = if data.is_null() {
+        None
+    } else {
+        // SAFETY: while locked, `data` points to `length` readable bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(data, length as usize) };
+        let top = if layout.stride < 0 {
+            layout.height.saturating_sub(1) * layout.stride.unsigned_abs()
+        } else {
+            0
+        };
+        bgrx_to_rgba(bytes, layout.width, layout.height, top, layout.stride)
+    };
+    // SAFETY: balances the successful Lock above.
+    let _ = unsafe { buffer.Unlock() };
+    frame
+}
+
+/// One read from the reader: its flags, timestamp in seconds and sample.
+fn read(
+    reader: &IMFSourceReader,
+    stream: u32,
+) -> windows_core::Result<(i32, f64, Option<IMFSample>)> {
+    let mut flags = 0_u32;
+    let mut time = 0_i64;
+    let mut sample = None;
+    // SAFETY: the out pointers refer to live locals; ReadSample is synchronous because
+    // no callback was configured.
+    unsafe {
+        reader.ReadSample(
+            stream,
+            0,
+            None,
+            Some(&mut flags),
+            Some(&mut time),
+            Some(&mut sample),
+        )
+    }?;
+    Ok((flags as i32, time as f64 / TICKS_PER_SECOND, sample))
+}
+
+pub(crate) fn capture(
+    camera: &CameraInfo,
+    options: CameraOptions,
+    feed: Arc<Feed>,
+    on_frame: Box<dyn Fn() + Send>,
+) -> Result<JoinHandle<()>, MediaError> {
+    let id = camera.id.clone();
+    let (ready, opened) = mpsc::sync_channel(1);
+    let thread = std::thread::spawn(move || {
+        let opened = Session::start().and_then(|session| {
+            let device = devices()?
+                .into_iter()
+                .find(|device| {
+                    string(
+                        device,
+                        &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+                    )
+                    .ok()
+                        == Some(id.clone())
+                })
+                .ok_or(MediaError::Stopped)?;
+            // SAFETY: activation creates the device's media source for this thread.
+            let source: IMFMediaSource =
+                unsafe { device.ActivateObject() }.map_err(system("Opening the camera"))?;
+            let attributes = reader_attributes()?;
+            // SAFETY: the source and attributes are live objects of this thread.
+            let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source, &attributes) }
+                .map_err(system("Opening the camera"))?;
+            select_only(&reader, FIRST_VIDEO).map_err(system("Opening the camera"))?;
+            choose_capture_format(&reader, options);
+            let layout = rgb32(&reader).map_err(system("Choosing a camera format"))?;
+            Ok((session, device, reader, layout))
+        });
+        let (session, device, reader, mut layout) = match opened {
+            Ok(opened) => {
+                let _ = ready.send(Ok(()));
+                opened
+            }
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        };
+        while !feed.stop.load(Ordering::Acquire) {
+            let (flags, _, sample) = match read(&reader, FIRST_VIDEO) {
+                Ok(read) => read,
+                Err(error) => {
+                    feed.fail(if error.code() == MF_E_HW_MFT_FAILED_START_STREAMING {
+                        MediaError::InUse
+                    } else {
+                        system("Reading the camera")(error)
+                    });
+                    break;
+                }
+            };
+            if flags & (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0) != 0 {
+                feed.fail(MediaError::Stopped);
+                break;
+            }
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 != 0
+                && let Ok(changed) = layout_of(&reader)
+            {
+                layout = changed;
+            }
+            if let Some(image) = sample.as_ref().and_then(|sample| frame(sample, &layout)) {
+                feed.publish(fit_into(
+                    &image,
+                    options.max_width,
+                    options.max_height,
+                    false,
+                ));
+                on_frame();
+            }
+        }
+        drop(reader);
+        // SAFETY: releases the device source this thread activated.
+        let _ = unsafe { device.ShutdownObject() };
+        drop(device);
+        drop(session);
+    });
+    match opened.recv() {
+        Ok(Ok(())) => Ok(thread),
+        Ok(Err(error)) => {
+            let _ = thread.join();
+            Err(error)
+        }
+        Err(_) => {
+            let _ = thread.join();
+            Err(MediaError::Stopped)
+        }
+    }
+}
+
+fn layout_of(reader: &IMFSourceReader) -> windows_core::Result<Layout> {
+    layout(reader)
+}
+
+pub(crate) fn decode(
+    path: &Path,
+    options: DecodeOptions,
+) -> Result<(Vec<u8>, Vec<f32>), MediaError> {
+    let url = HSTRING::from(path.as_os_str());
+    on_worker(move || {
+        let frames = decode_video(&url, options)?;
+        let count = frames.len() / (options.width * options.height * 4).max(1);
+        let mut audio = decode_audio(&url, options).unwrap_or_default();
+        if !audio.is_empty() {
+            audio.resize(
+                (count as f32 / options.fps * options.audio_rate as f32) as usize,
+                0.0,
+            );
+        }
+        Ok((frames, audio))
+    })
+}
+
+fn open_file(url: &HSTRING) -> Result<IMFSourceReader, MediaError> {
+    let attributes = reader_attributes()?;
+    // SAFETY: the URL and attributes outlive the call.
+    unsafe { MFCreateSourceReaderFromURL(url, &attributes) }
+        .map_err(system("Opening the video file"))
+}
+
+fn decode_video(url: &HSTRING, options: DecodeOptions) -> Result<Vec<u8>, MediaError> {
+    let reader = open_file(url)?;
+    select_only(&reader, FIRST_VIDEO).map_err(|_| MediaError::NoVideo)?;
+    let mut layout = rgb32(&reader).map_err(|_| MediaError::NoVideo)?;
+    let fps = f64::from(options.fps.max(1.0));
+    let limit = f64::from(options.max_seconds.max(0.0));
+    let mut frames = Vec::new();
+    let mut target = 0_u32;
+    // The newest decoded frame, letterboxed once it is first needed.
+    let mut previous: Option<(f64, IMFSample, Layout)> = None;
+    let mut converted: Option<Frame> = None;
+    let emit = |frames: &mut Vec<u8>,
+                previous: &Option<(f64, IMFSample, Layout)>,
+                converted: &mut Option<Frame>| {
+        if converted.is_none()
+            && let Some((_, sample, layout)) = previous
+            && let Some(image) = frame(sample, layout)
+        {
+            *converted = Some(fit_into(&image, options.width, options.height, true));
+        }
+        if let Some(image) = converted {
+            frames.extend_from_slice(&image.rgba);
+        }
+    };
+    loop {
+        let (flags, time, sample) =
+            read(&reader, FIRST_VIDEO).map_err(system("Decoding the video"))?;
+        if flags & MF_SOURCE_READERF_ERROR.0 != 0 {
+            break;
+        }
+        if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 != 0 {
+            layout = layout_of(&reader).map_err(system("Decoding the video"))?;
+        }
+        let ended = flags & MF_SOURCE_READERF_ENDOFSTREAM.0 != 0;
+        let Some(sample) = sample else {
+            if ended {
+                break;
+            }
+            continue;
+        };
+        let time = time.min(limit);
+        while f64::from(target) / fps < time {
+            if previous.is_none() {
+                break;
+            }
+            emit(&mut frames, &previous, &mut converted);
+            target += 1;
+        }
+        let copy = Layout {
+            width: layout.width,
+            height: layout.height,
+            stride: layout.stride,
+        };
+        previous = Some((time, sample, copy));
+        converted = None;
+        if ended || time >= limit {
+            break;
+        }
+    }
+    let last = previous.as_ref().map_or(0.0, |(time, _, _)| *time);
+    while f64::from(target) / fps <= last && f64::from(target) / fps < limit || target == 0 {
+        if previous.is_none() {
+            return Err(MediaError::NoVideo);
+        }
+        emit(&mut frames, &previous, &mut converted);
+        target += 1;
+    }
+    Ok(frames)
+}
+
+fn decode_audio(url: &HSTRING, options: DecodeOptions) -> Result<Vec<f32>, MediaError> {
+    let reader = open_file(url)?;
+    select_only(&reader, FIRST_AUDIO).map_err(system("Decoding audio"))?;
+    // SAFETY: the media type is a fresh object and the GUIDs are static constants. The
+    // reader fills in the rate and channels of the decoded stream.
+    let current = unsafe {
+        let wanted = MFCreateMediaType().map_err(system("Decoding audio"))?;
+        wanted
+            .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)
+            .map_err(system("Decoding audio"))?;
+        wanted
+            .SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)
+            .map_err(system("Decoding audio"))?;
+        reader
+            .SetCurrentMediaType(FIRST_AUDIO, None, &wanted)
+            .map_err(system("Decoding audio"))?;
+        reader
+            .GetCurrentMediaType(FIRST_AUDIO)
+            .map_err(system("Decoding audio"))?
+    };
+    // SAFETY: the GUIDs are static constants.
+    let (channels, rate) = unsafe {
+        (
+            current.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(1),
+            current
+                .GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)
+                .unwrap_or(options.audio_rate),
+        )
+    };
+    let limit = f64::from(options.max_seconds.max(0.0));
+    let mut interleaved = Vec::new();
+    loop {
+        let (flags, time, sample) = read(&reader, FIRST_AUDIO).map_err(system("Decoding audio"))?;
+        if let Some(sample) = sample {
+            // SAFETY: the sample is a live object returned by ReadSample.
+            let buffer =
+                unsafe { sample.ConvertToContiguousBuffer() }.map_err(system("Decoding audio"))?;
+            let mut data = std::ptr::null_mut();
+            let mut length = 0_u32;
+            // SAFETY: the out pointers refer to live locals; unlocked right after use.
+            unsafe { buffer.Lock(&mut data, None, Some(&mut length)) }
+                .map_err(system("Decoding audio"))?;
+            if !data.is_null() {
+                // SAFETY: while locked, `data` points to `length` readable bytes.
+                let bytes = unsafe { std::slice::from_raw_parts(data, length as usize) };
+                interleaved.extend(
+                    bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|bytes| f32::from_le_bytes(*bytes)),
+                );
+            }
+            // SAFETY: balances the successful Lock above.
+            let _ = unsafe { buffer.Unlock() };
+        }
+        if flags & (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0) != 0
+            || time >= limit
+        {
+            break;
+        }
+    }
+    let mut mono = mono_resampled(&interleaved, channels as usize, rate, options.audio_rate);
+    mono.truncate((limit * f64::from(options.audio_rate)) as usize);
+    Ok(mono)
+}
+
+/// Picks the camera's own format before conversion: an uncompressed one (NV12 or YUY2)
+/// that fits the preview, at a usable frame rate. Letting the reader take the
+/// camera's default can start a full-HD MJPEG stream whose hardware decoder fails to
+/// start, and a preview has no use for more pixels than it shows.
+fn choose_capture_format(reader: &IMFSourceReader, options: CameraOptions) {
+    let limit = (options.max_width.max(640), options.max_height.max(480));
+    let mut best: Option<(
+        (u8, bool, usize, u32),
+        windows::Win32::Media::MediaFoundation::IMFMediaType,
+    )> = None;
+    for index in 0.. {
+        // SAFETY: indexes past the last type return MF_E_NO_MORE_TYPES, which ends the loop.
+        let Ok(native) = (unsafe { reader.GetNativeMediaType(FIRST_VIDEO, index) }) else {
+            break;
+        };
+        // SAFETY: the GUIDs are static constants.
+        let (subtype, size, rate) = unsafe {
+            (
+                native.GetGUID(&MF_MT_SUBTYPE).unwrap_or_default(),
+                native.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or_default(),
+                native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or_default(),
+            )
+        };
+        let (width, height) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
+        let fps = (rate >> 32) as u32 / ((rate & 0xffff_ffff) as u32).max(1);
+        let kind = match subtype {
+            subtype if subtype == MFVideoFormat_NV12 || subtype == MFVideoFormat_YUY2 => 2,
+            subtype if subtype == MFVideoFormat_MJPG => 1,
+            _ => 0,
+        };
+        let fits = width <= limit.0 && height <= limit.1;
+        // Fitting first, then uncompressed, then usable rate, then size.
+        let score = (
+            u8::from(fits) * 4 + kind,
+            fps >= 15,
+            width * height,
+            fps.min(30),
+        );
+        if best.as_ref().is_none_or(|(best, _)| score > *best) {
+            best = Some((score, native));
+        }
+    }
+    if let Some((_, native)) = best {
+        // SAFETY: `native` is one of the stream's own types; a refusal keeps the default.
+        let _ = unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native) };
+    }
+}

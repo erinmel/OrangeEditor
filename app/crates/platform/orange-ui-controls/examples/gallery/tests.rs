@@ -92,31 +92,37 @@ fn theme_preview_shows_control_colors_without_switching_palettes() {
 }
 
 #[test]
-fn canvas_shows_every_component_and_palette_without_input() {
+fn every_page_shows_its_components_at_narrow_and_wide_widths() {
     for width in [240.0, 920.0] {
         let mut gallery = Gallery::default();
         let context = context();
         UiTokens::install(&context, ThemeMode::System, Density::Compact);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(width, 20000.0),
-            )),
-            ..Default::default()
-        };
-        let output = context.run_ui(input, |ui| gallery.canvas(ui));
-        let labels: std::collections::HashSet<_> = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
-                _ => None,
-            })
-            .collect();
-        output.drop_without_applying_deltas();
+        let mut labels = std::collections::HashSet::new();
+        for page in 0..pages::PAGES.len() {
+            gallery.page = page;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 20000.0),
+                )),
+                ..Default::default()
+            };
+            let output = context.run_ui(input, |ui| gallery.canvas(ui));
+            labels.extend(
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                        _ => None,
+                    }),
+            );
+            output.drop_without_applying_deltas();
+        }
         for label in ENTRIES
             .iter()
             .map(|entry| entry.title)
+            .chain(pages::PAGES.iter().map(|page| page.title))
             .chain(["System"])
             .chain(PALETTES.map(|(label, _)| label))
             .chain([
@@ -124,18 +130,46 @@ fn canvas_shows_every_component_and_palette_without_input() {
                 "Sortable track table",
                 "Audio files and folders",
                 "Video player",
-                "Audio recorder",
-                "Camera preview",
+                "Voice messages",
+                "Camera",
                 "Menus and searchable dropdowns",
+                "Profile and presence",
                 "Selection controls",
                 "Feedback and loading",
+                "Command catalogue",
+                "Motion and corners",
+                "Scrollbars",
             ])
         {
-            assert!(
-                labels.contains(label),
-                "{label} missing at {width} points. Labels: {labels:?}"
-            );
+            assert!(labels.contains(label), "{label} missing at {width} points");
         }
+    }
+}
+
+#[test]
+fn every_catalog_entry_and_demo_lives_on_exactly_one_page() {
+    use pages::Part;
+    for entry in ENTRIES {
+        let homes = pages::PAGES
+            .iter()
+            .filter(|page| page.parts.contains(&Part::Entry(entry.id)))
+            .count();
+        assert_eq!(homes, 1, "{} is on {homes} pages", entry.title);
+    }
+    let parts: Vec<_> = pages::PAGES.iter().flat_map(|page| page.parts).collect();
+    let unique: std::collections::HashSet<_> = parts.iter().collect();
+    assert_eq!(unique.len(), parts.len(), "a part is shown on two pages");
+    let ids: std::collections::HashSet<_> = pages::PAGES.iter().map(|page| page.id).collect();
+    assert_eq!(ids.len(), pages::PAGES.len());
+}
+
+#[test]
+fn sidebar_search_finds_pages_by_title_keyword_and_section() {
+    use orange_ui_controls::tree::TreeView;
+    let tree = pages::tree(false);
+    assert_eq!(TreeView::match_count(&tree, ""), pages::PAGES.len());
+    for (query, expected) in [("password", 1), ("webcam", 1), ("media", 3), ("modal", 1)] {
+        assert_eq!(TreeView::match_count(&tree, query), expected, "{query}");
     }
 }
 
@@ -147,7 +181,7 @@ fn comfy_card_covers_rotary_knobs_and_reserves_height_for_the_next_row() {
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(780.0, 1600.0),
+                egui::vec2(780.0, 4000.0),
             )),
             ..Default::default()
         },
@@ -173,7 +207,7 @@ fn comfy_card_covers_rotary_knobs_and_reserves_height_for_the_next_row() {
                 )),
                 _ => None,
             })
-            .expect("gallery fixture should paint its label")
+            .unwrap_or_else(|| panic!("gallery fixture should paint {label}"))
     };
     let (row, _) = text("Next row");
     for label in [
@@ -285,4 +319,37 @@ fn profile_theme_switch() {
         "120 palette switches, CPU microseconds: median {}, p95 {}",
         elapsed[60], elapsed[114]
     );
+}
+
+#[test]
+fn searching_filters_the_single_view_and_enter_jumps_back_to_browsing() {
+    let mut gallery = Gallery::default();
+    let context = context();
+    UiTokens::install(&context, ThemeMode::System, Density::Compact);
+    *gallery.search.query_mut() = "webcam".into();
+    let output = context.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(920.0, 4000.0),
+            )),
+            ..Default::default()
+        },
+        |ui| gallery.canvas(ui),
+    );
+    let labels: std::collections::HashSet<_> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    assert!(labels.contains("Recording, video and camera"));
+    assert!(!labels.contains("Sortable table"));
+    let capture = pages::index_of("capture");
+    gallery.open(capture);
+    assert!(!gallery.search.is_searching());
+    assert_eq!(gallery.scroll_to, Some(capture));
 }

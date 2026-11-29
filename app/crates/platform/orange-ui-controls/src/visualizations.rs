@@ -1,5 +1,5 @@
-//! Theme-aware data visualizations that are independent of application semantics.
-use super::{Surface, Theme};
+//! ControlColors-aware data visualizations that are independent of application semantics.
+use super::{ControlColors, Surface};
 use egui::{Color32, Rect, Response, Sense, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,7 @@ impl LevelMeter {
     pub fn paint(self, ui: &mut Ui, surface: Surface, rect: Rect, colors: MeterColors) -> Response {
         let response = ui.allocate_rect(rect, Sense::hover());
         if ui.is_rect_visible(rect) {
-            let theme = Theme::of(ui);
+            let theme = ControlColors::of(ui);
             let idle = theme.background(surface).lerp_to_gamma(theme.text, 0.10);
             let painter = ui.painter();
             painter.rect(
@@ -175,7 +175,7 @@ pub fn chart(
 ) -> Response {
     let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let painter = ui.painter();
         painter.rect(
             rect,
@@ -379,7 +379,7 @@ pub fn frequency_chart(
 ) -> Response {
     let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let painter = ui.painter();
         painter.rect(
             rect,

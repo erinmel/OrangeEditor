@@ -84,7 +84,7 @@ fn opaque_hsv([r, g, b, _]: [u8; 4]) -> Hsv {
 
 /// Draw the swatch using the same transparency pattern as the picker.
 pub fn swatch(ui: &Ui, rect: Rect, [r, g, b, a]: [u8; 4]) {
-    let theme = super::Theme::of(ui);
+    let theme = super::ControlColors::of(ui);
     if a != 255 {
         checkers(ui, rect, theme);
     }
@@ -98,7 +98,7 @@ pub fn swatch(ui: &Ui, rect: Rect, [r, g, b, a]: [u8; 4]) {
     );
 }
 
-fn checkers(ui: &Ui, rect: Rect, theme: super::Theme) {
+fn checkers(ui: &Ui, rect: Rect, theme: super::ControlColors) {
     let size = 3.0;
     let dark = theme.inset.lerp_to_gamma(theme.text, 0.16);
     let light = theme.inset.lerp_to_gamma(theme.text, 0.38);
@@ -121,6 +121,9 @@ fn checkers(ui: &Ui, rect: Rect, theme: super::Theme) {
 
 const RECENTS: &str = "orange-recent-colors";
 const FAVORITES: &str = "orange-favorite-colors";
+
+#[derive(Clone, Copy)]
+struct ColorDrag([u8; 4]);
 
 /// Saved swatches for hosts that persist their interface settings.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -232,8 +235,9 @@ impl ColorPickerConfig<'_> {
             .horizontal(|ui| {
                 let height = ui.spacing().interact_size.y;
                 let (rect, response) =
-                    ui.allocate_exact_size(vec2(height * 1.65, height), Sense::click());
+                    ui.allocate_exact_size(vec2(height * 1.65, height), Sense::click_and_drag());
                 swatch(ui, rect.shrink(2.0), *color);
+                color_drag(ui, &response, *color, self.allow_alpha);
                 let response = response
                     .accessible_name(labels.value)
                     .on_hover_text(labels.value);
@@ -327,6 +331,16 @@ fn picker_popup(
     labels: Labels<'_>,
     config: ColorPickerConfig<'_>,
 ) -> Option<[u8; 4]> {
+    if anchor.enabled()
+        && let Some(color) = dropped_color(parent, anchor, config.allow_alpha)
+    {
+        overlay::close_id(parent.ctx(), id);
+        parent.data_mut(|data| reset(data, id));
+        if config.show_recents {
+            remember_recent(parent, color);
+        }
+        return (color != current).then_some(color);
+    }
     if !anchor.clicked() && !overlay::is_open(&anchor.ctx, id) {
         anchor.ctx.data_mut(|data| {
             data.remove::<crate::screen_picker::Session>(id.with("desktop-sample"))
@@ -396,7 +410,7 @@ fn picker_body(
     let show_alpha = config.allow_alpha;
     let formats = config.formats;
     let recent_id = Id::unique(RECENTS);
-    let theme = super::Theme::of(ui);
+    let theme = super::ControlColors::of(ui);
     let mut applied = None;
     let mut draft = ui
         .data_mut(|data| data.get_temp_mut_or_default::<Option<Draft>>(id).take())
@@ -445,6 +459,17 @@ fn picker_body(
     ui.set_width(width);
     ui.spacing_mut().item_spacing.x = gap;
     let old = draft.color;
+    ui.horizontal(|ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(40.0, 26.0), Sense::DRAG);
+        let label = hex(draft.color, show_alpha);
+        let response = response.accessible_name(labels.value).on_hover_text(&label);
+        swatch(ui, rect.shrink(2.0), draft.color);
+        color_drag(ui, &response, draft.color, show_alpha);
+        if let Some(color) = dropped_color(ui, &response, show_alpha) {
+            draft.set_color(color);
+        }
+        ui.label(labels.value);
+    });
     ui.add_space(super::SPACE_SMALL);
     ui.horizontal(|ui| {
         ui.add_space((width - diameter - bars * (track + gap)) * 0.5);
@@ -462,7 +487,9 @@ fn picker_body(
             PickerShape::Triangle => Some(SvTriangle::standalone(field)),
             PickerShape::Square => None,
         };
-        if let Some(pos) = area.interact_pointer_pos() {
+        if let Some(color) = dropped_color(ui, &area, show_alpha) {
+            draft.set_color(color);
+        } else if let Some(pos) = picker_pointer(&area) {
             if let Some(triangle) = triangle {
                 let drag_id = area.id.with("hsv-drag");
                 let hit = |pos| {
@@ -476,11 +503,13 @@ fn picker_body(
                         HsvDrag::Outside
                     }
                 };
-                let drag = if area.is_pointer_button_down_on() {
+                let active = area.dragged() || area.is_pointer_button_down_on();
+                let saved = ui.data(|data| data.get_temp(drag_id));
+                let drag = if active {
                     let origin = ui
                         .input(|input| input.pointer.press_origin())
                         .unwrap_or(pos);
-                    let drag = hit(origin);
+                    let drag = saved.unwrap_or_else(|| hit(origin));
                     ui.data_mut(|data| data.insert_temp(drag_id, drag));
                     drag
                 } else {
@@ -508,6 +537,9 @@ fn picker_body(
                 draft.hsv.v = 1.0 - at.y;
                 draft.sample_rgb();
             }
+        }
+        if !ui.input(|input| input.pointer.primary_down()) {
+            ui.data_mut(|data| data.remove::<HsvDrag>(area.id.with("hsv-drag")));
         }
         if let Some(at) = tone.as_ref().and_then(pointer) {
             draft.hsv.h = at.y;
@@ -782,12 +814,7 @@ fn picker_body(
     if config.show_recents
         && let Some(color) = applied
     {
-        ui.data_mut(|data| {
-            let colors = data.get_temp_mut_or_default::<Vec<[u8; 4]>>(recent_id);
-            colors.retain(|item| *item != color);
-            colors.insert(0, color);
-            colors.truncate(8);
-        });
+        remember_recent(ui, color);
     }
     ui.data_mut(|data| {
         data.insert_temp(id.with("selected-format"), draft.format);
@@ -796,9 +823,54 @@ fn picker_body(
     applied
 }
 
+fn remember_recent(ui: &Ui, color: [u8; 4]) {
+    ui.data_mut(|data| {
+        let colors = data.get_temp_mut_or_default::<Vec<[u8; 4]>>(Id::unique(RECENTS));
+        colors.retain(|item| *item != color);
+        colors.insert(0, color);
+        colors.truncate(8);
+    });
+}
+
+fn color_drag(ui: &mut Ui, response: &Response, color: [u8; 4], alpha: bool) {
+    response.dnd_set_drag_payload(ColorDrag(color));
+    if response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if let Some(at) = response.interact_pointer_pos() {
+            crate::drag_feedback::preview(
+                ui,
+                response.id.with("color-preview"),
+                at,
+                crate::control_radius(ui.ctx()),
+                &hex(color, alpha),
+                |ui, rect, _| swatch(ui, rect, color),
+            );
+        }
+    } else if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+}
+
+fn dropped_color(ui: &Ui, target: &Response, alpha: bool) -> Option<[u8; 4]> {
+    if target.dnd_hover_payload::<ColorDrag>().is_some() {
+        let theme = crate::UiTokens::resolve(ui.ctx()).theme;
+        ui.painter().rect_stroke(
+            target.rect.expand(2.0),
+            3,
+            theme.focus_ring,
+            StrokeKind::Inside,
+        );
+    }
+    let ColorDrag(mut color) = *target.dnd_release_payload::<ColorDrag>()?;
+    if !alpha {
+        color[3] = 255;
+    }
+    Some(color)
+}
+
 fn color_history(ui: &mut Ui, colors: &[[u8; 4]], draft: &mut Draft, alpha: bool) {
     ui.horizontal_wrapped(|ui| {
-        let theme = super::Theme::of(ui);
+        let theme = super::ControlColors::of(ui);
         for &color in colors {
             let [r, g, b, a] = color;
             let color = [r, g, b, if alpha { a } else { 255 }];
@@ -806,12 +878,14 @@ fn color_history(ui: &mut Ui, colors: &[[u8; 4]], draft: &mut Draft, alpha: bool
             let response = ui
                 .add(
                     egui::Button::new("")
-                        .min_size(vec2(22.0, 22.0))
+                        .sense(Sense::click_and_drag())
+                        .min_size(vec2(24.0, 24.0))
                         .selected(color == draft.color),
                 )
                 .accessible_name(&label)
                 .on_hover_text(label);
             swatch(ui, response.rect.shrink(3.0), color);
+            color_drag(ui, &response, color, alpha);
             if color == draft.color {
                 ui.painter().rect_stroke(
                     response.rect,
@@ -1387,14 +1461,34 @@ fn target(ui: &mut Ui, size: Vec2, help: &str) -> Response {
         .on_hover_text(help)
 }
 
+fn picker_pointer(response: &Response) -> Option<Pos2> {
+    if !response.enabled()
+        || !(response.clicked()
+            || response.dragged()
+            || response.drag_stopped()
+            || response.is_pointer_button_down_on())
+    {
+        return None;
+    }
+    response.interact_pointer_pos().or_else(|| {
+        if response.drag_stopped() {
+            response.ctx.input(|input| input.pointer.latest_pos())
+        } else {
+            None
+        }
+    })
+}
+
 fn pointer(response: &Response) -> Option<Vec2> {
-    let pos = response.interact_pointer_pos()?;
+    let pos = picker_pointer(response)?;
     let rect = response.rect;
     Some(((pos - rect.min) / rect.size()).clamp(Vec2::ZERO, Vec2::splat(1.0)))
 }
 
 fn bar_mark(ui: &Ui, rect: Rect, value: f32) {
-    let y = (rect.top() + value * rect.height()).clamp(rect.top() + 1.5, rect.bottom() - 1.5);
+    let inset = 1.5_f32.min(rect.height() * 0.5);
+    let y = egui::lerp(rect.top()..=rect.bottom(), value.clamp(0.0, 1.0))
+        .clamp(rect.top() + inset, rect.bottom() - inset);
     let line = [pos2(rect.left(), y), pos2(rect.right(), y)];
     ui.painter()
         .line_segment(line, Stroke::new(3.0, Color32::BLACK));
@@ -1426,6 +1520,57 @@ fn gradient(ui: &Ui, rect: Rect, rows: u16, color: impl Fn(f32, f32) -> Color32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_drop_waits_for_release_and_respects_the_destination_alpha_mode() {
+        use egui::{Context, Event, Modifiers, PointerButton, RawInput};
+        let ctx = Context::default();
+        let original = [23, 97, 183, 64];
+        let anchor = pos2(18.0, 18.0);
+        let target = pos2(92.0, 18.0);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        for (alpha, expected) in [(true, original), (false, [23, 97, 183, 255])] {
+            let frame = |events| {
+                let mut accepted = None;
+                ctx.run_ui(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let source = ui.interact(
+                            Rect::from_center_size(anchor, Vec2::splat(24.0)),
+                            Id::unique("source"),
+                            Sense::click_and_drag(),
+                        );
+                        color_drag(ui, &source, original, true);
+                        let destination = ui.interact(
+                            Rect::from_center_size(target, Vec2::splat(24.0)),
+                            Id::unique("destination"),
+                            Sense::click(),
+                        );
+                        accepted = dropped_color(ui, &destination, alpha);
+                    },
+                )
+                .drop_without_applying_deltas();
+                accepted
+            };
+            assert_eq!(frame(vec![]), None);
+            assert_eq!(
+                frame(vec![Event::PointerMoved(anchor), button(anchor, true)]),
+                None
+            );
+            assert_eq!(frame(vec![Event::PointerMoved(target)]), None);
+            assert_eq!(frame(vec![button(target, false)]), Some(expected));
+            assert_eq!(frame(vec![]), None);
+        }
+    }
 
     #[test]
     fn hex_and_css_text_preserve_exact_eight_bit_alpha() {

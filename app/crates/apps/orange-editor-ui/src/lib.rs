@@ -485,6 +485,7 @@ pub struct Editor {
     function_export: Option<organise::FunctionExport>,
     function_body: Option<function_body::FunctionBody>,
     catalogue: orange_ui_controls::catalogue::CatalogueState,
+    command_palette: Option<orange_ui_controls::command_palette::CommandPalette>,
     log_events: bool,
     dock: dock::Dock,
     /// Whether successful steps and live values are written to the Log as they happen;
@@ -586,6 +587,102 @@ pub struct Editor {
     clip_out: Option<String>,
     /// Paste from the menu with nothing copied here: the system clipboard is asked.
     paste_asked: bool,
+}
+
+/// A row of the node catalogue tree. Items index the catalogue's results in order;
+/// branches are keyed by their names so their disclosure survives result changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CatalogueKey {
+    Comment,
+    Item(usize),
+    Branch(u64),
+}
+
+fn branch_key(names: impl std::hash::Hash) -> CatalogueKey {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    CatalogueKey::Branch(BuildHasherDefault::<DefaultHasher>::default().hash_one(names))
+}
+
+/// The catalogue as a tree: the comment card first while it matches, then one branch
+/// per category, split into the category's sections while browsing, and converters
+/// last in their own branch. The host has already ranked and filtered the results.
+fn catalogue_nodes<'a>(
+    nodes: &'a [(String, Vec<PaletteItem>)],
+    conversions: &'a [(String, Vec<PaletteItem>)],
+    show_comment: bool,
+    searching: bool,
+    language: &str,
+) -> Vec<orange_ui_controls::tree::TreeNode<'a, CatalogueKey>> {
+    use orange_ui_controls::tree::TreeNode;
+
+    let mut next = 0;
+    let mut categories = |groups: &'a [(String, Vec<PaletteItem>)]| -> Vec<_> {
+        groups
+            .iter()
+            .filter_map(|(category, items)| {
+                let first = items.first()?;
+                let mut leaves = |items: &'a [PaletteItem]| -> Vec<_> {
+                    items
+                        .iter()
+                        .map(|item| {
+                            next += 1;
+                            TreeNode::leaf(CatalogueKey::Item(next - 1), item.label.as_str())
+                        })
+                        .collect()
+                };
+                let children = if searching {
+                    leaves(items)
+                } else {
+                    let mut children = Vec::new();
+                    for section in items.chunk_by(|a, b| {
+                        palette::catalog_section(&a.id) == palette::catalog_section(&b.id)
+                    }) {
+                        match palette::catalog_section(&section[0].id) {
+                            Some((title, description)) if t(title) != category => {
+                                children.push(
+                                    TreeNode::branch(
+                                        branch_key((category, title)),
+                                        t(title),
+                                        leaves(section),
+                                    )
+                                    .description(t(description))
+                                    .default_open(true),
+                                );
+                            }
+                            _ => children.extend(leaves(section)),
+                        }
+                    }
+                    children
+                };
+                let (icon, help) = palette::category_icon(category, &first.id, language);
+                Some(
+                    TreeNode::branch(branch_key(category), category.as_str(), children)
+                        .icon(icon)
+                        .description(t(help)),
+                )
+            })
+            .collect()
+    };
+    let mut tree = Vec::new();
+    if show_comment {
+        tree.push(TreeNode::leaf(CatalogueKey::Comment, t("canvas-comment")));
+    }
+    tree.extend(categories(nodes));
+    if let Some((_, items)) = conversions.first()
+        && let Some(first) = items.first()
+    {
+        let (icon, help) = palette::category_icon(t("conversions"), &first.id, language);
+        tree.push(
+            TreeNode::branch(
+                branch_key("node-conversions"),
+                t("conversions"),
+                categories(conversions),
+            )
+            .icon(icon)
+            .description(t(help)),
+        );
+    }
+    tree
 }
 
 /// Places a node of `definition` at `at`: a conversion, a loop with its end, or one node.
@@ -1998,6 +2095,7 @@ impl Editor {
         }
         self.corners.apply(ui.visuals_mut());
         layout(self, ui, host);
+        self.show_command_palette(ui, host);
         if self.window_toolbar {
             resize_borders(ui.ctx());
         }
@@ -2038,6 +2136,7 @@ impl Editor {
     /// must also suppress source input while egui edits text or lacks window focus.
     pub fn accepts_graph_key(&self, key: egui::Key, modifiers: egui::Modifiers) -> bool {
         self.function_body.is_none()
+            && self.command_palette.is_none()
             && !self.settings_open
             && self.comment_edit.is_none()
             && !self.forms.open_connection
@@ -2069,19 +2168,30 @@ impl Editor {
                     } else {
                         2.0 * button
                     };
-                    self.toolbar_groups(ui, host, open, trailing_width);
+                    let trailing_count = if self.window_toolbar { 5 } else { 2 };
+                    let (mut focus, mut commands) =
+                        self.toolbar_groups(ui, host, open, (trailing_width, trailing_count));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut icon = |ui: &mut egui::Ui, icon, label: &str, shortcut: &str| {
+                            let response = icons::button_with_sense(
+                                ui,
+                                true,
+                                icon,
+                                label,
+                                shortcut,
+                                focus.sense(true),
+                            );
+                            commands.push(response.clone());
+                            response
+                        };
                         if self.window_toolbar {
-                            if icons::button(ui, true, icons::CLOSE, t("close-window"), "Alt+F4")
-                                .clicked()
-                            {
+                            if icon(ui, icons::CLOSE, t("close-window"), "Alt+F4").clicked() {
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                             let maximized =
                                 ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                            if icons::button(
+                            if icon(
                                 ui,
-                                true,
                                 if maximized {
                                     icons::RESTORE
                                 } else {
@@ -2100,17 +2210,14 @@ impl Editor {
                                     !maximized,
                                 ));
                             }
-                            if icons::button(ui, true, icons::MINIMIZE, t("minimize-window"), "")
-                                .clicked()
-                            {
+                            if icon(ui, icons::MINIMIZE, t("minimize-window"), "").clicked() {
                                 ui.ctx()
                                     .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                             }
                             ui.add_space(5.0);
                         }
-                        if icons::button(
+                        if icon(
                             ui,
-                            true,
                             icons::SETTINGS,
                             t("settings"),
                             &self.canvas.keys.label("settings"),
@@ -2119,12 +2226,27 @@ impl Editor {
                         {
                             self.settings_open = true;
                         }
-                        let options =
-                            icons::button(ui, true, icons::MORE, t("toolbar-visibility"), "");
+                        let options = icon(ui, icons::MORE, t("toolbar-visibility"), "");
                         egui::Popup::menu(&options)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                            .show(|ui| self.toolbar_options(ui, false));
+                            .show(|ui| {
+                                if orange_ui_controls::button(
+                                    ui,
+                                    orange_ui_controls::Surface::Panel,
+                                    orange_ui_controls::Action::Secondary,
+                                    true,
+                                    egui::Button::new(t("editor-command-palette")),
+                                )
+                                .on_hover_text(self.canvas.keys.label("command-palette"))
+                                .clicked()
+                                {
+                                    self.command_palette = Some(Default::default());
+                                    ui.close();
+                                }
+                                self.toolbar_options(ui, false);
+                            });
                     });
+                    focus.finish(ui, &commands);
                 });
             });
     }
@@ -2221,11 +2343,27 @@ impl Editor {
                         self.canvas.zoom_around_center(zoom);
                     }
                     ui.add_space(6.0);
-                    if ui.button(t("fit-to-view")).clicked() {
+                    if orange_ui_controls::button(
+                        ui,
+                        orange_ui_controls::Surface::Panel,
+                        orange_ui_controls::Action::Secondary,
+                        true,
+                        egui::Button::new(t("fit-to-view")),
+                    )
+                    .clicked()
+                    {
                         self.canvas.fit();
                         ui.close();
                     }
-                    if ui.button(t("actual-size")).clicked() {
+                    if orange_ui_controls::button(
+                        ui,
+                        orange_ui_controls::Surface::Panel,
+                        orange_ui_controls::Action::Secondary,
+                        true,
+                        egui::Button::new(t("actual-size")),
+                    )
+                    .clicked()
+                    {
                         self.canvas.reset_zoom();
                         ui.close();
                     }
@@ -2365,7 +2503,7 @@ impl Editor {
         let mut add = None;
         let search_salt = "node-palette-search";
         let search_id = ui.make_persistent_id(search_salt);
-        use orange_ui_controls::catalogue;
+        use orange_ui_controls::tree;
         let input = self.catalogue.search_input(ui, search_id);
         let field = controls::search(
             ui,
@@ -2411,153 +2549,74 @@ impl Editor {
                 let navigation =
                     self.catalogue
                         .update(input, &field, found_count + usize::from(show_comment));
-                let mut index = 0;
-                if show_comment {
-                    let active = navigation.is_current(index);
-                    let row = palette::result_row(
-                        ui,
-                        t("canvas-comment"),
-                        t("canvas-comment-help"),
-                        None,
-                        active,
-                        if self.node_search_previews {
-                            palette::ResultPreview::Comment
+                let nodes = catalogue_nodes(nodes, conversions, show_comment, searching, language);
+                let flat: Vec<&PaletteItem> =
+                    results.groups.iter().flat_map(|(_, items)| items).collect();
+                let comment = PaletteItem {
+                    id: comments::DEFINITION.to_owned(),
+                    label: t("canvas-comment").to_owned(),
+                    package: String::new(),
+                    purpose: t("canvas-comment-help").to_owned(),
+                };
+                let draft = self.document.as_ref().map(|document| &document.draft);
+                let previews = &mut self.previews;
+                let show_previews = self.node_search_previews;
+                let response = tree::TreeView {
+                    surface: Surface::Panel,
+                    style: self.tree_style,
+                    default_open: false,
+                    prefiltered: true,
+                    ..tree::TreeView::new("node-catalogue")
+                }
+                .show_with(
+                    ui,
+                    &nodes,
+                    None,
+                    self.catalogue.query(),
+                    &navigation,
+                    |ui, row| {
+                        let item = match row.node.key {
+                            CatalogueKey::Item(index) => flat[index],
+                            _ => &comment,
+                        };
+                        let preview = if item.id == comments::DEFINITION {
+                            if show_previews {
+                                palette::ResultPreview::Comment
+                            } else {
+                                palette::ResultPreview::None
+                            }
                         } else {
-                            palette::ResultPreview::None
-                        },
-                        Some(comments::DEFINITION),
-                    );
-                    if row.drag_started() {
-                        row.dnd_set_drag_payload(palette::PaletteDrag {
-                            item: PaletteItem {
-                                id: comments::DEFINITION.to_owned(),
-                                label: t("canvas-comment").to_owned(),
-                                package: String::new(),
-                                purpose: t("canvas-comment-help").to_owned(),
-                            },
-                            card: None,
-                        });
-                    }
-                    if navigation.reveal(index) {
-                        row.scroll_to_me(None);
-                    }
-                    if row.clicked() || navigation.activate(index) {
-                        add = Some(comments::DEFINITION.to_owned());
-                    }
-                    index += 1;
-                }
-                let tree = self.tree_style;
-                let mut draw_groups =
-                    |ui: &mut egui::Ui, groups: &[(String, Vec<palette::PaletteItem>)]| {
-                        for (category, items) in groups {
-                            let Some(first) = items.first() else {
-                                continue;
-                            };
-                            palette::category_branch(
-                                ui,
-                                category,
-                                category,
-                                &first.id,
-                                language,
-                                searching,
-                                tree,
-                                |ui| {
-                                    let mut draw_items =
-                                        |ui: &mut egui::Ui, items: &[palette::PaletteItem]| {
-                                            for item in items {
-                                                let row_index = index;
-                                                index += 1;
-                                                let active = navigation.is_current(row_index);
-                                                let draft = self
-                                                    .document
-                                                    .as_ref()
-                                                    .map(|document| &document.draft);
-                                                let card = self
-                                                    .node_search_previews
-                                                    .then(|| {
-                                                        self.previews.card(host, None, &item.id)
-                                                    })
-                                                    .flatten();
-                                                let row = palette::result_row(
-                                                    ui,
-                                                    &item.label,
-                                                    &item.purpose,
-                                                    None,
-                                                    active,
-                                                    card.map_or(
-                                                        palette::ResultPreview::None,
-                                                        palette::ResultPreview::Node,
-                                                    ),
-                                                    Some(&item.id),
-                                                );
-                                                if row.drag_started() {
-                                                    let card = self
-                                                        .previews
-                                                        .card(host, draft, &item.id)
-                                                        .cloned();
-                                                    row.dnd_set_drag_payload(
-                                                        palette::PaletteDrag {
-                                                            item: item.clone(),
-                                                            card,
-                                                        },
-                                                    );
-                                                }
-                                                if navigation.reveal(row_index) {
-                                                    row.scroll_to_me(None);
-                                                }
-                                                if row.clicked() || navigation.activate(row_index) {
-                                                    add = Some(item.id.clone());
-                                                }
-                                            }
-                                        };
-                                    if searching {
-                                        draw_items(ui, items);
-                                    } else {
-                                        for (section_index, section) in items
-                                            .chunk_by(|a, b| {
-                                                palette::catalog_section(&a.id)
-                                                    == palette::catalog_section(&b.id)
-                                            })
-                                            .enumerate()
-                                        {
-                                            if let Some((title, description)) =
-                                                palette::catalog_section(&section[0].id)
-                                                && t(title) != category
-                                            {
-                                                catalogue::branch(
-                                                    ui,
-                                                    Surface::Panel,
-                                                    (title, section_index),
-                                                    t(title),
-                                                    true,
-                                                    false,
-                                                    tree,
-                                                    |ui| draw_items(ui, section),
-                                                )
-                                                .header_response
-                                                .on_hover_text(t(description));
-                                            } else {
-                                                draw_items(ui, section);
-                                            }
-                                        }
-                                    }
-                                },
-                            );
+                            show_previews
+                                .then(|| previews.card(host, None, &item.id))
+                                .flatten()
+                                .map_or(palette::ResultPreview::None, palette::ResultPreview::Node)
+                        };
+                        let leaf = palette::result_row(
+                            ui,
+                            &item.label,
+                            &item.purpose,
+                            None,
+                            row.current,
+                            preview,
+                            Some(&item.id),
+                        );
+                        if leaf.drag_started() {
+                            let card = (item.id != comments::DEFINITION)
+                                .then(|| previews.card(host, draft, &item.id).cloned())
+                                .flatten();
+                            leaf.dnd_set_drag_payload(palette::PaletteDrag {
+                                item: item.clone(),
+                                card,
+                            });
                         }
-                    };
-                draw_groups(ui, nodes);
-                if let Some(first) = conversions.first().and_then(|(_, items)| items.first()) {
-                    palette::category_branch(
-                        ui,
-                        "node-conversions",
-                        t("conversions"),
-                        &first.id,
-                        language,
-                        searching,
-                        tree,
-                        |ui| draw_groups(ui, conversions),
-                    );
-                }
+                        leaf
+                    },
+                );
+                add = match response.activated {
+                    Some(CatalogueKey::Item(index)) => Some(flat[index].id.clone()),
+                    Some(CatalogueKey::Comment) => Some(comments::DEFINITION.to_owned()),
+                    _ => None,
+                };
             });
         if let Some(definition) = add {
             if definition == comments::DEFINITION {
@@ -2575,7 +2634,15 @@ impl Editor {
     fn graph_bundle_menu(&mut self, ui: &mut egui::Ui, host: &Host) {
         if self.file_dialogs {
             ui.menu_button((icons::text(icons::SHARE), t("graph-bundles")), |ui| {
-                if ui.button(t("open-shared-graph")).clicked() {
+                if orange_ui_controls::button(
+                    ui,
+                    orange_ui_controls::Surface::Panel,
+                    orange_ui_controls::Action::Secondary,
+                    true,
+                    egui::Button::new(t("open-shared-graph")),
+                )
+                .clicked()
+                {
                     self.ask(FileRequest::ImportBundle);
                     ui.close();
                 }
@@ -4894,6 +4961,46 @@ mod preview_tests {
 #[cfg(test)]
 mod palette_keyboard_tests {
     use super::*;
+
+    #[test]
+    fn the_catalogue_tree_nests_sections_while_browsing_and_flattens_while_searching() {
+        let item = |id: &str| PaletteItem {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            package: String::new(),
+            purpose: String::new(),
+        };
+        let groups = vec![(
+            "Flow".to_owned(),
+            vec![
+                item("core/branch"),
+                item(intrinsic::EMIT),
+                item(intrinsic::ON_EVENT),
+            ],
+        )];
+        let leaves = |nodes: &[orange_ui_controls::tree::TreeNode<'_, CatalogueKey>]| {
+            orange_ui_controls::tree::TreeView::matching_keys(nodes, "")
+        };
+        let browse = catalogue_nodes(&groups, &[], true, false, "en");
+        assert_eq!(browse[0].key, CatalogueKey::Comment);
+        let flow = &browse[1];
+        assert!(flow.icon.is_some());
+        assert!(flow.children.iter().any(|child| !child.children.is_empty()));
+        let search = catalogue_nodes(&groups, &[], false, true, "en");
+        assert!(
+            search[0]
+                .children
+                .iter()
+                .all(|child| child.children.is_empty())
+        );
+        let items = [
+            CatalogueKey::Item(0),
+            CatalogueKey::Item(1),
+            CatalogueKey::Item(2),
+        ];
+        assert_eq!(leaves(&search), items);
+        assert_eq!(leaves(&browse)[1..], items);
+    }
 
     #[test]
     fn dragging_from_the_workspace_catalogue_places_one_node_on_the_canvas() {

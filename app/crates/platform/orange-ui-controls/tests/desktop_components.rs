@@ -1,7 +1,8 @@
 use egui::{Context, Event, Key, Modifiers, Pos2, RawInput, Rect, Sense, vec2};
 use orange_ui_controls::{
     Density, Divider, ThemeMode, UiTokens,
-    components::{PasswordLabels, PathPicker, password, switch},
+    components::{PathPicker, switch},
+    fields::{Secret, TextField, Validation},
     note::{Note, NoteState, NoteTone},
     pill_segmented,
     theme::Theme,
@@ -146,18 +147,17 @@ fn composite_controls_fit_narrow_panels_and_keep_intrinsic_width_on_wide_panels(
                         );
                         let switch =
                             switch(ui, tokens, &mut false, "Enable background synchronization");
-                        let text = password(
-                            ui,
-                            tokens,
-                            &mut String::new(),
-                            &mut false,
-                            PasswordLabels {
-                                field: "Password",
-                                reveal: "Show password",
-                                hide: "Hide password",
-                            },
-                            None,
-                        );
+                        let id = ui.make_persistent_id("password");
+                        let text = TextField {
+                            label: Some("Password"),
+                            secret: Some(Secret {
+                                revealed: Some(&mut false),
+                                reveal_label: "Show password",
+                                hide_label: "Hide password",
+                            }),
+                            ..TextField::default()
+                        }
+                        .show(ui, id, &mut String::new());
                         let path = PathPicker {
                             name: "Choose folder",
                             display: "C:/Projects/Audio/Recording/Long folder path",
@@ -293,18 +293,18 @@ fn accesskit_exposes_named_roles_checked_selection_and_note_expansion() {
                 &mut selected,
                 &[(0, "Monthly"), (1, "Yearly")],
             );
-            password(
-                ui,
-                tokens,
-                &mut password_value,
-                &mut false,
-                PasswordLabels {
-                    field: "Password",
-                    reveal: "Show password",
-                    hide: "Hide password",
-                },
-                Some("Enter a password"),
-            );
+            let id = ui.make_persistent_id("password");
+            TextField {
+                label: Some("Password"),
+                validation: Validation::Error("Enter a password"),
+                secret: Some(Secret {
+                    revealed: Some(&mut false),
+                    reveal_label: "Show password",
+                    hide_label: "Hide password",
+                }),
+                ..TextField::default()
+            }
+            .show(ui, id, &mut password_value);
             Note {
                 tone: NoteTone::Info,
                 title: "Sync",
@@ -350,7 +350,7 @@ fn accesskit_exposes_named_roles_checked_selection_and_note_expansion() {
 
 #[test]
 fn context_menu_opens_from_keyboard_and_arrows_skip_disabled_choices() {
-    use orange_ui_controls::components::{MenuItem, MenuLayout, MenuTrigger, menu};
+    use orange_ui_controls::menu::{MenuItem, MenuLayout, MenuTrigger, show as menu};
     let ctx = Context::default();
     let mut triggered = None;
     let mut trigger_id = egui::Id::NULL;
@@ -407,4 +407,227 @@ fn context_menu_opens_from_keyboard_and_arrows_skip_disabled_choices() {
     }
     assert_eq!(triggered, Some(2));
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(trigger_id));
+}
+
+fn focus_key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+#[test]
+fn tabs_tree_and_toolbar_each_offer_one_tab_stop() {
+    use egui::{Key, Modifiers};
+    use orange_ui_controls::{
+        layout::ToolbarFocus,
+        tabs::{Tab, TabEvent, TabStyle},
+        tree::{TreeNode, TreeView},
+    };
+
+    for group in 0..3 {
+        let ctx = egui::Context::default();
+        let mut selected = 0;
+        let mut frame = |key: Option<(Key, Modifiers)>| {
+            let mut before = None;
+            let mut after = None;
+            ctx.run_ui(
+                egui::RawInput {
+                    events: key
+                        .map(|(key, mods)| focus_key(key, mods))
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    before = Some(ui.button("Before").id);
+                    let id = ui.make_persistent_id("one-entry");
+                    match group {
+                        0 => {
+                            if let Some(TabEvent::Select(tab)) = TabStyle::TonalPill.show(
+                                ui,
+                                id,
+                                orange_ui_controls::UiTokens::resolve(ui.ctx()),
+                                selected,
+                                ["First", "Second", "Third"].into_iter().enumerate().map(
+                                    |(id, label)| Tab {
+                                        id,
+                                        label,
+                                        badge: None,
+                                        icon: None,
+                                        close_label: Some("Close"),
+                                    },
+                                ),
+                            ) {
+                                selected = tab;
+                            }
+                        }
+                        1 => {
+                            let nodes = [TreeNode::branch(
+                                0,
+                                "Branch",
+                                vec![TreeNode::leaf(1, "One"), TreeNode::leaf(2, "Two")],
+                            )];
+                            TreeView::new("one-entry-tree").show(
+                                ui,
+                                &nodes,
+                                None,
+                                "",
+                                &Default::default(),
+                            );
+                        }
+                        _ => {
+                            ui.horizontal(|ui| {
+                                let mut focus = ToolbarFocus::new(ui, id, 3);
+                                let commands = ["First", "Second", "Third"].map(|label| {
+                                    ui.add(egui::Button::new(label).sense(focus.sense(true)))
+                                });
+                                focus.finish(ui, &commands);
+                            });
+                        }
+                    }
+                    after = Some(ui.button("After").id);
+                },
+            )
+            .drop_without_applying_deltas();
+            (ctx.memory(|memory| memory.focused()), before, after)
+        };
+        frame(None);
+        let (focused, before, _) = frame(Some((Key::Tab, Modifiers::NONE)));
+        assert_eq!(focused, before, "group {group}");
+        let (entry, _, after) = frame(Some((Key::Tab, Modifiers::NONE)));
+        assert!(
+            entry.is_some() && entry != before && entry != after,
+            "group {group}"
+        );
+        let (moved, _, _) = frame(Some((
+            if group == 1 {
+                Key::ArrowDown
+            } else {
+                Key::ArrowRight
+            },
+            Modifiers::NONE,
+        )));
+        assert!(
+            moved.is_some() && moved != entry && moved != after,
+            "group {group}"
+        );
+        let (focused, _, after) = frame(Some((Key::Tab, Modifiers::NONE)));
+        assert_eq!(focused, after, "group {group} did not leave with one Tab");
+        frame(Some((Key::Tab, Modifiers::SHIFT)));
+        let (focused, _, _) = frame(None);
+        assert_eq!(
+            focused, moved,
+            "group {group} did not reenter the last item"
+        );
+    }
+}
+
+#[test]
+fn a_virtual_tree_can_reach_and_check_its_last_offscreen_row() {
+    use egui::{Key, Modifiers};
+    use orange_ui_controls::tree::{TreeEvent, TreeNode, TreeView};
+
+    let ctx = egui::Context::default();
+    let nodes = (0..10_000)
+        .map(|id| TreeNode::leaf(id, "Item").checked(false))
+        .collect::<Vec<_>>();
+    let frame = |key: Option<Key>| {
+        let mut events = Vec::new();
+        ctx.run_ui(
+            egui::RawInput {
+                events: key
+                    .map(|key| focus_key(key, Modifiers::NONE))
+                    .into_iter()
+                    .collect(),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 250.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                events = TreeView::new("large-tree")
+                    .show_virtualized(ui, &nodes, None, 180.0)
+                    .events;
+            },
+        )
+        .drop_without_applying_deltas();
+        events
+    };
+    frame(None);
+    frame(Some(Key::Tab));
+    frame(Some(Key::End));
+    let events = frame(Some(Key::Space));
+    assert_eq!(events, [TreeEvent::Checked(9_999, true)]);
+}
+
+#[test]
+fn an_open_lazy_branch_requests_its_children() {
+    use orange_ui_controls::tree::{TreeEvent, TreeNode, TreeView};
+
+    let ctx = egui::Context::default();
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let nodes = [
+            TreeNode::lazy(1, "Open branch"),
+            TreeNode::lazy(2, "Closed branch").default_open(false),
+        ];
+        let response = TreeView::new("lazy-tree").show(ui, &nodes, None, "", &Default::default());
+        assert_eq!(response.events, [TreeEvent::LoadChildren(1)]);
+    })
+    .drop_without_applying_deltas();
+}
+
+#[test]
+fn split_action_opens_with_down_and_moves_focus_into_its_menu() {
+    use egui::{Key, Modifiers};
+    use orange_ui_controls::{ButtonSpec, ButtonStyle, ButtonTone, Surface};
+
+    let ctx = egui::Context::default();
+    let frame = |key: Option<Key>, focus_menu: bool| {
+        let mut activated = false;
+        ctx.run_ui(
+            egui::RawInput {
+                events: key
+                    .map(|key| focus_key(key, Modifiers::NONE))
+                    .into_iter()
+                    .collect(),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(380.0, 250.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let (_, menu, selected) = orange_ui_controls::split_button_with_sense(
+                    ui,
+                    Surface::Panel,
+                    ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Neutral),
+                    egui::Button::new("Save"),
+                    "Save options",
+                    egui::Sense::click(),
+                    |ui, keyboard| {
+                        let action = ui.button("Save As");
+                        if keyboard {
+                            action.request_focus();
+                        }
+                        action.clicked()
+                    },
+                )
+                .inner;
+                if focus_menu {
+                    menu.request_focus();
+                }
+                activated = selected == Some(true);
+            },
+        )
+        .drop_without_applying_deltas();
+        activated
+    };
+    assert!(!frame(None, true));
+    assert!(!frame(Some(Key::ArrowDown), false));
+    assert!(frame(Some(Key::Enter), false));
 }

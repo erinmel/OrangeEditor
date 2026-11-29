@@ -4,10 +4,14 @@ use egui::{Button, ComboBox, InnerResponse, Response, Stroke, Ui};
 mod animation;
 pub use animation::{AnimationConfig, Easing, Motion};
 pub mod audio_meter;
+pub mod avatar;
 pub mod catalogue;
 pub mod color_picker;
+pub mod command_palette;
 pub mod components;
 mod desktop_style;
+pub mod diagnostics;
+pub mod docking;
 pub mod drag_feedback;
 pub mod eq_plot;
 pub mod fields;
@@ -16,26 +20,35 @@ pub mod frequency;
 #[cfg(feature = "icons")]
 pub mod icons;
 mod screen_picker;
-pub mod shortcut_capture;
+pub mod shortcut;
 pub use desktop_style::{apply_desktop_contrast, apply_desktop_style, apply_desktop_theme};
 pub mod layout;
 pub mod media;
+pub mod menu;
 pub mod navigation;
 pub mod note;
 pub mod overlay;
 pub mod patterns;
+pub mod photo_crop;
+pub mod range_slider;
 pub mod scroll_view;
 pub mod service_status;
+pub mod settings;
 pub mod table_filter;
 pub mod tabs;
+pub mod tree;
+pub use tree::TreeStyle;
 pub mod theme;
 pub use theme::{
-    BorderPolicy, Density, Divider, RadiusTokens, SpacingScale, SurfaceLayer, ThemeMode, UiTokens,
+    BorderPolicy, Density, Divider, RadiusTokens, SpacingScale, SurfaceLayer, ThemeMode, Tone,
+    UiTokens,
 };
 mod selection;
 mod theme_preview;
 pub use theme_preview::paint_theme_preview;
+pub mod video;
 pub mod visualizations;
+pub mod voice;
 pub mod waveform;
 pub use selection::{
     BinaryChoice, ChoiceRow, DialFace, DialStyle, KnobStyle, NotchPlacement, NotchStyle,
@@ -85,10 +98,11 @@ impl ControlSize {
     }
 }
 
-/// Semantic colors supplied by the host. Setting a theme also affects shared
-/// controls drawn inside popups using the same egui context.
+/// Control roles resolved from the installed [`theme::Theme`] palette, or from egui
+/// visuals when no palette is installed. A host override set with [`ControlColors::set`]
+/// also applies to shared controls drawn inside popups of the same egui context.
 #[derive(Debug, Clone, Copy)]
-pub struct Theme {
+pub struct ControlColors {
     pub panel: egui::Color32,
     pub dialog: egui::Color32,
     pub inset: egui::Color32,
@@ -105,7 +119,7 @@ pub struct Theme {
     pub on_danger: egui::Color32,
 }
 
-impl Theme {
+impl ControlColors {
     /// Applies an override to this context. Pass `None` to follow egui visuals.
     pub fn set(ctx: &egui::Context, theme: Option<Self>) {
         let id = egui::Id::unique("orange-ui-controls-theme");
@@ -262,6 +276,17 @@ pub enum ButtonTone {
     Success,
     Warning,
     Danger,
+}
+impl From<Tone> for ButtonTone {
+    fn from(tone: Tone) -> Self {
+        match tone {
+            Tone::Neutral => Self::Neutral,
+            Tone::Info => Self::Info,
+            Tone::Success => Self::Success,
+            Tone::Warning => Self::Warning,
+            Tone::Danger => Self::Danger,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,7 +456,7 @@ impl Dropdown for ComboBox<'_> {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<Option<R>> {
         with_style(ui, surface, Action::Secondary, |ui| {
-            let theme = Theme::of(ui);
+            let theme = ControlColors::of(ui);
             let field = input_frame(ui, surface, control_radius(ui.ctx()));
             let focus = Stroke::new(2.0, theme.focus);
             let widgets = &mut ui.visuals_mut().widgets;
@@ -457,7 +482,7 @@ impl Dropdown for ComboBox<'_> {
     }
 }
 
-fn paint_chevron(ui: &Ui, center: egui::Pos2, angle: f32, color: egui::Color32) {
+pub(crate) fn paint_chevron(ui: &Ui, center: egui::Pos2, angle: f32, color: egui::Color32) {
     let rotation = egui::emath::Rot2::from_angle(angle);
     let points =
         [(-3.0, -1.5), (0.0, 1.5), (3.0, -1.5)].map(|(x, y)| center + rotation * egui::vec2(x, y));
@@ -495,94 +520,65 @@ pub fn dropdown_button<R>(
     InnerResponse::new(popup.map(|popup| popup.inner), response)
 }
 
-/// Presentation choices for expandable tree branches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TreeStyle {
-    pub guides: bool,
-    pub arrows: bool,
-    pub branch_background: bool,
+/// Draws a primary action and an independent chevron for related commands.
+/// The menu callback can return a host command or render custom choices.
+pub fn split_button<R>(
+    ui: &mut Ui,
+    surface: Surface,
+    spec: ButtonSpec,
+    primary: Button<'_>,
+    menu_label: &str,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<(Response, Option<R>)> {
+    let split = split_button_with_sense(
+        ui,
+        surface,
+        spec,
+        primary,
+        menu_label,
+        egui::Sense::click(),
+        |ui, _| contents(ui),
+    );
+    let (main, _, result) = split.inner;
+    InnerResponse::new((main, result), split.response)
 }
 
-impl Default for TreeStyle {
-    fn default() -> Self {
-        Self {
-            guides: true,
-            arrows: true,
-            branch_background: false,
+/// Split action with a caller-selected menu sense and both button responses.
+pub fn split_button_with_sense<R>(
+    ui: &mut Ui,
+    surface: Surface,
+    spec: ButtonSpec,
+    primary: Button<'_>,
+    menu_label: &str,
+    menu_sense: egui::Sense,
+    contents: impl FnOnce(&mut Ui, bool) -> R,
+) -> InnerResponse<(Response, Response, Option<R>)> {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let main = button_with(ui, surface, spec, primary);
+        let menu = button_with(
+            ui,
+            surface,
+            spec,
+            Button::new(egui::Atom::paint(egui::vec2(12.0, 12.0), |ui, args| {
+                paint_chevron(ui, args.rect.center(), 0.0, args.fallback_text_color);
+            }))
+            .sense(menu_sense),
+        )
+        .accessible_name(menu_label)
+        .on_hover_text(menu_label);
+        let id = menu.id.with("split-menu");
+        let down = menu.has_focus() && consume_plain_keys(ui, [egui::Key::ArrowDown])[0];
+        let keyboard = down || (menu.clicked() && !menu.clicked_by(egui::PointerButton::Primary));
+        let opening = menu.clicked() || (down && !overlay::is_open(ui.ctx(), id));
+        if down {
+            ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
         }
-    }
-}
-
-/// Draws a compact disclosure row with native keyboard and expanded-state semantics.
-pub fn tree_section<R>(
-    ui: &mut Ui,
-    surface: Surface,
-    header: egui::CollapsingHeader,
-    contents: impl FnOnce(&mut Ui) -> R,
-) -> egui::CollapsingResponse<R> {
-    tree_section_styled(ui, surface, header, TreeStyle::default(), contents)
-}
-
-/// Draws a branch with optional guides, arrows, and a grouped surface.
-pub fn tree_section_styled<R>(
-    ui: &mut Ui,
-    surface: Surface,
-    header: egui::CollapsingHeader,
-    tree: TreeStyle,
-    contents: impl FnOnce(&mut Ui) -> R,
-) -> egui::CollapsingResponse<R> {
-    let theme = Theme::of(ui);
-    let body_style = ui.style().clone();
-    AnimationConfig::with_native_selection(ui, |ui| {
-        with_style(ui, surface, Action::Menu, |ui| {
-            let spacing = ui.spacing_mut();
-            spacing.interact_size.y = 26.0;
-            spacing.button_padding = egui::vec2(SPACE_MEDIUM, 3.0);
-            spacing.indent_ends_with_horizontal_line = false;
-            spacing.indent = if tree.arrows || tree.guides {
-                20.0
-            } else {
-                9.0
-            };
-            spacing.item_spacing.x = SPACE_SMALL;
-            let visuals = ui.visuals_mut();
-            visuals.collapsing_header_frame = true;
-            visuals.indent_has_left_vline = tree.guides;
-            visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, theme.border);
-            let radius = visuals.widgets.inactive.corner_radius;
-            let background = visuals.faint_bg_color;
-            for state in widget_states(&mut visuals.widgets) {
-                state.bg_stroke = Stroke::NONE;
-                state.corner_radius = radius;
-                state.expansion = 0.0;
-            }
-            visuals.widgets.inactive.weak_bg_fill = if tree.branch_background {
-                background
-            } else {
-                egui::Color32::TRANSPARENT
-            };
-            visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme.focus);
-            header
-                .icon(move |ui, openness, response| {
-                    if tree.arrows {
-                        let angle = (openness - 1.0) * std::f32::consts::FRAC_PI_2;
-                        paint_chevron(ui, response.rect.center(), angle, theme.muted_text);
-                    }
-                })
-                .show(ui, |ui| {
-                    ui.set_style(body_style);
-                    if tree.branch_background {
-                        egui::Frame::new()
-                            .fill(background)
-                            .corner_radius(radius)
-                            .inner_margin(3)
-                            .show(ui, contents)
-                            .inner
-                    } else {
-                        contents(ui)
-                    }
-                })
-        })
+        let popup =
+            overlay::show_toggled(ui, &menu, id, None, opening, |ui| contents(ui, keyboard));
+        ui.ctx()
+            .accesskit_node_builder(menu.id, |node| node.set_expanded(popup.is_some()));
+        (main, menu, popup.map(|response| response.inner))
     })
 }
 
@@ -617,7 +613,7 @@ pub fn button(
     enabled: bool,
     button: Button<'_>,
 ) -> Response {
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let (fill, border, ink) = role_colors(theme, surface, action);
     let background = ui.painter().add(egui::Shape::Noop);
     let response = with_style(ui, surface, action, |ui| {
@@ -681,7 +677,7 @@ pub fn button_with(
         (_, ButtonStyle::Outline) => Action::Secondary,
         (_, ButtonStyle::Ghost | ButtonStyle::Link) => Action::Tertiary,
     };
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let (mut base, mut border, mut ink) = role_colors(theme, surface, role);
     if style == ButtonStyle::Outline && !active {
         base = theme.background(surface);
@@ -919,29 +915,24 @@ pub fn multi_select<T: Copy + PartialEq>(
     selected: &mut Vec<T>,
     choices: &[(T, &str)],
 ) -> Response {
-    let mut changed = false;
-    let mut last = None;
-    ui.vertical(|ui| {
-        for (choice, label) in choices {
-            let mut on = selected.contains(choice);
-            let response = checkbox(ui, surface, CheckStyle::Simple, &mut on, label);
-            if response.changed() {
-                if on {
-                    if !selected.contains(choice) {
-                        selected.push(*choice);
-                    }
-                } else {
-                    selected.retain(|value| value != choice);
-                }
-                changed = true;
+    let mut states: Vec<bool> = choices
+        .iter()
+        .map(|(choice, _)| selected.contains(choice))
+        .collect();
+    let mut rows: Vec<(&mut bool, &str)> = states
+        .iter_mut()
+        .zip(choices)
+        .map(|(state, (_, label))| (state, *label))
+        .collect();
+    let response = check_list(ui, surface, CheckStyle::Simple, &mut rows);
+    if response.changed() {
+        for ((choice, _), on) in choices.iter().zip(&states) {
+            if *on && !selected.contains(choice) {
+                selected.push(*choice);
+            } else if !*on {
+                selected.retain(|value| value != choice);
             }
-            last = Some(response);
         }
-    });
-    let mut response =
-        last.unwrap_or_else(|| ui.allocate_response(egui::vec2(0.0, 0.0), egui::Sense::hover()));
-    if changed {
-        response.mark_changed();
     }
     response
 }
@@ -975,7 +966,7 @@ fn bare_button(ui: &mut Ui, ink: egui::Color32, enabled: bool, button: Button<'_
     ui.add_enabled(enabled, button.frame(true))
 }
 
-fn with_style<R>(
+pub(crate) fn with_style<R>(
     ui: &mut Ui,
     surface: Surface,
     action: Action,
@@ -989,7 +980,7 @@ fn with_style<R>(
 }
 
 fn role_colors(
-    theme: Theme,
+    theme: ControlColors,
     surface: Surface,
     action: Action,
 ) -> (egui::Color32, egui::Color32, egui::Color32) {
@@ -1047,14 +1038,6 @@ fn button_feedback_fill(fill: egui::Color32, ink: egui::Color32, amount: f32) ->
     }
 }
 
-/// A Boolean option with a compact checkbox and quiet label.
-pub fn toggle(ui: &mut Ui, surface: Surface, value: &mut bool, label: &str) -> Response {
-    with_style(ui, surface, Action::Secondary, |ui| {
-        ControlSize::Compact.apply(ui.spacing_mut());
-        ui.checkbox(value, label)
-    })
-}
-
 /// Draws a checkbox or switch with one shared selected, disabled and focus contract.
 pub fn checkbox(
     ui: &mut Ui,
@@ -1064,7 +1047,10 @@ pub fn checkbox(
     label: &str,
 ) -> Response {
     match style {
-        CheckStyle::Simple => toggle(ui, surface, value, label),
+        CheckStyle::Simple => with_style(ui, surface, Action::Secondary, |ui| {
+            ControlSize::Compact.apply(ui.spacing_mut());
+            ui.checkbox(value, label)
+        }),
         CheckStyle::Toggle | CheckStyle::Emphasis => {
             let tokens = UiTokens::for_surface(ui, surface);
             tokens.scope(ui, None, |ui, tokens| {
@@ -1117,9 +1103,27 @@ pub fn select<T: Copy + PartialEq>(
     selected_label: &str,
     options: &[(T, &str)],
 ) -> Response {
+    select_sized(ui, surface, id, selected, selected_label, options, None)
+}
+
+/// A single-choice dropdown with a host-specified width.
+pub fn select_sized<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    surface: Surface,
+    id: egui::Id,
+    selected: &mut T,
+    selected_label: &str,
+    options: &[(T, &str)],
+    width: Option<f32>,
+) -> Response {
     let mut changed = false;
-    let mut response = ComboBox::from_id_salt(id)
-        .selected_text(selected_label)
+    let combo = ComboBox::from_id_salt(id).selected_text(selected_label);
+    let combo = if let Some(width) = width {
+        combo.width(width)
+    } else {
+        combo
+    };
+    let mut response = combo
         .show_select(ui, surface, |ui| {
             for (value, label) in options {
                 let is_selected = *selected == *value;
@@ -1169,7 +1173,7 @@ pub fn dialog_actions(
     role: Action,
     enabled: bool,
 ) -> (Response, Response) {
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     ui.add_space(SPACE_SMALL);
     footer(ui, theme.dialog.lerp_to_gamma(theme.inset, 0.5), |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -1198,15 +1202,25 @@ pub fn footer<R>(ui: &mut Ui, fill: egui::Color32, contents: impl FnOnce(&mut Ui
 
 /// Paints the surface behind an existing, interactive list row.
 pub fn list_row(ui: &Ui, surface: Surface, row: &Response, selected: bool) {
+    paint_list_row(ui, surface, row, selected, ControlColors::of(ui).secondary);
+}
+
+pub(crate) fn paint_list_row(
+    ui: &Ui,
+    surface: Surface,
+    row: &Response,
+    selected: bool,
+    idle: egui::Color32,
+) {
     if !ui.is_rect_visible(row.rect) {
         return;
     }
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let background = theme.background(surface);
     let base = if selected {
         background.lerp_to_gamma(theme.primary, 0.55)
     } else {
-        theme.secondary
+        idle
     };
     let (hover, press) = motion(ui, row);
     let fill = base.lerp_to_gamma(theme.text, hover * 0.06 + press * 0.06);
@@ -1225,7 +1239,9 @@ pub fn list_row(ui: &Ui, surface: Surface, row: &Response, selected: bool) {
     );
 }
 
-fn widget_states(widgets: &mut egui::style::Widgets) -> [&mut egui::style::WidgetVisuals; 4] {
+pub(crate) fn widget_states(
+    widgets: &mut egui::style::Widgets,
+) -> [&mut egui::style::WidgetVisuals; 4] {
     [
         &mut widgets.inactive,
         &mut widgets.hovered,
@@ -1235,7 +1251,7 @@ fn widget_states(widgets: &mut egui::style::Widgets) -> [&mut egui::style::Widge
 }
 
 fn style(ui: &mut Ui, surface: Surface, action: Action) {
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let (fill, outline, text) = role_colors(theme, surface, action);
     let accent = theme.focus;
     let palette = UiTokens::installed(ui.ctx()).map(|tokens| tokens.theme);
@@ -1266,101 +1282,29 @@ fn style(ui: &mut Ui, surface: Surface, action: Action) {
 /// Maximum characters in an interactive search field.
 pub const MAX_SEARCH_CHARS: usize = 1024;
 
-/// Search row with a label for assistive technology and a clear action that
-/// returns focus to the field.
+/// A pill search field with a leading icon and a clear action that returns focus to
+/// the field. `width` limits the field; `None` fills the row. The field's ID is
+/// `ui.make_persistent_id(salt)`, for focus requests and keyboard navigation.
 pub fn search(
     ui: &mut Ui,
     salt: &str,
     query: &mut String,
     hint: &str,
-    search_icon: egui::Atom<'static>,
-    clear_icon: egui::Atom<'_>,
+    search_icon: egui::Atom<'_>,
     clear_label: &str,
-) -> Response {
-    search_sized(
-        ui,
-        salt,
-        query,
-        hint,
-        search_icon,
-        clear_icon,
-        clear_label,
-        f32::INFINITY,
-    )
-}
-
-/// Search field with a caller-set width, for expanding search affordances.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shares the search field's host labels and icon slots"
-)]
-pub fn search_sized(
-    ui: &mut Ui,
-    salt: &str,
-    query: &mut String,
-    hint: &str,
-    search_icon: egui::Atom<'static>,
-    clear_icon: egui::Atom<'_>,
-    clear_label: &str,
-    width: f32,
+    width: Option<f32>,
 ) -> Response {
     let id = ui.make_persistent_id(salt);
-    let clear_id = egui::IdSalt::new("clear-search");
-    let theme = Theme::of(ui);
-    let show_clear = !query.is_empty();
-    let width = width.min((ui.clip_rect().right() - ui.next_widget_position().x - 2.0).max(0.0));
-    let mut field = with_style(ui, Surface::Panel, Action::Secondary, |ui| {
-        let mut edit = egui::TextEdit::singleline(query)
-            .id(id)
-            .char_limit(MAX_SEARCH_CHARS)
-            .frame(input_frame(
-                ui,
-                Surface::Panel,
-                UiTokens::for_surface(ui, Surface::Panel)
-                    .theme
-                    .radii()
-                    .radius_pill,
-            ))
-            .align(egui::Align2::LEFT_CENTER)
-            .min_size(egui::vec2(
-                0.0,
-                ui.spacing().interact_size.y.max(CONTROL_HEIGHT),
-            ))
-            .hint_text(egui::RichText::new(hint).color(theme.muted_text))
-            .text_color(theme.text)
-            .prefix(search_icon)
-            .desired_width(width);
-        if show_clear {
-            edit = edit.suffix(egui::Atom::custom(clear_id, egui::vec2(20.0, 20.0)));
-        }
-        edit.show(ui).response
-    });
-    if let Some(rect) = field.rect(clear_id) {
-        let mut clear_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(id.with("clear"))
-                .max_rect(rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        clear_ui.spacing_mut().button_padding = egui::Vec2::ZERO;
-        clear_ui.spacing_mut().interact_size = rect.size();
-        let clear = button(
-            &mut clear_ui,
-            Surface::Panel,
-            Action::Tertiary,
-            true,
-            Button::new(clear_icon).min_size(rect.size()),
-        )
-        .on_hover_text(clear_label);
-        clear.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, clear_label));
-        if clear.clicked() {
-            query.clear();
-            field.request_focus();
-            field.mark_changed();
-        }
+    fields::TextField {
+        placeholder: hint,
+        leading: Some(search_icon),
+        clear_label: Some(clear_label),
+        char_limit: Some(MAX_SEARCH_CHARS),
+        width,
+        pill: true,
+        ..fields::TextField::default()
     }
-    paint_input_focus(ui, &field.response, 255);
-    field.response
+    .show(ui, id, query)
 }
 
 /// Takes this frame's mouse-wheel turns for a control under the pointer: the summed
@@ -1426,7 +1370,7 @@ pub fn form_grid(id: impl egui::AsIdSalt) -> egui::Grid {
 /// A wrapping inline message. The caller supplies the text, including the
 /// meaning of the state, so its color is only a visual cue.
 pub fn notice(ui: &mut Ui, tone: ButtonTone, text: impl Into<egui::WidgetText>) -> Response {
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let accent = match tone {
         ButtonTone::Danger => theme.danger,
         ButtonTone::Warning => ui.visuals().warn_fg_color,
@@ -1450,7 +1394,8 @@ pub fn notice(ui: &mut Ui, tone: ButtonTone, text: impl Into<egui::WidgetText>) 
         .inner
 }
 
-/// A themed single-line text field for forms and in-place editors.
+/// A themed single-line text field for forms and in-place editors: a shorthand for
+/// [`fields::TextField`] with a placeholder.
 pub fn text_field(
     ui: &mut Ui,
     surface: Surface,
@@ -1458,24 +1403,16 @@ pub fn text_field(
     text: &mut String,
     hint: &str,
 ) -> Response {
-    with_style(ui, surface, Action::Secondary, |ui| {
-        let theme = Theme::of(ui);
-        let response = egui::TextEdit::singleline(text)
-            .id(id)
-            .frame(input_frame(ui, surface, control_radius(ui.ctx())))
-            .align(egui::Align2::LEFT_CENTER)
-            .min_size(egui::vec2(0.0, ui.spacing().interact_size.y))
-            .hint_text(egui::RichText::new(hint).color(theme.muted_text))
-            .text_color(theme.text)
-            .desired_width(f32::INFINITY)
-            .show(ui)
-            .response;
-        paint_input_focus(ui, &response, control_radius(ui.ctx()));
-        response.response
-    })
+    fields::TextField {
+        placeholder: hint,
+        surface: Some(surface),
+        ..fields::TextField::default()
+    }
+    .show(ui, id, text)
 }
 
-/// A themed multi-line text area for JSON, scripts and descriptions.
+/// A themed multi-line text area for JSON, scripts and descriptions: a shorthand for
+/// [`text_area_with_options`] with the default options.
 pub fn text_area(
     ui: &mut Ui,
     surface: Surface,
@@ -1483,24 +1420,18 @@ pub fn text_area(
     text: &mut String,
     hint: &str,
 ) -> Response {
-    with_style(ui, surface, Action::Secondary, |ui| {
-        let theme = Theme::of(ui);
-        let response = egui::TextEdit::multiline(text)
-            .id(id)
-            .frame(input_frame(ui, surface, control_radius(ui.ctx())))
-            .desired_rows(4)
-            .hint_text(egui::RichText::new(hint).color(theme.muted_text))
-            .text_color(theme.text)
-            .desired_width(f32::INFINITY)
-            .show(ui)
-            .response;
-        paint_input_focus(ui, &response, control_radius(ui.ctx()));
-        response.response
-    })
+    text_area_with_options(ui, surface, id, text, hint, TextAreaOptions::default())
+}
+
+/// A counter caption supplied by the caller's locale.
+#[derive(Debug, Clone, Copy)]
+pub enum TextAreaCounter<'a> {
+    Characters(&'a str),
+    Words(&'a str),
 }
 
 pub(crate) fn input_frame(ui: &Ui, surface: Surface, radius: u8) -> egui::Frame {
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let (fill, stroke) = if UiTokens::configured(ui.ctx()) {
         let palette = UiTokens::resolve(ui.ctx()).theme;
         (palette.bg_input(), palette.control_outline())
@@ -1524,7 +1455,7 @@ pub(crate) fn input_frame(ui: &Ui, surface: Surface, radius: u8) -> egui::Frame 
 
 pub(crate) fn paint_input_focus(ui: &Ui, response: &Response, radius: u8) {
     if response.has_focus() {
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         ui.painter().rect_stroke(
             response.rect,
             radius,
@@ -1532,35 +1463,6 @@ pub(crate) fn paint_input_focus(ui: &Ui, response: &Response, radius: u8) {
             egui::StrokeKind::Inside,
         );
     }
-}
-
-/// Multiline field with a visible resize handle and a caller-chosen resize axis.
-pub fn resizable_text_area(
-    ui: &mut Ui,
-    surface: Surface,
-    id: egui::Id,
-    text: &mut String,
-    hint: &str,
-    axes: egui::Vec2b,
-) -> Response {
-    text_area_with_options(
-        ui,
-        surface,
-        id,
-        text,
-        hint,
-        TextAreaOptions {
-            resize: axes,
-            ..TextAreaOptions::default()
-        },
-    )
-}
-
-/// A counter caption supplied by the caller's locale.
-#[derive(Debug, Clone, Copy)]
-pub enum TextAreaCounter<'a> {
-    Characters(&'a str),
-    Words(&'a str),
 }
 
 /// Multiline field appearance and input limits.
@@ -1620,7 +1522,7 @@ pub fn text_area_with_options(
         },
     );
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let radius = control_radius(ui.ctx());
@@ -1765,7 +1667,7 @@ pub fn text_area_with_options(
     response
 }
 
-fn surface_frame(ctx: &egui::Context, frame: egui::Frame, theme: Theme) -> egui::Frame {
+fn surface_frame(ctx: &egui::Context, frame: egui::Frame, theme: ControlColors) -> egui::Frame {
     if let Some(tokens) = UiTokens::installed(ctx) {
         let corner_radius = if UiTokens::desktop_active(ctx) {
             frame.corner_radius
@@ -1786,38 +1688,46 @@ fn surface_frame(ctx: &egui::Context, frame: egui::Frame, theme: Theme) -> egui:
     }
 }
 
-/// The shared frame for settings, confirmation and form windows.
-pub fn dialog_frame(ui: &Ui) -> egui::Frame {
-    surface_frame(ui.ctx(), egui::Frame::window(ui.style()), Theme::of(ui))
+/// The overlay surface every window, modal and structured dialog shares: the dialog
+/// layer, the container border, elevation and the window radius.
+pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+    let style = ctx.style_of(ctx.theme());
+    let theme = ControlColors::resolve(ctx, &style.visuals);
+    surface_frame(ctx, egui::Frame::window(&style), theme)
 }
 
-/// Builds a window using the same surface and insets as modal dialogs.
+/// A window with the [`dialog_frame`] surface, for settings and other non-modal tools.
 pub fn dialog_window(
     ctx: &egui::Context,
     title: impl Into<egui::WidgetText>,
 ) -> egui::Window<'static> {
-    let style = ctx.style_of(ctx.theme());
-    let theme = Theme::resolve(ctx, &style.visuals);
-    egui::Window::new(title).frame(surface_frame(ctx, egui::Frame::window(&style), theme))
+    egui::Window::new(title).frame(dialog_frame(ctx))
 }
 
-/// Builds a modal with the shared dialog surface.
+/// The scrim drawn behind every modal surface.
+pub(crate) const MODAL_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(160);
+
+/// Builds a modal with the shared scrim and overlay surface. Use
+/// [`patterns::dialog`] for a titled dialog with body and footer slots.
 pub fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
-    let style = ctx.style_of(ctx.theme());
-    let theme = Theme::resolve(ctx, &style.visuals);
-    egui::Modal::new(id).frame(surface_frame(ctx, egui::Frame::window(&style), theme))
+    egui::Modal::new(id)
+        .backdrop_color(MODAL_BACKDROP)
+        .frame(dialog_frame(ctx))
 }
 
 /// The shared frame for menus, popups and anchored editors.
 pub fn popup_frame(ui: &Ui) -> egui::Frame {
-    surface_frame(ui.ctx(), egui::Frame::popup(ui.style()), Theme::of(ui)).shadow(
-        egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 16,
-            spread: 1,
-            color: egui::Color32::from_black_alpha(85),
-        },
+    surface_frame(
+        ui.ctx(),
+        egui::Frame::popup(ui.style()),
+        ControlColors::of(ui),
     )
+    .shadow(egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 16,
+        spread: 1,
+        color: egui::Color32::from_black_alpha(85),
+    })
 }
 
 /// Draws a foreground popup with the shared screen inset and preferred content width.
@@ -1844,22 +1754,6 @@ pub fn anchored_popup<R>(
         })
 }
 
-/// A leading label and trailing shortcut, with shared row height and center line.
-pub fn menu_item(
-    ui: &mut Ui,
-    icon: egui::Atom<'_>,
-    label: &str,
-    shortcut: &str,
-    enabled: bool,
-) -> Response {
-    let width = ui.available_width();
-    let item = Button::new((icon, label))
-        .shortcut_text(shortcut)
-        .min_size(egui::vec2(width, CONTROL_HEIGHT))
-        .truncate();
-    button(ui, Surface::Dialog, Action::Menu, enabled, item)
-}
-
 /// Draws a compact icon button and gives the painter a centered square.
 pub fn icon_button(
     ui: &mut Ui,
@@ -1868,8 +1762,27 @@ pub fn icon_button(
     idle_fill: Option<egui::Color32>,
     paint: impl FnOnce(&Ui, egui::Rect, egui::Color32),
 ) -> Response {
+    icon_button_with_sense(
+        ui,
+        width,
+        icon_color,
+        idle_fill,
+        egui::Sense::click(),
+        paint,
+    )
+}
+
+/// An icon button with an explicit interaction sense for composite controls.
+pub fn icon_button_with_sense(
+    ui: &mut Ui,
+    width: f32,
+    icon_color: Option<egui::Color32>,
+    idle_fill: Option<egui::Color32>,
+    sense: egui::Sense,
+    paint: impl FnOnce(&Ui, egui::Rect, egui::Color32),
+) -> Response {
     let size = egui::vec2(width, ui.spacing().interact_size.y);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
         let (hover, press) = motion(ui, &response);
@@ -1939,8 +1852,8 @@ mod tests {
                         &mut query,
                         "Find",
                         "Find".into(),
-                        "Clear".into(),
                         "Clear",
+                        None,
                     )
                     .request_focus();
                 },
@@ -1972,8 +1885,8 @@ mod tests {
                         &mut query,
                         "Search",
                         egui::Atom::paint(egui::Vec2::splat(16.0), |_, _| {}),
-                        egui::Atom::paint(egui::Vec2::splat(16.0), |_, _| {}),
                         "Clear search",
+                        None,
                     );
                     assert!(row.rect.right() <= right + 0.5, "{width}: {:?}", row.rect);
                     assert!(ui.min_rect().right() <= right + 0.5);
@@ -2001,14 +1914,8 @@ mod tests {
                         &mut query,
                         "Find",
                         egui::Atom::paint(egui::Vec2::splat(16.0), |_, _| {}),
-                        egui::Atom::paint(egui::vec2(16.0, 16.0), |ui, args| {
-                            ui.painter().circle_filled(
-                                args.rect.center(),
-                                2.0,
-                                egui::Color32::MAGENTA,
-                            );
-                        }),
                         "Clear search",
+                        None,
                     )
                     .rect;
                 },
@@ -2016,17 +1923,19 @@ mod tests {
             (rect, output, query.clone())
         };
         let (field, output, _) = frame(vec![]);
+        // The clear action draws its cross as two line segments after the text, inside
+        // the same rounded field.
         let clear = output
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Circle(icon) if icon.fill == egui::Color32::MAGENTA => {
-                    Some(icon.center)
+                egui::Shape::LineSegment { points, .. } if points[0].x > field.right() => {
+                    Some(points[0].lerp(points[1], 0.5))
                 }
                 _ => None,
             })
             .unwrap();
-        assert!(field.contains(clear));
+        assert!(clear.x <= 160.0);
         assert!((clear.y - field.center().y).abs() <= 1.0);
         let text_center = output
             .shapes
@@ -2162,15 +2071,14 @@ mod tests {
             let mut row = egui::Rect::NOTHING;
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_width(200.0);
-                row = menu_item(
+                let tokens = UiTokens::for_surface(ui, Surface::Dialog);
+                row = menu::row_with_icon(
                     ui,
-                    egui::Atom::custom(
-                        egui::IdSalt::new("sample-menu-icon"),
-                        egui::Vec2::splat(12.0),
-                    ),
+                    tokens,
                     "Copy item",
-                    "Ctrl+C",
-                    true,
+                    Some("Ctrl+C"),
+                    false,
+                    |_, _, _| {},
                 )
                 .rect;
             });
@@ -2244,12 +2152,12 @@ mod tests {
         let context = egui::Context::default();
         context
             .run_ui(egui::RawInput::default(), |ui| {
-                let mut theme = Theme::of(ui);
+                let mut theme = ControlColors::of(ui);
                 theme.primary = egui::Color32::DARK_BLUE;
                 theme.secondary = egui::Color32::LIGHT_GRAY;
                 theme.danger_fill = egui::Color32::DARK_RED;
-                Theme::set(ui.ctx(), Some(theme));
-                let supplied = Theme::of(ui);
+                ControlColors::set(ui.ctx(), Some(theme));
+                let supplied = ControlColors::of(ui);
                 for (role, expected) in [
                     (Action::Primary, theme.primary),
                     (Action::Secondary, theme.secondary),
@@ -2257,8 +2165,11 @@ mod tests {
                 ] {
                     assert_eq!(role_colors(supplied, Surface::Panel, role).0, expected);
                 }
-                Theme::set(ui.ctx(), None);
-                assert_eq!(Theme::of(ui).primary, ui.visuals().selection.bg_fill);
+                ControlColors::set(ui.ctx(), None);
+                assert_eq!(
+                    ControlColors::of(ui).primary,
+                    ui.visuals().selection.bg_fill
+                );
             })
             .drop_without_applying_deltas();
     }
@@ -2450,7 +2361,8 @@ fn gallery_palettes_have_readable_input_and_toggle_boundaries() {
                 assert_ne!(input.fill, palette.bg_surface());
             }
             assert!(theme::contrast(palette.text_muted, input.fill) >= 4.5);
-            let (fill, _, ink) = role_colors(Theme::of(ui), Surface::Card, Action::Toggle(true));
+            let (fill, _, ink) =
+                role_colors(ControlColors::of(ui), Surface::Card, Action::Toggle(true));
             for amount in [0.0, 0.07, 0.16] {
                 assert!(theme::contrast(ink, button_feedback_fill(fill, ink, amount)) >= 4.5);
             }
@@ -2484,7 +2396,17 @@ fn diagonal_drags_only_move_enabled_text_area_edges() {
                 |ui| {
                     ui.set_width(200.0);
                     start = ui.next_widget_position();
-                    resizable_text_area(ui, Surface::Card, id, &mut draft, "", axes);
+                    text_area_with_options(
+                        ui,
+                        Surface::Card,
+                        id,
+                        &mut draft,
+                        "",
+                        TextAreaOptions {
+                            resize: axes,
+                            ..TextAreaOptions::default()
+                        },
+                    );
                 },
             )
             .drop_without_applying_deltas();

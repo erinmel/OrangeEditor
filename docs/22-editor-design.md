@@ -300,6 +300,31 @@ Click either connector, then click the opposite endpoint to wire without draggin
   continuous and stepped sliders, marked sliders and circular knobs, checkboxes,
   switches, simple and emphasized radios, text fields and text areas, shared
   dialog and popup frames, and reusable level-meter and chart representations.
+  Each family has one home. `tree` owns disclosure branches, keyboard
+  navigation across visible rows, and `TreeView`, a data-driven tree that
+  filters by label, keywords and ancestors and opens matching branches while
+  searching. `menu` owns item-list menus, menu rows and owned menu content.
+  `crate::modal` is the only modal builder: it applies the shared scrim and
+  overlay surface. `patterns::dialog` adds a title, body, footer and a typed
+  close reason. `settings` owns the searchable settings shell: a sidebar with a
+  search field and section navigation, a separately scrolling page, an optional
+  footer, and label-and-control rows that stack when the page narrows.
+  `ControlColors` holds the control roles resolved from the installed
+  `theme::Theme` palette. `fields::TextField` is the one single-line
+  field: `text_field` and `search` are shorthands, and secret mode with an
+  optional reveal replaces separate password fields. Multiline text goes through
+  `text_area_with_options`. `components::switch_with` is the one switch;
+  `checkbox` draws simple checkboxes, `check_list` is the one checkbox list
+  that `multi_select` and the searchable `MultiSelect` build on, and
+  `settings::switch_row` places a switch in a settings row. `step_buttons` is
+  the one minus and plus pair, used by `fields::NumberField`;
+  `navigation::stepper` shows wizard steps and `scroll_view::ScrollButtons`
+  scrollbar arrows. `shortcut` captures, parses, formats and records
+  shortcuts for every host. `theme::Tone` is the one semantic tone set; notes
+  and service status map onto it, and `Tone::on` keeps its ink legible.
+  Table columns use `table_filter::ColumnKind`; `frequency::FilterKind` names
+  EQ filters. `dialog_frame` is the one overlay surface for windows, modals
+  and dialogs.
   Notebooks support horizontal and vertical orientations with compact or
   comfortable padding. Editor dock tabs fill the available width and move to an
   overflow menu when the labels no longer fit. The tab row and search field use
@@ -370,15 +395,24 @@ Click either connector, then click the opposite endpoint to wire without draggin
   actionable shapes expose egui widget roles and state. The component defaults
   are Compact at 24 points and Comfy at 36 points, with spacing multiples
   `[1, 2, 4, 6, 8]` of two and three points respectively. Editor desktop
-  defaults use Compact. The shared modal opts into Comfy.
+  defaults use Compact. The command palette opts its modal content into Comfy.
 
   Run `cargo run -p orange-ui-controls --locked --example gallery` to explore
-  Appearance and Layout, Buttons and Menus, Inputs and Pickers, Selection and
-  Navigation, Date and Data, Workspace, and Media. The sticky toolbar provides
-  live search across the catalogue, focused section views, and an appearance
-  menu for A-Z sorting, density, outlines and theme selection. The workspace
-  view exercises toolbar overflow, icon drag handles, and a command catalogue
-  with grouped, alphabetical, and searchable views. The grouped views expose
+  the controls. The gallery uses the same settings shell as the editor's
+  settings window. Its sidebar tree groups pages by section: Foundations,
+  Actions, Inputs and pickers, Selection, Navigation, Overlays and feedback,
+  Data, Media and People. One registry lists every page, and each catalog entry
+  and demo belongs to exactly one page, so similar controls are shown together.
+  All pages scroll in one view; offscreen pages keep their measured height
+  without drawing. The tree works like a menu: selecting a page scrolls to it,
+  and the tree follows the page at the top of the view. The sidebar search
+  (Ctrl+K) filters the tree and the view by title, keywords and section. Up and
+  Down preview a match, Enter jumps to it in the full view and Escape clears.
+  Below the compact width, a page selector replaces the tree. The appearance
+  menu provides A-Z page sorting, density, outlines and theme selection. The
+  toolbars page exercises toolbar overflow and icon drag handles. The trees page
+  shows a `TreeView` command catalogue with grouped, alphabetical and searchable
+  views. The grouped views expose
   separate arrow and guide toggles. A query opens matching groups temporarily.
   Arrow keys move between matches and Enter selects a command. Leaving search
   returns to the previous disclosure state. The
@@ -389,13 +423,45 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Hosts can override the thumb radius independently with
   `UiTokens::set_scrollbar_thumb_radius`.
 
+  The `orange_ui_controls::avatar` module renders host-supplied textures,
+  initials, and guest placeholders with circle or rounded-square shapes.
+  Optional presence has a visual badge and a host-supplied status label.
+  `Persona` pairs the avatar with identity text and supports selectable
+  profile rows. A profile menu exposes an independently named trigger, and
+  an avatar group uses the available width to move hidden people into a
+  count-labelled popup. The gallery lets people switch between two sample
+  profiles and choose or remove a local photo. The gallery keeps its photos
+  in memory for the session. The shared controls take prepared textures and
+  labels from the host.
+
+  Media controls present host-owned streams and return events; decoding,
+  capture and audio stay in the host. `video::VideoPlayer` letterboxes the
+  frame in a 16:9 viewport. Its overlay bar has play, a scrubber with a time
+  tooltip, volume and mute, a speed menu and an expanded view. While playing,
+  the bar fades after three seconds without pointer movement; it stays while
+  paused or while one of its controls has focus. The focused player answers
+  Space or K, J and L (10 s), Left and Right (5 s), Home, End, Up, Down, M and
+  F. `voice::VoiceRecorder` records while the microphone is held, cancels on a
+  left slide and locks for hands-free recording on an upward slide. Clicking
+  or pressing Enter also records hands-free. Escape cancels; a release before
+  the minimum length discards the take with a hint, and an optional limit
+  stops for review. The recorder shows a pulsing indicator, the elapsed time
+  and a scrolling level waveform, and offers pause, resume, stop, discard and
+  send. `voice::VoiceMessage` plays a take back in a bubble with a seekable
+  waveform that fills as it plays, the time left, a 1×, 1.5× and 2× speed chip
+  and an unheard dot. `media::CameraCapture` wraps `CameraPreview` with a
+  source picker, mirror, an off, 3 s or 10 s timer, a shutter flash and a
+  retake or use review. All of these take host-localized labels.
+
   Owned overlays keep a viewport-local chain so a format dropdown, condition
   selector or submenu can handle pointer input without dismissing its parent.
   Menu lists measure labels, shortcuts and icon columns. Custom menu content can
   specify its width. Actions use `CloseSelf`, `CloseAll` or `KeepOpen`.
   Escape dismisses the deepest open overlay. Dropdowns accept an explicit
-  button style and support repeated-letter cycling and ranked search. Search and
-  multi-select popup fields use the shared density-aware input. Service status
+  button style and support repeated-letter cycling and ranked search. Opening a
+  searchable dropdown focuses the filter. Up and Down move the highlighted
+  result, Enter commits it, and Escape closes the popup without committing it.
+  Search and multi-select popup fields use the shared density-aware input. Service status
   summaries can render direct per-row commands.
   Structured modal options include three sizes, Escape and backdrop policies,
   optional header dismissal and a typed close reason. The gallery exercises
@@ -464,8 +530,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   the value has passed them. Pill stops closer than a pill's width become ticks, so a
   dense range reads as a ruler; ticks are taller where a label sits. A logarithmic
   slider marks 1, 2 and 5 of each decade, the powers of ten as major stops. Labels sit
-  below the rail and any marks beneath it. A stepped slider changes by one step with the arrow
-  keys.
+  below the rail and any marks beneath it. A stepped slider changes by one step
+  with the arrow keys. Home and End move the focused slider to the first or last
+  selectable value, including the highest aligned stop in a stepped range.
   Rotary knobs offer arc, center-detent bipolar, marked stepped and dot-indicator
   styles, plus a repeating encoder whose upper bound wraps to its lower bound.
   A dial (`orange_ui_controls::dial`) is the self-contained form: a ring of fine
@@ -749,6 +816,23 @@ Use `orange-ui-controls` for reusable layout and presentation. The editor's
 public `orange_editor_ui::controls` module supplies its localized labels and
 icon defaults. Applications embedding the editor can reuse the controls with
 their own egui theme.
+
+The command toolbar, tab strips, and browsing trees each contribute one Tab
+stop. Arrow keys move within the group. Tab or Shift+Tab leaves it. Delete
+closes a focused closable tab. When Save and Save As are adjacent in the
+toolbar, the primary button saves and the chevron opens Save As. Down from
+the chevron opens the menu and focuses its first action. The spectrum band
+range picker uses two independently focusable handles. Dragging previews
+the bounds and releasing commits the range together.
+
+The controls crate provides dock panel geometry, toolbar settings rows,
+selectable diagnostic lists, and drag-to-adjust field interaction. The
+editor owns graph data, command preferences, parsing, and localization.
+Tree hosts own checked state and asynchronous child loading. A tree reports
+check, child-load, drag, and context-menu events to the host. Use fixed-height
+virtualized rows when large expanded trees would otherwise allocate too
+many widgets for the viewport.
+
 Choose `Surface::Panel` in a dock or toolbar, `Surface::Dialog` in a window or
 modal, and `Surface::Card` for fields drawn on the canvas. Fills and borders are
 derived from that surface and the active theme. Canvas controls retain the card's
@@ -770,7 +854,10 @@ and the action buttons share a baseline. A selectable text field accepts Hex
 and CSS RGB or RGBA.
 The format switch chooses which representation to copy. The caller supplies
 translated text and owns the color.
-Only Apply returns a value. The eight most recently applied colors are shared
+Picker edits stay in the draft until Apply. The current sample and saved
+swatches can be dragged into the picker or onto another color field. A drop on
+the picker updates its draft. A drop on a field applies the color directly.
+Opaque-only fields discard the dropped alpha channel. The eight most recently applied colors are shared
 across pickers in the current editor session. Color inputs use the same
 control on the canvas and in Properties.
 
@@ -790,7 +877,7 @@ default fonts across platforms.
 | Outlined button | Use `Action::Outline` for Cancel, Close, and secondary dialog actions. Its resting fill matches the surrounding surface. |
 | Destructive button | Use `Action::Destructive` for commands that remove saved data. Pair a restrained error tint with an explicit label. Clear log is a neutral command with a centered trash icon and is disabled for an empty log. |
 | Toggle | Use `Action::Toggle` for pressed commands and filters, and the labeled toggle for a Boolean setting. Keep inactive toggles flat. Toggle and segmented controls share the selection fill and focus color. |
-| Menu row | Use `menu_item` for context commands. Center icons and text on the same row, align labels to the leading edge, and place shortcut labels at the trailing edge. |
+| Menu row | Use `menu::row` or `menu::row_with_icon` for context commands. Center icons and text on the same row, align labels to the leading edge, and place shortcut labels at the trailing edge. |
 | Toolbar | Use `action_row` when actions precede a search field. Search fills the remaining width or wraps below when the dock is narrow. |
 | Form | Use `form_grid` for labels and fields, with shared column and row spacing. Single-line fields center text vertically. |
 | Calendar | Use `calendar_month_styled` for bounded inline month grids and `CalendarDate::show_picker_styled` for popup dates. Hosts can set weekend colors, per-date ink and fill, localized status markers, and unavailable dates. Give adjacent months separate identities and pass the same `CalendarRange` to both. |
@@ -1073,6 +1160,8 @@ windows. A focused section stays selected when appearance changes. Searching
 shows matching examples across sections.
 Calendar popups use the same elevated frame, radius and selected foreground as
 cards and menus. Semantic note accents follow the frame contour in both densities.
+  The gallery date range enables Apply once both endpoints are set. Cancel restores
+  the applied dates and Clear dates removes the selection.
 
 Session tables retain authored order. In sortable tables the active column and
 direction are visible, and sorting changes a row-index array only on activation.

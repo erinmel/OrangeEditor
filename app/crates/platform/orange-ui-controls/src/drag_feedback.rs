@@ -16,7 +16,7 @@ impl Marker {
             .ctx()
             .layer_painter(LayerId::new(Order::Foreground, id))
             .with_clip_rect(clip);
-        let theme = crate::Theme::of(ui);
+        let theme = crate::ControlColors::of(ui);
         let color = crate::theme::ensure_contrast(
             theme.primary,
             theme.background(crate::Surface::Card),
@@ -50,7 +50,7 @@ pub fn preview(
         .ctx()
         .layer_painter(LayerId::new(Order::Tooltip, id))
         .with_clip_rect(bounds);
-    let theme = super::Theme::of(ui);
+    let theme = super::ControlColors::of(ui);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let galley = painter.layout(
         label.to_owned(),

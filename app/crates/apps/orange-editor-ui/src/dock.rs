@@ -103,7 +103,7 @@ const AREA_LABELS: [&str; 4] = [
     "dock-bottom-right",
 ];
 const RAIL: f32 = 30.0;
-pub(super) type DockSplitter = (usize, egui::Rect, f32, f32);
+pub(super) use orange_ui_controls::docking::Splitter as DockSplitter;
 
 fn dock_insertion_before(
     area: usize,
@@ -385,128 +385,21 @@ impl Editor {
         self.sync_panels_from_dock();
         let reorder =
             orange_ui_controls::drag_feedback::Reorder::new(ui.scope_id().with("dock-reorder"));
-        let mut targets = [egui::Rect::NOTHING; 4];
-        let mut rails = [egui::Rect::NOTHING; 4];
+        use orange_ui_controls::docking::{self, Region};
         let mut slots = Vec::new();
-        for side in 0..2 {
-            let rail = if side == 0 {
-                egui::Panel::left("dock-left-tabs")
-            } else {
-                egui::Panel::right("dock-right-tabs")
-            };
-            rail.resizable(false)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
-                .exact_size(if self.dock.names { 112.0 } else { RAIL })
-                .show(ui, |ui| {
-                    let bounds = ui.max_rect().intersect(ui.clip_rect());
-                    for area in [side, side + 2] {
-                        let at_bottom = area >= 2;
-                        let mut rect = bounds.shrink2(egui::vec2(0.0, 3.0));
-                        if at_bottom {
-                            rect.min.y = bounds.center().y;
-                        } else {
-                            rect.max.y = bounds.center().y;
-                        }
-                        rails[area] = rect;
-                        let layout = if at_bottom {
-                            egui::Layout::bottom_up(egui::Align::Center)
-                        } else {
-                            egui::Layout::top_down(egui::Align::Center)
-                        };
-                        let mut rail = ui.new_child(
-                            egui::UiBuilder::new()
-                                .id_salt(area)
-                                .max_rect(rect)
-                                .layout(layout),
-                        );
-                        rail.set_clip_rect(rect);
-                        rail.spacing_mut().item_spacing.y = 2.0;
-                        self.dock_tabs(&mut rail, area, &mut slots, &reorder);
-                    }
-                });
-        }
-        let mut splitters = Vec::new();
-        let bottom = [self.dock.active[2], self.dock.active[3]];
-        if bottom.iter().any(Option::is_some) {
-            let max = (ui.available_height() * 0.55).max(70.0);
-            let panel = egui::Panel::bottom("dock-bottom-content")
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(
-                    egui::Frame::NONE
-                        .fill(ui.visuals().panel_fill)
-                        .inner_margin(egui::Margin::symmetric(3, 4)),
-                )
-                .exact_size(self.dock.sizes[2].clamp(70.0, max))
-                .show(ui, |ui| {
-                    if let [Some(left), Some(right)] = bottom {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.columns(2, |columns| {
-                            for (index, tool) in [left, right].into_iter().enumerate() {
-                                let column = &mut columns[index];
-                                let bounds = column.max_rect().intersect(column.clip_rect());
-                                targets[index + 2] = targets[index + 2].union(bounds);
-                                column.set_clip_rect(column.clip_rect().intersect(bounds));
-                                self.dock_surface(column, host, tool);
-                            }
-                        });
-                    } else if let Some(tool) = bottom[0].or(bottom[1]) {
-                        let bounds = ui.max_rect().intersect(ui.clip_rect());
-                        let center = bounds.center().x;
-                        targets[2] = targets[2].union(egui::Rect::from_min_max(
-                            bounds.min,
-                            egui::pos2(center, bounds.bottom()),
-                        ));
-                        targets[3] = targets[3].union(egui::Rect::from_min_max(
-                            egui::pos2(center, bounds.top()),
-                            bounds.max,
-                        ));
-                        self.dock_surface(ui, host, tool);
-                    }
-                });
-            let rect = panel.response.rect;
-            splitters.push((
-                2,
-                egui::Rect::from_min_max(rect.left_top(), rect.right_top()),
-                70.0,
-                max,
-            ));
-        }
-        let side_max = (ui.available_width() * 0.38).max(100.0);
-        for (area, target) in targets.iter_mut().enumerate().take(2) {
-            if let Some(tool) = self.dock.active[area] {
-                let content = if area == 0 {
-                    egui::Panel::left("orange-nodes")
-                } else {
-                    egui::Panel::right("orange-inspector")
-                };
-                let panel = content
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .frame(
-                        egui::Frame::NONE
-                            .fill(ui.visuals().panel_fill)
-                            .inner_margin(egui::Margin::symmetric(3, 4)),
-                    )
-                    .exact_size(self.dock.sizes[area].clamp(100.0, side_max))
-                    .show(ui, |ui| self.dock_surface(ui, host, tool));
-                *target = panel.response.rect;
-                let rect = panel.response.rect;
-                let x = if area == 0 { rect.right() } else { rect.left() };
-                splitters.push((
-                    area,
-                    egui::Rect::from_min_max(
-                        egui::pos2(x, rect.top()),
-                        egui::pos2(x, rect.bottom()),
-                    ),
-                    100.0,
-                    side_max,
-                ));
-            }
-        }
-        self.dock_drop(ui, targets, rails, &slots, &reorder);
-        splitters
+        let layout = docking::show(
+            ui,
+            egui::Id::unique("orange-dock"),
+            if self.dock.names { 112.0 } else { RAIL },
+            self.dock.active,
+            self.dock.sizes,
+            |ui, region| match region {
+                Region::Rail(area) => self.dock_tabs(ui, area, &mut slots, &reorder),
+                Region::Tool(tool) => self.dock_surface(ui, host, tool),
+            },
+        );
+        self.dock_drop(ui, layout.targets, layout.rails, &slots, &reorder);
+        layout.splitters
     }
 
     pub(super) fn resize_docks(&mut self, ui: &egui::Ui, splitters: Vec<DockSplitter>) {
@@ -722,7 +615,15 @@ impl Editor {
     fn dock_add_spacing_menu(&mut self, ui: &mut egui::Ui, area: usize) {
         ui.menu_button(t("toolbar-add-spacing"), |ui| {
             for kind in Spacing::ALL {
-                if ui.button(t(kind.add_key())).clicked() {
+                if orange_ui_controls::button(
+                    ui,
+                    orange_ui_controls::Surface::Panel,
+                    orange_ui_controls::Action::Secondary,
+                    true,
+                    egui::Button::new(t(kind.add_key())),
+                )
+                .clicked()
+                {
                     self.dock.add_spacing(kind, area);
                     ui.close();
                 }

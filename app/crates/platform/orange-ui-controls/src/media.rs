@@ -26,6 +26,11 @@ impl std::fmt::Debug for CameraPreview {
 }
 
 impl CameraPreview {
+    /// Whether a frame has arrived since the preview was cleared.
+    pub fn has_frame(&self) -> bool {
+        self.frame.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.frame = None;
         self.texture = None;
@@ -89,6 +94,410 @@ impl CameraPreview {
     }
 }
 
+/// Vector glyphs shared by the media controls, drawn in any ink so they read on video
+/// frames as well as on themed surfaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaGlyph {
+    Play,
+    Pause,
+    Stop,
+    Record,
+    Volume { muted: bool },
+    Expand { expanded: bool },
+    Microphone,
+    Trash,
+    Send,
+    Lock,
+    Camera,
+    Retake,
+}
+
+impl MediaGlyph {
+    /// Paints the glyph centred on `center`, scaled to `size` points.
+    pub fn paint(self, painter: &egui::Painter, center: egui::Pos2, size: f32, ink: egui::Color32) {
+        use egui::{Shape, Stroke, vec2};
+        let unit = size / 16.0;
+        let at = |x: f32, y: f32| center + vec2(x * unit, y * unit);
+        let stroke = Stroke::new(1.5 * unit.max(0.75), ink);
+        let line = |a: (f32, f32), b: (f32, f32)| {
+            painter.line_segment([at(a.0, a.1), at(b.0, b.1)], stroke);
+        };
+        let polygon = |points: &[(f32, f32)]| {
+            painter.add(Shape::convex_polygon(
+                points.iter().map(|&(x, y)| at(x, y)).collect(),
+                ink,
+                Stroke::NONE,
+            ));
+        };
+        match self {
+            Self::Play => polygon(&[(-4.0, -6.0), (6.0, 0.0), (-4.0, 6.0)]),
+            Self::Pause => {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(at(-5.0, -6.0), at(-1.5, 6.0)),
+                    1,
+                    ink,
+                );
+                painter.rect_filled(
+                    egui::Rect::from_min_max(at(1.5, -6.0), at(5.0, 6.0)),
+                    1,
+                    ink,
+                );
+            }
+            Self::Stop => {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(at(-5.0, -5.0), at(5.0, 5.0)),
+                    2,
+                    ink,
+                );
+            }
+            Self::Record => {
+                painter.circle_filled(center, 5.5 * unit, ink);
+            }
+            Self::Volume { muted } => {
+                polygon(&[
+                    (-7.0, -2.0),
+                    (-4.0, -2.0),
+                    (0.0, -5.5),
+                    (0.0, 5.5),
+                    (-4.0, 2.0),
+                    (-7.0, 2.0),
+                ]);
+                if muted {
+                    line((3.0, -2.5), (7.5, 2.5));
+                    line((7.5, -2.5), (3.0, 2.5));
+                } else {
+                    line((3.0, -3.0), (5.0, 0.0));
+                    line((5.0, 0.0), (3.0, 3.0));
+                    line((5.5, -5.5), (8.0, 0.0));
+                    line((8.0, 0.0), (5.5, 5.5));
+                }
+            }
+            Self::Expand { expanded } => {
+                let (edge, tail) = if expanded { (2.5, 6.5) } else { (6.5, 2.5) };
+                for x in [-1.0, 1.0] {
+                    for y in [-1.0, 1.0] {
+                        line((x * edge, y * edge), (x * tail, y * edge));
+                        line((x * edge, y * edge), (x * edge, y * tail));
+                    }
+                }
+            }
+            Self::Microphone => {
+                painter.rect_stroke(
+                    egui::Rect::from_min_max(at(-2.5, -7.0), at(2.5, 2.0)),
+                    (2.5 * unit) as u8,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+                line((-5.0, -1.0), (-5.0, 1.0));
+                line((5.0, -1.0), (5.0, 1.0));
+                line((-5.0, 1.0), (0.0, 5.0));
+                line((5.0, 1.0), (0.0, 5.0));
+                line((0.0, 5.0), (0.0, 7.0));
+            }
+            Self::Trash => {
+                line((-6.0, -4.0), (6.0, -4.0));
+                line((-2.0, -6.0), (2.0, -6.0));
+                line((-4.5, -4.0), (-3.5, 6.0));
+                line((4.5, -4.0), (3.5, 6.0));
+                line((-3.5, 6.0), (3.5, 6.0));
+            }
+            Self::Send => polygon(&[(-6.0, -6.0), (7.0, 0.0), (-6.0, 6.0), (-3.5, 0.0)]),
+            Self::Lock => {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(at(-5.0, -1.0), at(5.0, 6.0)),
+                    2,
+                    ink,
+                );
+                line((-3.0, -1.0), (-3.0, -4.0));
+                line((3.0, -1.0), (3.0, -4.0));
+                line((-3.0, -4.0), (0.0, -6.5));
+                line((3.0, -4.0), (0.0, -6.5));
+            }
+            Self::Camera => {
+                painter.rect_stroke(
+                    egui::Rect::from_min_max(at(-7.0, -4.0), at(7.0, 6.0)),
+                    2,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+                line((-3.0, -4.0), (-1.5, -6.0));
+                line((-1.5, -6.0), (1.5, -6.0));
+                line((1.5, -6.0), (3.0, -4.0));
+                painter.circle_stroke(at(0.0, 1.0), 3.0 * unit, stroke);
+            }
+            Self::Retake => {
+                let points: Vec<_> = (0..=20)
+                    .map(|step| {
+                        let angle = -0.6 + f32::from(step as u8) * 0.25;
+                        at(6.0 * angle.cos(), 6.0 * angle.sin())
+                    })
+                    .collect();
+                painter.add(Shape::line(points, stroke));
+                polygon(&[(4.0, -6.5), (8.5, -4.0), (4.0, -1.5)]);
+            }
+        }
+    }
+}
+
+/// A focusable glyph button with a host-supplied accessible name and tooltip.
+/// `ink` overrides the theme foreground, for example on a video frame.
+pub fn glyph_button(
+    ui: &mut Ui,
+    glyph: MediaGlyph,
+    label: &str,
+    ink: Option<egui::Color32>,
+    enabled: bool,
+) -> Response {
+    let side = ui.spacing().interact_size.y.max(24.0);
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::icon_button(ui, side, ink, None, |ui, rect, color| {
+            glyph.paint(ui.painter(), rect.center(), rect.width(), color);
+        })
+    })
+    .inner
+    .on_hover_text(label)
+    .on_disabled_hover_text(label)
+    .accessible_name(label)
+}
+
+/// How long the shutter waits after it is pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Countdown {
+    #[default]
+    Off,
+    Three,
+    Ten,
+}
+
+impl Countdown {
+    const fn seconds(self) -> f64 {
+        match self {
+            Self::Off => 0.0,
+            Self::Three => 3.0,
+            Self::Ten => 10.0,
+        }
+    }
+}
+
+/// Host-localized labels for [`CameraCapture`].
+#[derive(Clone, Copy, Debug)]
+pub struct CameraLabels<'a> {
+    pub source: &'a str,
+    pub mirror: &'a str,
+    pub timer: &'a str,
+    pub timer_off: &'a str,
+    pub capture: &'a str,
+    pub retake: &'a str,
+    pub use_photo: &'a str,
+    /// Shown in the viewport while no frame has arrived.
+    pub no_camera: &'a str,
+}
+
+/// What a person asked of the camera this frame.
+#[derive(Debug)]
+pub enum CameraEvent {
+    /// A different source was chosen, by index into the host's list.
+    Source(usize),
+    /// A captured photo was accepted.
+    Photo(ColorImage),
+}
+
+/// Capture controls around a [`CameraPreview`]: source and mirror choices, a shutter
+/// with an optional 3 or 10 second timer and a flash, and a review step where the
+/// photo is retaken or used. The host owns devices and frames.
+#[derive(Default)]
+pub struct CameraCapture {
+    pub countdown: Countdown,
+    deadline: Option<f64>,
+    flash_from: Option<f64>,
+    review: Option<(ColorImage, TextureHandle)>,
+}
+
+impl std::fmt::Debug for CameraCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CameraCapture")
+            .field("countdown", &self.countdown)
+            .field("counting", &self.deadline.is_some())
+            .field("reviewing", &self.review.is_some())
+            .finish()
+    }
+}
+
+impl CameraCapture {
+    /// Whether a captured photo is waiting to be retaken or used.
+    pub fn reviewing(&self) -> bool {
+        self.review.is_some()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        tokens: crate::UiTokens,
+        preview: &mut CameraPreview,
+        sources: &[&str],
+        mut selected: usize,
+        labels: CameraLabels<'_>,
+    ) -> Option<CameraEvent> {
+        let mut event = None;
+        let now = ui.input(|input| input.time);
+        ui.horizontal_wrapped(|ui| {
+            let options: Vec<_> = sources.iter().copied().enumerate().collect();
+            if !options.is_empty() {
+                let current = sources.get(selected).copied().unwrap_or_default();
+                let before = selected;
+                crate::select(
+                    ui,
+                    crate::Surface::Card,
+                    ui.scope_id().with("camera-source"),
+                    &mut selected,
+                    current,
+                    &options,
+                )
+                .accessible_name(labels.source);
+                if selected != before {
+                    preview.clear();
+                    self.deadline = None;
+                    event = Some(CameraEvent::Source(selected));
+                }
+            }
+            crate::components::switch(ui, tokens, &mut preview.mirrored, labels.mirror);
+            ui.add_space(tokens.density.spacing().md);
+            let timer = ui.label(labels.timer);
+            crate::pill_segmented(
+                ui,
+                tokens,
+                &timer,
+                &mut self.countdown,
+                &[
+                    (Countdown::Off, labels.timer_off),
+                    (Countdown::Three, "3 s"),
+                    (Countdown::Ten, "10 s"),
+                ],
+            );
+        });
+        if let Some(deadline) = self.deadline
+            && now >= deadline
+        {
+            self.deadline = None;
+            self.capture(ui.ctx(), preview, now);
+        }
+
+        let width = ui.available_width().max(1.0);
+        let size = Vec2::new(
+            width,
+            (width * 9.0 / 16.0).min(ui.ctx().content_rect().height() * 0.6),
+        );
+        let (viewport, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let painter = ui.painter_at(viewport);
+        painter.rect_filled(
+            viewport,
+            tokens.theme.radii().radius_md,
+            egui::Color32::BLACK,
+        );
+        let mut frame_ui = ui.new_child(egui::UiBuilder::new().max_rect(viewport).layout(
+            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+        ));
+        if let Some((_, texture)) = &self.review {
+            let source = texture.size_vec2();
+            let scale = (size.x / source.x).min(size.y / source.y);
+            frame_ui.put(
+                Rect::from_center_size(viewport.center(), source * scale),
+                egui::Image::new(texture)
+                    .fit_to_exact_size(source * scale)
+                    .alt_text(labels.capture),
+            );
+        } else if preview.show(&mut frame_ui, size, labels.source).is_none() {
+            painter.text(
+                viewport.center(),
+                egui::Align2::CENTER_CENTER,
+                labels.no_camera,
+                egui::TextStyle::Body.resolve(ui.style()),
+                egui::Color32::from_gray(200),
+            );
+        }
+        if let Some(deadline) = self.deadline {
+            let left = (deadline - now).ceil().max(1.0);
+            painter.text(
+                viewport.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("{left:.0}"),
+                egui::FontId::proportional(56.0),
+                egui::Color32::WHITE,
+            );
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(from) = self.flash_from {
+            let fade = 1.0 - ((now - from) / 0.25) as f32;
+            if fade > 0.0 {
+                painter.rect_filled(
+                    viewport,
+                    0,
+                    egui::Color32::WHITE.gamma_multiply(fade * 0.85),
+                );
+                ui.ctx().request_repaint();
+            } else {
+                self.flash_from = None;
+            }
+        }
+
+        ui.horizontal(|ui| {
+            if self.review.is_some() {
+                if crate::button(
+                    ui,
+                    crate::Surface::Card,
+                    crate::Action::Secondary,
+                    true,
+                    egui::Button::new(labels.retake),
+                )
+                .clicked()
+                {
+                    self.review = None;
+                }
+                if crate::button(
+                    ui,
+                    crate::Surface::Card,
+                    crate::Action::Primary,
+                    true,
+                    egui::Button::new(labels.use_photo),
+                )
+                .clicked()
+                    && let Some((image, _)) = self.review.take()
+                {
+                    event = Some(CameraEvent::Photo(image));
+                }
+            } else {
+                let counting = self.deadline.is_some();
+                let shutter = crate::button(
+                    ui,
+                    crate::Surface::Card,
+                    crate::Action::Primary,
+                    preview.has_frame() && !counting,
+                    egui::Button::new(labels.capture),
+                );
+                if shutter.clicked() {
+                    match self.countdown {
+                        Countdown::Off => self.capture(ui.ctx(), preview, now),
+                        countdown => self.deadline = Some(now + countdown.seconds()),
+                    }
+                }
+            }
+        });
+        event
+    }
+
+    fn capture(&mut self, ctx: &Context, preview: &CameraPreview, now: f64) {
+        let Some(image) = preview.snapshot() else {
+            return;
+        };
+        let texture =
+            ctx.load_texture("camera-review", image.clone(), egui::TextureOptions::LINEAR);
+        self.review = Some((image, texture));
+        self.flash_from = Some(now);
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn snapshots_follow_the_display_mirror() {
@@ -100,4 +509,31 @@ fn snapshots_follow_the_display_mirror() {
         ..Default::default()
     };
     assert_eq!(preview.snapshot().unwrap().pixels, [white, black]);
+}
+
+#[cfg(test)]
+#[test]
+fn capture_reviews_a_mirrored_snapshot_and_counts_down() {
+    struct Frame;
+    impl CameraFrameSource for Frame {
+        fn latest_frame(&mut self) -> Option<ColorImage> {
+            Some(ColorImage::new(
+                [2, 1],
+                vec![egui::Color32::BLACK, egui::Color32::WHITE],
+            ))
+        }
+    }
+    let ctx = Context::default();
+    let mut preview = CameraPreview {
+        mirrored: true,
+        ..Default::default()
+    };
+    assert!(preview.update(&ctx, &mut Frame));
+    let mut capture = CameraCapture::default();
+    capture.capture(&ctx, &preview, 0.0);
+    assert!(capture.reviewing());
+    let (image, _) = capture.review.as_ref().expect("review photo");
+    assert_eq!(image.pixels[0], egui::Color32::WHITE);
+    assert_eq!(Countdown::Three.seconds(), 3.0);
+    assert_eq!(Countdown::Off.seconds(), 0.0);
 }

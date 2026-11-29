@@ -145,7 +145,7 @@ impl Preview {
                     self.selected = index;
                 }
             }
-            if ui.button("Reset EQ").clicked() {
+            if super::action(ui, "Reset EQ").clicked() {
                 self.bands = BANDS;
             }
         });
@@ -202,7 +202,7 @@ impl Preview {
             {
                 self.toggle_playback();
             }
-            trigger = ui.button("Trigger clipping").clicked();
+            trigger = super::action(ui, "Trigger clipping").clicked();
         });
         let label = ui.label(format!("Gain {:+.1} dB", self.gain));
         if continuous_slider(ui, Surface::Card, &mut self.gain, -60.0..=6.0)
@@ -222,7 +222,7 @@ impl Preview {
                     "{name}  RMS {:.1} / Peak {:.1}",
                     level.rms, level.peak
                 ));
-                if level.clipped && ui.button(reset[index]).clicked() {
+                if level.clipped && super::action(ui, reset[index]).clicked() {
                     level.clipped = false;
                 }
             }

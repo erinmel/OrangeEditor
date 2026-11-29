@@ -14,11 +14,14 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 claxon = "=0.4.3"
 cpal = "=0.18.2"
-# Windows audio sessions and per-application capture (process loopback). The same
+# Windows audio sessions and per-application capture (process loopback), and Media
+# Foundation for camera capture and video decoding (orange-media). The same
 # version cpal uses, so no second copy is built.
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Storage_FileSystem",

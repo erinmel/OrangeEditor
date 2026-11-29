@@ -5,7 +5,7 @@ use crate::controls::{self, Action as ButtonRole, Surface};
 use crate::i18n::{t, tf};
 use crate::icons;
 use egui::{Key, KeyboardShortcut, Modifiers};
-use orange_ui_controls::{CONTROL_HEIGHT, ControlSize, SPACE_SMALL, Theme};
+use orange_ui_controls::{CONTROL_HEIGHT, ControlColors, ControlSize, SPACE_SMALL, shortcut};
 use std::collections::BTreeMap;
 
 type Action = (&'static str, &'static str, Key, Modifiers);
@@ -65,6 +65,12 @@ const ACTION_GROUPS: &[(&str, &[Action])] = &[
         "shortcut-application",
         &[
             ("settings", "action-settings", Key::Comma, CMD),
+            (
+                "command-palette",
+                "editor-command-palette",
+                Key::P,
+                CMD_SHIFT,
+            ),
             ("left-panel", "action-left-panel", Key::Num1, CMD),
             ("right-panel", "action-right-panel", Key::Num2, CMD),
             ("node-help", "action-node-help", Key::F1, BARE),
@@ -97,79 +103,6 @@ fn original(action: &str) -> Option<KeyboardShortcut> {
     actions()
         .find(|(id, _, _, _)| *id == action)
         .map(|(_, _, key, modifiers)| KeyboardShortcut::new(*modifiers, *key))
-}
-
-fn normalized_modifiers(mut modifiers: Modifiers) -> Modifiers {
-    if cfg!(target_os = "macos") {
-        modifiers.command |= modifiers.mac_cmd;
-        modifiers.mac_cmd = false;
-    } else {
-        modifiers.command |= modifiers.ctrl;
-        modifiers.ctrl = false;
-    }
-    modifiers
-}
-
-fn normalized(modifiers: Modifiers, key: Key) -> KeyboardShortcut {
-    KeyboardShortcut::new(normalized_modifiers(modifiers), key)
-}
-
-fn parse_shortcut(text: &str) -> Option<KeyboardShortcut> {
-    let text = text.trim();
-    let (prefix, key) = if text == "+" {
-        ("", "Plus")
-    } else if let Some(prefix) = text.strip_suffix("++") {
-        (prefix, "Plus")
-    } else {
-        text.rsplit_once('+').unwrap_or(("", text))
-    };
-    let mut modifiers = Modifiers::NONE;
-    for name in prefix.split('+').filter(|_| !prefix.is_empty()) {
-        match name.trim().to_ascii_lowercase().as_str() {
-            "ctrl" | "control" => modifiers.ctrl = true,
-            "cmd" | "command" => modifiers.command = true,
-            "alt" | "option" => modifiers.alt = true,
-            "shift" | "mayús" | "mayus" => modifiers.shift = true,
-            _ => return None,
-        }
-    }
-    let key = key.trim();
-    let key = Key::from_name(key).or_else(|| match key.to_ascii_lowercase().as_str() {
-        "esc" => Some(Key::Escape),
-        "return" | "intro" => Some(Key::Enter),
-        "del" | "supr" => Some(Key::Delete),
-        _ => Key::ALL
-            .iter()
-            .copied()
-            .find(|candidate| candidate.name().eq_ignore_ascii_case(key)),
-    })?;
-    Some(normalized(modifiers, key))
-}
-
-fn modifier_prefix(modifiers: Modifiers) -> String {
-    format!(
-        "{}{}{}{}",
-        if modifiers.command || modifiers.mac_cmd {
-            if cfg!(target_os = "macos") {
-                "Cmd+"
-            } else {
-                "Ctrl+"
-            }
-        } else {
-            ""
-        },
-        if modifiers.ctrl && cfg!(target_os = "macos") {
-            "Ctrl+"
-        } else {
-            ""
-        },
-        if modifiers.alt { "Alt+" } else { "" },
-        if modifiers.shift { "Shift+" } else { "" },
-    )
-}
-
-fn format_shortcut(binding: KeyboardShortcut) -> String {
-    modifier_prefix(binding.modifiers) + binding.logical_key.name()
 }
 
 fn shortcut_row(ui: &mut egui::Ui, width: f32, height: f32) -> (egui::Rect, [egui::Rect; 2]) {
@@ -267,14 +200,15 @@ impl Keymap {
             .get(action)
             .copied()
             .flatten()
-            .map_or_else(|| t("unassigned").to_owned(), format_shortcut)
+            .map_or_else(|| t("unassigned").to_owned(), shortcut::format)
     }
 
     fn conflict(&self, action: &str, binding: KeyboardShortcut) -> Option<&str> {
         self.0.iter().find_map(|(id, candidate)| {
             (id != action
-                && candidate
-                    .is_some_and(|other| normalized(other.modifiers, other.logical_key) == binding))
+                && candidate.is_some_and(|other| {
+                    shortcut::normalize(other.modifiers, other.logical_key) == binding
+                }))
             .then_some(id.as_str())
         })
     }
@@ -307,7 +241,7 @@ impl Keymap {
                 let on = |id: &str| value[id].as_bool().unwrap_or(false);
                 explicit.insert(
                     action.to_owned(),
-                    Some(normalized(
+                    Some(shortcut::normalize(
                         Modifiers {
                             command: on("command"),
                             shift: on("shift"),
@@ -376,6 +310,7 @@ impl crate::Editor {
 
     pub(crate) fn keyboard(&mut self, ui: &egui::Ui, host: &mut orange_host::Host) {
         if self.settings_open
+            || self.command_palette.is_some()
             || self.comment_edit.is_some()
             || self.has_node_ergonomics_modal()
             || self.value_form.is_some()
@@ -425,6 +360,7 @@ impl crate::Editor {
                 "run" => self.run_asked = true,
                 "stop" => self.stop(host),
                 "settings" => self.settings_open = true,
+                "command-palette" => self.command_palette = Some(Default::default()),
                 "node-help" => {
                     if let Some(url) = self.node_docs_url(host) {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -562,7 +498,7 @@ impl crate::Editor {
     fn begin_shortcut_edit(&mut self, action: &'static str, binding: Option<KeyboardShortcut>) {
         self.shortcut_edit = Some(ShortcutEdit {
             action,
-            text: binding.map_or_else(String::new, format_shortcut),
+            text: binding.map_or_else(String::new, shortcut::format),
             recording: true,
             focus: true,
         });
@@ -573,7 +509,7 @@ impl crate::Editor {
         if !prepared.is_valid() {
             return None;
         }
-        let chord = parse_shortcut(query);
+        let chord = shortcut::parse(query);
         ACTION_GROUPS
             .iter()
             .flat_map(|(group, actions)| {
@@ -671,7 +607,7 @@ impl crate::Editor {
         let local_query = self.shortcut_search.trim().to_owned();
         let filters = [query.trim(), local_query.as_str()].map(|text| {
             let query = orange_host::SearchQuery::new(text);
-            let chord = query.is_valid().then(|| parse_shortcut(text)).flatten();
+            let chord = query.is_valid().then(|| shortcut::parse(text)).flatten();
             (query, chord)
         });
         let searching = filters.iter().any(|(query, _)| !query.is_empty());
@@ -764,7 +700,7 @@ impl crate::Editor {
         keys: String,
     ) {
         let (row, [action_cell, binding_cell]) = shortcut_row(ui, width, CONTROL_HEIGHT + 2.0);
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let action_label = put_left(
             ui,
             action_cell,
@@ -804,7 +740,15 @@ impl crate::Editor {
             self.begin_shortcut_edit(action, current);
         }
         shortcut.context_menu(|ui| {
-            if ui.button(t("shortcut-edit")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("shortcut-edit")),
+            )
+            .clicked()
+            {
                 self.begin_shortcut_edit(action, current);
                 ui.close();
             }
@@ -851,8 +795,8 @@ impl crate::Editor {
         };
         let mut accept = false;
         if edit.recording {
-            use orange_ui_controls::shortcut_capture::Capture;
-            match orange_ui_controls::shortcut_capture::capture(ui) {
+            use orange_ui_controls::shortcut::Capture;
+            match orange_ui_controls::shortcut::capture(ui) {
                 Capture::Waiting => {}
                 Capture::Cancel => return,
                 Capture::Accept => {
@@ -861,7 +805,8 @@ impl crate::Editor {
                     edit.focus = true;
                 }
                 Capture::Chord(chord) => {
-                    edit.text = format_shortcut(normalized(chord.modifiers, chord.logical_key));
+                    edit.text =
+                        shortcut::format(shortcut::normalize(chord.modifiers, chord.logical_key));
                     edit.recording = false;
                     edit.focus = true;
                 }
@@ -875,7 +820,7 @@ impl crate::Editor {
         }
         let mut recording_label = if edit.recording {
             let modifiers = ui.input(|input| input.modifiers);
-            modifier_prefix(normalized_modifiers(modifiers))
+            shortcut::modifier_prefix(shortcut::normalize_modifiers(modifiers))
         } else {
             String::new()
         };
@@ -922,7 +867,7 @@ impl crate::Editor {
             let enter = accept
                 || (response.lost_focus()
                     && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter)));
-            let binding = parse_shortcut(&edit.text);
+            let binding = shortcut::parse(&edit.text);
             let can_apply = !edit.recording
                 && binding.is_some_and(|binding| {
                     self.canvas.keys.conflict(edit.action, binding).is_none()
@@ -958,7 +903,7 @@ impl crate::Editor {
             );
             (enter, apply, cancel, remove)
         };
-        let binding = parse_shortcut(&edit.text);
+        let binding = shortcut::parse(&edit.text);
         let conflict = binding.and_then(|binding| self.canvas.keys.conflict(edit.action, binding));
         let mut reassign = false;
         if !edit.recording {

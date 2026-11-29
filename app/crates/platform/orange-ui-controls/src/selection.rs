@@ -1,4 +1,4 @@
-use super::{CONTROL_RADIUS, ControlSize, SPACE_SMALL, Surface, Theme};
+use super::{CONTROL_RADIUS, ControlColors, ControlSize, SPACE_SMALL, Surface};
 use egui::{Button, Key, Rect, Response, Slider, Stroke, StrokeKind, Ui, pos2, vec2};
 use std::num::NonZeroU16;
 use std::ops::RangeInclusive;
@@ -253,7 +253,15 @@ impl ChoiceRow<'_> {
 
 /// Minus and plus buttons at the two ends of `rect`, around a number the caller draws
 /// in between. Returns -1 or +1 for the button clicked. `rect`'s height sets their size.
-pub fn step_buttons(ui: &Ui, rect: Rect, id: egui::Id, surface: Surface, zoom: f32) -> Option<i8> {
+/// The `[decrease, increase]` accessible names come from the host.
+pub fn step_buttons(
+    ui: &Ui,
+    rect: Rect,
+    id: egui::Id,
+    surface: Surface,
+    zoom: f32,
+    labels: [&str; 2],
+) -> Option<i8> {
     if !rect.is_finite() || !rect.is_positive() || !zoom.is_finite() || zoom <= 0.0 {
         return None;
     }
@@ -268,7 +276,7 @@ pub fn step_buttons(ui: &Ui, rect: Rect, id: egui::Id, surface: Surface, zoom: f
             egui::WidgetInfo::labeled(
                 egui::Role::Button,
                 response.enabled(),
-                if sign < 0 { "Decrease" } else { "Increase" },
+                if sign < 0 { labels[0] } else { labels[1] },
             )
         });
         if ui.is_rect_visible(button) {
@@ -529,7 +537,7 @@ fn notebook_tab(
     response: &Response,
     label: &str,
     font: &egui::FontId,
-    theme: Theme,
+    theme: ControlColors,
     selected: bool,
 ) -> bool {
     let rect = response.rect;
@@ -593,7 +601,7 @@ pub fn notebook_sized<T: Copy + PartialEq>(
             if inner.width() <= 0.0 {
                 return group;
             }
-            let theme = Theme::of(ui);
+            let theme = ControlColors::of(ui);
             let font = egui::TextStyle::Button.resolve(ui.style());
             let widths: Vec<_> = options
                 .iter()
@@ -721,7 +729,7 @@ pub fn notebook_sized<T: Copy + PartialEq>(
         }
         NotebookOrientation::Vertical => {
             ui.set_width(padded_width);
-            let theme = Theme::of(ui);
+            let theme = ControlColors::of(ui);
             let width = ui.available_width();
             let mut response = None;
             let mut next = None;
@@ -835,7 +843,8 @@ pub fn continuous_slider(
 ) -> Response {
     let start = f64::from(*range.start());
     let end = f64::from(*range.end());
-    let response = slider_input(ui, Slider::new(value, range), 22.0);
+    let mut response = slider_input(ui, Slider::new(value, range.clone()), 22.0);
+    slider_endpoints(ui, &mut response, value, range);
     let fraction = track_fraction(*value, start, end);
     SliderTrack::new(ui, response.rect, fraction).paint(ui, surface, Some(&response), |_, _, _| {});
     response
@@ -853,11 +862,14 @@ pub fn logarithmic_slider(
     if start <= 0.0 || !start.is_finite() || !end.is_finite() || end <= start {
         return continuous_slider(ui, surface, value, range);
     }
-    let response = slider_input(
+    let mut response = slider_input(
         ui,
-        Slider::new(value, range).logarithmic(true).smart_aim(false),
+        Slider::new(value, range.clone())
+            .logarithmic(true)
+            .smart_aim(false),
         22.0,
     );
+    slider_endpoints(ui, &mut response, value, range);
     #[expect(
         clippy::cast_possible_truncation,
         reason = "normalized screen coordinate"
@@ -908,7 +920,8 @@ pub fn continuous_marked_slider(
 ) -> Response {
     let start = f64::from(*range.start());
     let end = f64::from(*range.end());
-    let response = slider_input(ui, Slider::new(value, range), 22.0);
+    let mut response = slider_input(ui, Slider::new(value, range.clone()), 22.0);
+    slider_endpoints(ui, &mut response, value, range);
     let fraction = track_fraction(*value, start, end);
     let track = SliderTrack::new(ui, response.rect, fraction);
     track.paint(ui, surface, Some(&response), |painter, active, idle| {
@@ -956,7 +969,8 @@ pub fn guided_slider(
             .smart_aim(false),
         SliderBehavior::Step(_) => Slider::new(value, range.clone()).smart_aim(false),
     };
-    let response = slider_input(ui, slider, 22.0);
+    let mut response = slider_input(ui, slider, 22.0);
+    slider_endpoints(ui, &mut response, value, range.clone());
     let start = f64::from(*range.start());
     let end = f64::from(*range.end());
     let fraction = track_fraction(*value, start, end);
@@ -977,7 +991,7 @@ pub fn guided_slider(
     if matches!(marks, SliderMarks::Values | SliderMarks::NotchesAndValues) && !guides.is_empty() {
         let mut font = egui::TextStyle::Monospace.resolve(ui.style());
         font.size *= 0.85;
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let (_, row) = ui.allocate_space(vec2(response.rect.width(), font.size));
         let mut right = row.left() - SPACE_SMALL;
         for guide in guides {
@@ -1003,11 +1017,12 @@ pub fn guided_slider(
 /// Adjusts a normalized value continuously, with visual marks that do not snap it.
 pub fn marked_slider(ui: &mut Ui, surface: Surface, fraction: &mut f32, marks: &[f32]) -> Response {
     let height = ui.spacing().interact_size.y;
-    let response = slider_input(
+    let mut response = slider_input(
         ui,
         Slider::new(fraction, 0.0..=1.0).smart_aim(false),
         height,
     );
+    slider_endpoints(ui, &mut response, fraction, 0.0..=1.0);
     SliderTrack::new(ui, response.rect, *fraction).marked(ui, surface, Some(&response), marks);
     response
 }
@@ -1341,7 +1356,7 @@ fn paint_dial(
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let (start, end) = (*range.start(), *range.end());
     let span = end - start;
     if !rect.is_finite() || !rect.size().is_finite() || !span.is_finite() || span <= 0.0 {
@@ -1508,7 +1523,7 @@ fn paint_rotary(
     response: Option<&Response>,
 ) {
     if ui.is_rect_visible(rect) {
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let start = *range.start();
         let end = *range.end();
         let span = end - start;
@@ -1695,13 +1710,14 @@ pub fn stepped_slider(
     let step = step.get();
     let stops = range.end().saturating_sub(start) / step;
     let end = start + stops * step;
-    let response = slider_input(
+    let mut response = slider_input(
         ui,
         Slider::new(value, start..=end)
             .step_by(f64::from(step))
             .smart_aim(false),
         22.0,
     );
+    slider_endpoints(ui, &mut response, value, start..=end);
     let mut track = SliderTrack::new(
         ui,
         response.rect,
@@ -1713,7 +1729,7 @@ pub fn stepped_slider(
     {
         track.style.notch = NotchStyle::Tick;
     }
-    let theme = Theme::of(ui);
+    let theme = ControlColors::of(ui);
     let gap = if track.style.notch == NotchStyle::Tick {
         6.0
     } else {
@@ -2084,7 +2100,7 @@ impl SliderTrack {
             return;
         }
         let enabled = response.is_none_or(Response::enabled);
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let painter = ui.painter();
         let y = self.thumb.y;
         let rail = Rect::from_min_max(
@@ -2190,6 +2206,29 @@ impl SliderTrack {
             ));
         } else {
             painter.rect_filled(thumb, radius, fill);
+        }
+    }
+}
+
+fn slider_endpoints<T: Copy + PartialEq>(
+    ui: &Ui,
+    response: &mut Response,
+    value: &mut T,
+    range: RangeInclusive<T>,
+) {
+    if response.enabled() && response.has_focus() {
+        let [home, end] = crate::consume_plain_keys(ui, [Key::Home, Key::End]);
+        let next = if end {
+            *range.end()
+        } else if home {
+            *range.start()
+        } else {
+            return;
+        };
+        if next != *value {
+            *value = next;
+            response.mark_changed();
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -2326,7 +2365,7 @@ mod tests {
                     },
                     |ui| {
                         ui.style_mut().animation_time = duration;
-                        let theme = Theme::of(ui);
+                        let theme = ControlColors::of(ui);
                         highlight_fill = theme.inset.lerp_to_gamma(theme.primary, 0.21);
                         let label = ui.label("Options");
                         let _ = segmented(ui, Surface::Panel, &label, &mut selected, options);
@@ -2559,7 +2598,7 @@ mod tests {
             let mut rect = Rect::NOTHING;
             let mut colors = None;
             let output = ctx.run_ui(input(200.0, vec![]), |ui| {
-                let theme = Theme::of(ui);
+                let theme = ControlColors::of(ui);
                 colors = Some((
                     theme.primary,
                     crate::theme::ensure_contrast(
@@ -2630,7 +2669,7 @@ mod tests {
             let mut rect = Rect::NOTHING;
             let mut colors = None;
             let output = ctx.run_ui(input(200.0, vec![]), |ui| {
-                let theme = Theme::of(ui);
+                let theme = ControlColors::of(ui);
                 colors = Some((
                     theme.primary,
                     crate::theme::ensure_contrast(
@@ -2794,8 +2833,8 @@ mod tests {
                     &mut query,
                     "Search",
                     egui::Atom::from("+"),
-                    egui::Atom::from("x"),
                     "Clear",
+                    None,
                 );
                 bounds = Some((notebook.rect, search.rect));
             });
@@ -2979,6 +3018,15 @@ mod tests {
             selected
         };
         assert_eq!(frame(vec![], true), 4);
+        let endpoint = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert_eq!(frame(vec![endpoint(Key::End)], false), 16);
+        assert_eq!(frame(vec![endpoint(Key::Home)], false), 4);
         for expected in [8, 12, 16, 16] {
             assert_eq!(
                 frame(

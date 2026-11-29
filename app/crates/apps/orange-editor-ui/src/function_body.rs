@@ -116,13 +116,36 @@ impl Editor {
         let (can_undo, can_redo) = document.draft.can_undo();
         let (mut back, mut undo, mut redo, mut save) = (false, false, false, false);
         ui.horizontal_wrapped(|ui| {
-            back = ui.button(t("back-to-graph")).clicked();
+            back = orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("back-to-graph")),
+            )
+            .clicked();
             ui.heading(&body.name);
-            if ui.button(t("add-node-ellipsis")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("add-node-ellipsis")),
+            )
+            .clicked()
+            {
                 body.search = body.search.is_none().then(NodeSearch::default);
                 body.insertion = None;
             }
-            if ui.button(t("fit-to-view")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new(t("fit-to-view")),
+            )
+            .clicked()
+            {
                 body.canvas.fit();
             }
             undo = ui
@@ -131,7 +154,14 @@ impl Editor {
             redo = ui
                 .add_enabled(can_redo, egui::Button::new(t("redo")))
                 .clicked();
-            save = ui.button(t("save")).clicked();
+            save = orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Panel,
+                orange_ui_controls::Action::Primary,
+                true,
+                egui::Button::new(t("save")),
+            )
+            .clicked();
         });
         if back {
             ui.ctx().request_repaint();
@@ -164,12 +194,13 @@ impl Editor {
             let enter = ui.memory(|memory| memory.has_focus(id))
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             let new_search = search.choices.is_none();
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut search.query)
-                    .id(id)
-                    .char_limit(orange_ui_controls::MAX_SEARCH_CHARS)
-                    .hint_text(t("add-node-ellipsis")),
-            );
+            let field = orange_ui_controls::fields::TextField {
+                placeholder: t("add-node-ellipsis"),
+                char_limit: Some(orange_ui_controls::MAX_SEARCH_CHARS),
+                surface: Some(orange_ui_controls::Surface::Dialog),
+                ..Default::default()
+            }
+            .show(ui, id, &mut search.query);
             if new_search {
                 field.request_focus();
             }

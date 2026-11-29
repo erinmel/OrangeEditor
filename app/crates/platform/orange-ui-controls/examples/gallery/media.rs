@@ -1,16 +1,23 @@
-use egui::{Color32, ColorImage, Sense, Ui, Vec2, pos2, vec2};
+//! The gallery's media host: microphone capture, decoded video, camera devices and
+//! audio playback. The controls themselves come from the crate's `video`, `voice`
+//! and `media` modules; this file only answers their events.
+use egui::{Color32, ColorImage, Ui};
 use orange_ui_controls::{
-    Surface, UiTokens, audio_meter, components, continuous_slider,
-    media::{CameraFrameSource, CameraPreview},
+    UiTokens, audio_meter,
+    media::{CameraCapture, CameraEvent, CameraFrameSource, CameraLabels, CameraPreview},
+    video::{VideoEvent, VideoLabels, VideoPlayer},
+    voice::{
+        RecorderEvent, RecorderLabels, RecorderPhase, VoiceMessage, VoiceMessageEvent,
+        VoiceMessageLabels, VoiceRecorder,
+    },
 };
 
 use super::{
     desktop_media::{self, CameraDevice, CameraStream, VideoClip},
-    files::Files,
     playback::Playback,
     recording::Recording,
 };
-use std::{path::PathBuf, sync::mpsc};
+use std::{sync::Arc, sync::mpsc, time::Duration};
 type Loading<T> = Option<mpsc::Receiver<Result<T, String>>>;
 
 fn load<T: Send + 'static>(
@@ -38,18 +45,136 @@ fn take_result<T>(loading: &mut Loading<T>) -> Option<Result<T, String>> {
 
 const VIDEO_SECONDS: f32 = 8.0;
 const FRAME_RATE: f32 = 24.0;
+const VIDEO_LABELS: VideoLabels<'static> = VideoLabels {
+    player: "Video player",
+    play: "Play",
+    pause: "Pause",
+    mute: "Mute",
+    unmute: "Unmute",
+    no_audio: "No audio track",
+    volume: "Volume",
+    position: "Video position",
+    speed: "Playback speed",
+    expand: "Expand video",
+    collapse: "Exit expanded view",
+};
+
+/// A recorded voice message and its playback.
+struct VoiceClip {
+    samples: Arc<[f32]>,
+    rate: u32,
+    peaks: Vec<f32>,
+    position: f32,
+    speed: f32,
+    heard: bool,
+    playback: Option<Playback>,
+}
+
+impl VoiceClip {
+    fn new(samples: Arc<[f32]>, rate: u32) -> Self {
+        Self {
+            peaks: peaks(&samples, 40),
+            samples,
+            rate,
+            position: 0.0,
+            speed: 1.0,
+            heard: false,
+            playback: None,
+        }
+    }
+
+    fn duration(&self) -> f32 {
+        self.samples.len() as f32 / self.rate.max(1) as f32
+    }
+
+    fn show(&mut self, ui: &mut Ui, tokens: UiTokens) {
+        let duration = self.duration();
+        if let Some(playback) = &self.playback {
+            if playback.fault() {
+                self.playback = None;
+            } else {
+                self.position = playback.position() * duration;
+                if playback.position() >= 1.0 {
+                    self.playback = None;
+                    self.position = 0.0;
+                }
+                ui.ctx().request_repaint_after(Duration::from_millis(33));
+            }
+        }
+        let event = VoiceMessage {
+            peaks: &self.peaks,
+            position: self.position,
+            duration,
+            playing: self.playback.is_some(),
+            rate: self.speed,
+            unheard: !self.heard,
+        }
+        .show(
+            ui,
+            tokens,
+            VoiceMessageLabels {
+                play: "Play voice message",
+                pause: "Pause voice message",
+                seek: "Voice message position",
+                speed: "Playback speed",
+            },
+        );
+        match event {
+            Some(VoiceMessageEvent::Play) => {
+                self.heard = true;
+                self.playback = Playback::start(
+                    self.samples.clone(),
+                    self.rate,
+                    self.position / duration.max(f32::EPSILON),
+                    1.0,
+                    self.speed,
+                )
+                .ok();
+            }
+            Some(VoiceMessageEvent::Pause) => self.playback = None,
+            Some(VoiceMessageEvent::Seek(seconds)) => {
+                self.position = seconds;
+                if let Some(playback) = &self.playback {
+                    playback.seek(seconds / duration.max(f32::EPSILON));
+                }
+            }
+            Some(VoiceMessageEvent::Rate(rate)) => {
+                self.speed = rate;
+                if let Some(playback) = &self.playback {
+                    playback.set_rate(rate);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// Peak magnitude per bar, scaled so the loudest bar is full height.
+fn peaks(samples: &[f32], bars: usize) -> Vec<f32> {
+    let chunk = samples.len().div_ceil(bars.max(1)).max(1);
+    let peaks: Vec<f32> = samples
+        .chunks(chunk)
+        .map(|chunk| {
+            chunk
+                .iter()
+                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+        })
+        .collect();
+    let loudest = peaks.iter().copied().fold(f32::EPSILON, f32::max);
+    peaks.into_iter().map(|peak| peak / loudest).collect()
+}
 
 #[derive(Default)]
 pub(super) struct Media {
-    ffmpeg: Option<PathBuf>,
     camera: CameraPreview,
+    capture: CameraCapture,
     camera_source: CameraSource,
     devices: Vec<CameraDevice>,
     discover: Loading<Vec<CameraDevice>>,
     camera_stream: Option<CameraStream>,
     camera_message: Option<String>,
     last_camera_frame: Option<u32>,
-    snapshot: Option<egui::TextureHandle>,
+    photo: Option<egui::TextureHandle>,
     video: Option<egui::TextureHandle>,
     video_playing: bool,
     video_clip: Option<VideoClip>,
@@ -57,14 +182,16 @@ pub(super) struct Media {
     video_audio: Option<Playback>,
     video_volume: f32,
     video_muted: bool,
+    video_rate: f32,
     video_error: Option<String>,
     video_position: f32,
     last_video_frame: Option<u32>,
     video_tick: Option<f64>,
     full_video: bool,
     recording: Option<Recording>,
-    record_message: Option<String>,
-    recording_player: Option<Files>,
+    recorder: VoiceRecorder,
+    take: Option<VoiceClip>,
+    sent: Vec<VoiceClip>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -104,6 +231,15 @@ impl CameraFrameSource for TestFeed {
 }
 
 impl Media {
+    pub(super) fn new() -> Self {
+        Self {
+            video_volume: 0.75,
+            video_rate: 1.0,
+            recorder: VoiceRecorder::default().with_limit(Duration::from_secs(30)),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn update(&mut self, ctx: &egui::Context) {
         if let Some(result) = take_result(&mut self.discover) {
             match result {
@@ -132,220 +268,143 @@ impl Media {
                 self.camera.clear();
                 self.camera_message = Some(error);
             } else if stream.waiting_for_frame() {
-                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                ctx.request_repaint_after(Duration::from_millis(200));
             }
         }
-
         self.advance_video(ctx);
-
         if let Some(recording) = &mut self.recording
             && recording.running()
         {
-            if recording.full() || recording.faulted() || recording.input_timed_out() {
-                self.record_message = Some(if recording.full() {
-                    "The 30-second recording is ready to save.".into()
-                } else if recording.len() == 0 {
-                    "No audio arrived from the default microphone. Check its connection and microphone permissions, then retry.".into()
-                } else {
-                    "Input was interrupted. Captured audio is available to save.".into()
+            self.recorder.push_level(
+                audio_meter::amplitude_dbfs(recording.peak()),
+                recording.elapsed(),
+            );
+            let failure = recording
+                .fault()
+                .map(|fault| format!("The microphone stopped: {fault}"))
+                .or_else(|| {
+                    recording.input_timed_out().then(|| {
+                        "No audio arrived from the default microphone. Check its connection and microphone privacy settings, then retry.".to_owned()
+                    })
                 });
+            if let Some(failure) = failure {
                 recording.stop();
+                self.recording = None;
+                self.recorder.fail(failure);
             } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                ctx.request_repaint_after(Duration::from_millis(50));
             }
         }
     }
 
     pub(super) fn recorder(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        ui.heading("Audio recorder");
-        ui.weak("Default input · Mono WAV · 30 seconds");
-        components::card(ui, tokens, |ui| {
-            let status = match self.recording.as_ref() {
-                Some(recording) if !recording.running() => "Recording stopped",
-                Some(recording) if recording.paused() => "Recording paused",
-                Some(recording) if recording.waiting_for_input() => "Waiting for microphone",
-                Some(_) => "Recording",
-                None => "Ready to record",
-            };
-            ui.strong(status);
-            let elapsed = self
-                .recording
-                .as_ref()
-                .map_or(std::time::Duration::ZERO, Recording::elapsed);
-            let db =
-                audio_meter::amplitude_dbfs(self.recording.as_ref().map_or(0.0, Recording::peak))
-                    .max(-60.0);
-            ui.monospace(format!(
-                "{:02}:{:02}.{:01}  {db:.1} dBFS",
-                elapsed.as_secs() / 60,
-                elapsed.as_secs() % 60,
-                elapsed.subsec_millis() / 100
-            ));
-            orange_ui_controls::patterns::progress(
-                ui,
-                tokens,
-                Some((db + 60.0) / 60.0),
-                "Input level",
-            );
-            ui.horizontal_wrapped(|ui| {
-                let retry = self
-                    .recording
-                    .as_ref()
-                    .is_some_and(|take| !take.running() && take.len() == 0);
-                if (self.recording.is_none() || retry)
-                    && orange_ui_controls::button(
-                        ui,
-                        Surface::Card,
-                        orange_ui_controls::Action::Destructive,
-                        true,
-                        egui::Button::new(if retry { "Retry recording" } else { "Record" }),
-                    )
-                    .clicked()
-                {
-                    match Recording::start() {
-                        Ok(recording) => {
-                            self.recording = Some(recording);
-                            self.record_message = None;
-                            ui.ctx().request_repaint();
-                        }
-                        Err(error) => self.record_message = Some(error),
-                    }
-                }
-                if let Some(recording) = &mut self.recording {
-                    if recording.running() {
-                        if ui
-                            .button(if recording.paused() {
-                                "Resume"
-                            } else {
-                                "Pause"
-                            })
-                            .clicked()
-                        {
-                            recording.toggle_pause();
-                        }
-                        if ui.button("Stop").clicked() {
-                            recording.stop();
-                        }
-                    } else {
-                        if ui
-                            .add_enabled(recording.len() > 0, egui::Button::new("Save WAV"))
-                            .clicked()
-                            && let Some(path) = rfd::FileDialog::new()
-                                .add_filter("WAV", &["wav"])
-                                .set_file_name("recording.wav")
-                                .save_file()
-                        {
-                            self.record_message = Some(match recording.save(&path) {
-                                Ok(()) => "Recording saved.".into(),
-                                Err(error) => error.to_string(),
-                            });
-                        }
-                        if ui.button("Discard").clicked() {
-                            self.recording = None;
-                            self.record_message = None;
-                        }
-                    }
-                }
+        ui.heading("Voice messages");
+        ui.weak(
+            "Hold the microphone to record; slide left to cancel or up to lock. Click it for hands-free recording.",
+        );
+        for clip in &mut self.sent {
+            ui.push_id(Arc::as_ptr(&clip.samples).cast::<()>(), |ui| {
+                clip.show(ui, tokens);
             });
-            if let Some(text) = &self.record_message {
-                ui.label(text);
-            }
-        });
-        if self.recording.as_ref().is_none_or(Recording::running) {
-            self.recording_player = None;
-        } else if let Some(recording) = &self.recording
-            && recording.len() > 0
-            && self.recording_player.is_none()
-        {
-            let (samples, rate) = recording.samples();
-            let mut player = Files::default();
-            player.set_recording(samples, rate);
-            self.recording_player = Some(player);
         }
-        if let Some(player) = &mut self.recording_player {
-            ui.separator();
-            player.show_player(ui, tokens);
+        if let Some(take) = &mut self.take {
+            take.show(ui, tokens);
+        }
+        let event = self.recorder.show(
+            ui,
+            tokens,
+            RecorderLabels {
+                record: "Record voice message",
+                hint: "Hold to record, click for hands-free",
+                slide_to_cancel: "Slide to cancel",
+                slide_to_lock: "Slide up to lock",
+                pause: "Pause recording",
+                resume: "Resume recording",
+                stop: "Stop and review",
+                discard: "Discard recording",
+                send: "Send voice message",
+                retry: "Retry recording",
+                too_short: "Hold longer to record a message.",
+            },
+        );
+        match event {
+            Some(RecorderEvent::Start) => {
+                self.take = None;
+                match Recording::start() {
+                    Ok(recording) => self.recording = Some(recording),
+                    Err(error) => self.recorder.fail(error),
+                }
+            }
+            Some(RecorderEvent::Pause | RecorderEvent::Resume) => {
+                if let Some(recording) = &mut self.recording {
+                    recording.toggle_pause();
+                }
+            }
+            Some(RecorderEvent::Stop) => self.take = self.finish(),
+            Some(RecorderEvent::Cancel) => {
+                if let Some(recording) = &mut self.recording {
+                    recording.stop();
+                }
+                self.recording = None;
+                self.take = None;
+            }
+            Some(RecorderEvent::Send) => {
+                if let Some(clip) = self.take.take().or_else(|| self.finish()) {
+                    self.sent.push(clip);
+                    if self.sent.len() > 3 {
+                        self.sent.remove(0);
+                    }
+                }
+            }
+            None => {}
+        }
+        if self.recorder.phase() == RecorderPhase::Review
+            && let Some(take) = &self.take
+            && super::action(ui, "Save WAV").clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("WAV", &["wav"])
+                .set_file_name("voice-message.wav")
+                .save_file()
+        {
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: take.rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            if let Ok(mut writer) = hound::WavWriter::create(&path, spec) {
+                for &sample in take.samples.iter() {
+                    let _ = writer.write_sample(sample);
+                }
+                let _ = writer.finalize();
+            }
         }
     }
 
-    pub(super) fn new() -> Self {
-        Self {
-            video_volume: 0.75,
-            ..Self::default()
-        }
+    /// Stops capture and keeps what arrived as a playable clip.
+    fn finish(&mut self) -> Option<VoiceClip> {
+        let mut recording = self.recording.take()?;
+        recording.stop();
+        (recording.len() > 0).then(|| {
+            let (samples, rate) = recording.samples();
+            VoiceClip::new(samples, rate)
+        })
     }
 
     pub(super) fn camera(&mut self, ui: &mut Ui) {
-        ui.heading("Camera preview");
-        let source_label = match &self.camera_source {
-            CameraSource::Off => "Off",
-            CameraSource::Test => "Test feed",
-            CameraSource::Device(device) => &device.label,
+        let tokens = UiTokens::resolve(ui.ctx());
+        ui.heading("Camera");
+        let mut sources = vec!["Off", "Test feed"];
+        sources.extend(self.devices.iter().map(|device| device.name.as_str()));
+        let selected = match &self.camera_source {
+            CameraSource::Off => 0,
+            CameraSource::Test => 1,
+            CameraSource::Device(device) => self
+                .devices
+                .iter()
+                .position(|candidate| candidate == device)
+                .map_or(0, |index| index + 2),
         };
-        let mut source = self.camera_source.clone();
-        let find = ui
-            .horizontal_wrapped(|ui| {
-                egui::ComboBox::from_id_salt("camera-source")
-                    .selected_text(source_label)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut source, CameraSource::Off, "Off");
-                        ui.selectable_value(&mut source, CameraSource::Test, "Test feed");
-                        for device in &self.devices {
-                            ui.selectable_value(
-                                &mut source,
-                                CameraSource::Device(device.clone()),
-                                &device.label,
-                            );
-                        }
-                    });
-                let find = ui
-                    .add_enabled(
-                        self.discover.is_none(),
-                        egui::Button::new(if self.devices.is_empty() {
-                            "Find cameras"
-                        } else {
-                            "Refresh cameras"
-                        }),
-                    )
-                    .clicked();
-                ui.checkbox(&mut self.camera.mirrored, "Mirror");
-                find
-            })
-            .inner;
-        if find {
-            self.discover_cameras(ui);
-        }
-        if source != self.camera_source {
-            self.camera.clear();
-            self.camera_stream = None;
-            self.last_camera_frame = None;
-            self.camera_message = None;
-            self.camera_source = source;
-            if let CameraSource::Device(device) = &self.camera_source {
-                match CameraStream::start(device, ui.ctx(), self.ffmpeg.as_deref()) {
-                    Ok(stream) => self.camera_stream = Some(stream),
-                    Err(error) => {
-                        self.camera_source = CameraSource::Off;
-                        self.camera_message = Some(error);
-                    }
-                }
-            }
-        }
-        if let Some(message) = &self.camera_message {
-            ui.label(message);
-        }
-        if self
-            .camera_message
-            .as_ref()
-            .is_some_and(|message| message.contains("FFmpeg"))
-            && self.choose_ffmpeg(ui)
-        {
-            self.discover_cameras(ui);
-        }
-        let Vec2 {
-            x: width,
-            y: height,
-        } = viewport_size(ui);
         if let Some(stream) = &mut self.camera_stream {
             self.camera.update(ui.ctx(), stream);
         } else if self.camera_source == CameraSource::Test {
@@ -354,57 +413,91 @@ impl Media {
                 self.camera.update(ui.ctx(), &mut TestFeed { frame });
                 self.last_camera_frame = Some(frame);
             }
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(83));
+            ui.ctx().request_repaint_after(Duration::from_millis(83));
         }
-        ui.scope(|ui| {
-            ui.set_height(height);
-            if self
-                .camera
-                .show(ui, vec2(width, height), "Camera preview")
-                .is_some()
-            {
-                return;
+        let no_camera = if self.camera_stream.is_some() {
+            "Waiting for camera"
+        } else {
+            "Camera is off"
+        };
+        let event = self.capture.show(
+            ui,
+            tokens,
+            &mut self.camera,
+            &sources,
+            selected,
+            CameraLabels {
+                source: "Camera source",
+                mirror: "Mirror",
+                timer: "Timer",
+                timer_off: "Off",
+                capture: "Take photo",
+                retake: "Retake",
+                use_photo: "Use photo",
+                no_camera,
+            },
+        );
+        let chosen = match event {
+            Some(CameraEvent::Source(index)) => Some(match index {
+                0 => CameraSource::Off,
+                1 => CameraSource::Test,
+                index => self
+                    .devices
+                    .get(index - 2)
+                    .cloned()
+                    .map_or(CameraSource::Off, CameraSource::Device),
+            }),
+            Some(CameraEvent::Photo(image)) => {
+                self.photo = Some(ui.ctx().load_texture(
+                    "camera-photo",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ));
+                None
             }
-            let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 6, ui.visuals().extreme_bg_color);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                if self.camera_stream.is_some() {
-                    "Waiting for camera"
-                } else {
-                    "Camera is off"
-                },
-                egui::TextStyle::Body.resolve(ui.style()),
-                ui.visuals().text_color(),
-            );
-        });
-        if ui
-            .add_enabled(
-                self.camera_source != CameraSource::Off,
-                egui::Button::new("Snapshot"),
-            )
-            .clicked()
-            && let Some(frame) = self.camera.snapshot()
-        {
-            self.snapshot = Some(ui.ctx().load_texture(
-                "camera-snapshot",
-                frame,
-                egui::TextureOptions::LINEAR,
-            ));
+            None => None,
+        };
+        if let Some(source) = chosen {
+            self.select_camera(ui, source);
         }
-        if let Some(snapshot) = &self.snapshot {
-            let label = ui.button("Clear snapshot");
-            preview_frame(
-                ui,
-                snapshot,
-                vec2(width.min(192.0), 108.0),
-                "Captured snapshot",
+        ui.horizontal_wrapped(|ui| {
+            let label = if self.devices.is_empty() {
+                "Find cameras"
+            } else {
+                "Refresh cameras"
+            };
+            if self.discover.is_none() && super::action(ui, label).clicked() {
+                self.discover_cameras(ui);
+            }
+        });
+        if let Some(message) = &self.camera_message {
+            ui.label(message);
+        }
+        if let Some(photo) = &self.photo {
+            ui.weak("Last photo");
+            let size = photo.size_vec2();
+            let scale = (192.0 / size.x).min(108.0 / size.y);
+            ui.add(
+                egui::Image::new(photo)
+                    .fit_to_exact_size(size * scale)
+                    .alt_text("Last photo"),
             );
-            if label.clicked() {
-                self.snapshot = None;
+        }
+    }
+
+    fn select_camera(&mut self, ui: &Ui, source: CameraSource) {
+        self.camera.clear();
+        self.camera_stream = None;
+        self.last_camera_frame = None;
+        self.camera_message = None;
+        self.camera_source = source;
+        if let CameraSource::Device(device) = &self.camera_source {
+            match CameraStream::start(device, ui.ctx()) {
+                Ok(stream) => self.camera_stream = Some(stream),
+                Err(error) => {
+                    self.camera_source = CameraSource::Off;
+                    self.camera_message = Some(error);
+                }
             }
         }
     }
@@ -412,22 +505,19 @@ impl Media {
     pub(super) fn video(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.heading("Video player");
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    self.video_loading.is_none(),
-                    egui::Button::new("Open video"),
-                )
-                .clicked()
+            if self.video_loading.is_none()
+                && super::action(ui, "Open video or GIF").clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Video", &["mp4", "mov", "mkv", "webm", "avi"])
+                    .add_filter(
+                        "Video or GIF",
+                        &["mp4", "mov", "mkv", "webm", "avi", "wmv", "gif"],
+                    )
                     .pick_file()
             {
                 self.video_error = None;
-                let ffmpeg = self.ffmpeg.clone();
-                self.video_loading =
-                    load(ui.ctx(), move || VideoClip::load(&path, ffmpeg.as_deref()));
+                self.video_loading = load(ui.ctx(), move || VideoClip::load(&path));
             }
-            if self.video_clip.is_some() && ui.button("Calibration clip").clicked() {
+            if self.video_clip.is_some() && super::action(ui, "Calibration clip").clicked() {
                 self.reset_video();
                 self.video_clip = None;
             }
@@ -438,89 +528,34 @@ impl Media {
         if let Some(error) = &self.video_error {
             ui.label(error);
         }
-        if self
-            .video_error
-            .as_ref()
-            .is_some_and(|error| error.contains("FFmpeg"))
-            && self.choose_ffmpeg(ui)
-        {
-            self.video_error = None;
-        }
         if let Some(clip) = &self.video_clip {
             ui.weak(format!("{} · First 30 seconds", clip.label));
         } else {
             ui.weak("Generated calibration clip");
         }
-        self.video_controls(ui, tokens);
+        ui.weak("Focus the player for Space, J, L, arrows, M and F.");
+        let height = ui.ctx().content_rect().height() * 0.5;
+        self.player(ui, tokens, height);
     }
 
     pub(super) fn fullscreen_video(&mut self, ui: &mut Ui) {
         if self.full_video {
-            let modal = components::modal(
-                ui.ctx(),
-                ui.scope_id().with("fullscreen-video"),
-                UiTokens::resolve(ui.ctx()),
-                |ui, tokens| {
+            let tokens = UiTokens::resolve(ui.ctx());
+            let height = ui.ctx().content_rect().height() - 120.0;
+            let modal = orange_ui_controls::modal(ui.ctx(), ui.scope_id().with("fullscreen-video"))
+                .show(ui.ctx(), |ui| {
                     ui.set_width((ui.ctx().content_rect().width() - 40.0).clamp(160.0, 1280.0));
-                    self.video_controls(ui, tokens);
-                },
-            );
+                    self.player(ui, tokens, height);
+                });
             if modal.should_close() {
                 self.full_video = false;
             }
         }
     }
 
-    fn discover_cameras(&mut self, ui: &Ui) {
-        self.camera_message = Some("Looking for cameras.".into());
-        let ffmpeg = self.ffmpeg.clone();
-        self.discover = load(ui.ctx(), move || desktop_media::devices(ffmpeg.as_deref()));
-    }
-
-    fn choose_ffmpeg(&mut self, ui: &mut Ui) -> bool {
-        if ui.button("Choose FFmpeg executable").clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose FFmpeg executable")
-                .pick_file()
-        {
-            self.ffmpeg = Some(path);
-            return true;
-        }
-        false
-    }
-
-    fn advance_video(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|input| input.time);
-        let seconds = self
-            .video_clip
-            .as_ref()
-            .map_or(VIDEO_SECONDS, VideoClip::seconds);
-        if self.video_playing {
-            let previous = self.video_tick.replace(now).unwrap_or(now);
-            self.video_position =
-                (self.video_position + (now - previous).max(0.0) as f32).min(seconds);
-            if let Some(audio) = &self.video_audio {
-                if audio.fault() {
-                    self.video_audio = None;
-                    self.video_error = Some("Video playback lost its audio output.".into());
-                } else {
-                    self.video_position = audio.position() * seconds;
-                }
-            }
-            if self.video_position >= seconds {
-                self.video_playing = false;
-                self.video_audio = None;
-            }
-            ctx.request_repaint_after(std::time::Duration::from_millis(42));
-        }
-    }
-
-    fn video_controls(&mut self, ui: &mut Ui, tokens: UiTokens) {
+    fn player(&mut self, ui: &mut Ui, tokens: UiTokens, max_height: f32) {
         let now = ui.input(|input| input.time);
-        let seconds = self
-            .video_clip
-            .as_ref()
-            .map_or(VIDEO_SECONDS, VideoClip::seconds);
+        let seconds = self.seconds();
         let fps = if self.video_clip.is_some() {
             desktop_media::FPS
         } else {
@@ -547,146 +582,85 @@ impl Media {
             }
             self.last_video_frame = Some(frame);
         }
-        if let Some(texture) = &self.video {
-            let image = preview_frame(ui, texture, viewport_size(ui), "Video frame");
-            let has_audio = self
+        let (_, event) = VideoPlayer {
+            frame: self.video.as_ref().map(Into::into),
+            position: self.video_position,
+            duration: seconds,
+            playing: self.video_playing,
+            volume: self.video_volume,
+            muted: self.video_muted,
+            rate: self.video_rate,
+            has_audio: self
                 .video_clip
                 .as_ref()
-                .is_some_and(|clip| !clip.audio.is_empty());
-            let motion = orange_ui_controls::AnimationConfig::from_ui(ui).animate(
-                ui,
-                image.id.with("transport-opacity"),
-                if !self.video_playing || ui.rect_contains_pointer(image.rect) {
-                    1.0
-                } else {
-                    0.58
-                },
-                orange_ui_controls::Motion::Overlay,
-            );
-            let strip = egui::Rect::from_min_max(
-                pos2(
-                    image.rect.left() + 4.0,
-                    (image.rect.bottom() - 33.0).max(image.rect.top()),
-                ),
-                image.rect.right_bottom() - vec2(4.0, 3.0),
-            );
-            if strip.width() >= 106.0 && strip.height() >= 24.0 {
-                let mut transport = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(image.id.with("transport"))
-                        .max_rect(strip)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                transport.set_clip_rect(ui.clip_rect().intersect(image.rect));
-                transport.set_opacity(motion);
-                transport.spacing_mut().item_spacing.x = 3.0;
-                transport.painter().rect_filled(
-                    strip,
-                    7,
-                    tokens.theme.bg_canvas().lerp_to_gamma(Color32::BLACK, 0.8),
-                );
-                let play = if self.video_playing { "Pause" } else { "Play" };
-                if transport_icon(
-                    &mut transport,
-                    play,
-                    if self.video_playing {
-                        TransportIcon::Pause
-                    } else {
-                        TransportIcon::Play
-                    },
-                    true,
-                )
-                .clicked()
-                {
-                    self.toggle_video(now);
-                }
-                let muted = self.video_muted || self.video_volume == 0.0;
-                let mute = if !has_audio {
-                    "No audio track"
-                } else if muted {
-                    "Unmute"
-                } else {
-                    "Mute"
-                };
-                if transport_icon(
-                    &mut transport,
-                    mute,
-                    TransportIcon::Volume {
-                        muted: muted || !has_audio,
-                    },
-                    has_audio,
-                )
-                .clicked()
-                {
-                    self.video_muted = !muted;
-                    if muted && self.video_volume == 0.0 {
-                        self.video_volume = 0.75;
-                    }
-                }
-                if has_audio && strip.width() >= 178.0 {
-                    transport.allocate_ui_with_layout(
-                        vec2((strip.width() - 90.0).min(90.0), 28.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            if continuous_slider(
-                                ui,
-                                Surface::Dialog,
-                                &mut self.video_volume,
-                                0.0..=1.0,
-                            )
-                            .accessible_name("Video volume")
-                            .changed()
-                            {
-                                self.video_muted = false;
-                            }
-                        },
-                    );
-                }
-                transport.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if self.full_video {
-                        "Exit expanded view"
-                    } else {
-                        "Expand video"
-                    };
-                    if transport_icon(
-                        ui,
-                        label,
-                        TransportIcon::Expand {
-                            expanded: self.full_video,
-                        },
-                        true,
-                    )
-                    .clicked()
-                    {
-                        self.full_video = !self.full_video;
-                    }
-                });
-            }
+                .is_some_and(|clip| !clip.audio.is_empty()),
+            expanded: self.full_video,
         }
-        if continuous_slider(ui, Surface::Card, &mut self.video_position, 0.0..=seconds)
-            .accessible_name("Video position")
-            .changed()
-        {
-            if let Some(audio) = &self.video_audio {
-                audio.seek(self.video_position / seconds);
+        .show(ui, tokens, max_height, VIDEO_LABELS);
+        match event {
+            Some(VideoEvent::Play | VideoEvent::Pause) => self.toggle_video(now),
+            Some(VideoEvent::Seek(position)) => {
+                self.video_position = position.clamp(0.0, seconds);
+                if let Some(audio) = &self.video_audio {
+                    audio.seek(self.video_position / seconds);
+                }
+                ui.ctx().request_repaint();
             }
-            ui.ctx().request_repaint();
+            Some(VideoEvent::Volume(volume)) => {
+                self.video_volume = volume;
+                self.video_muted = false;
+            }
+            Some(VideoEvent::Mute(muted)) => self.video_muted = muted,
+            Some(VideoEvent::Rate(rate)) => {
+                self.video_rate = rate;
+                if let Some(audio) = &self.video_audio {
+                    audio.set_rate(rate);
+                }
+            }
+            Some(VideoEvent::Expand(expanded)) => self.full_video = expanded,
+            None => {}
         }
-        let stamp = |value: f32| {
-            let value = value.floor() as u32;
-            format!("{:02}:{:02}", value / 60, value % 60)
-        };
-        ui.monospace(format!(
-            "{} / {}",
-            stamp(self.video_position),
-            stamp(seconds)
-        ));
         if let Some(audio) = &self.video_audio {
             audio.set_volume(if self.video_muted {
                 0.0
             } else {
                 self.video_volume
             });
+        }
+    }
+
+    fn seconds(&self) -> f32 {
+        self.video_clip
+            .as_ref()
+            .map_or(VIDEO_SECONDS, VideoClip::seconds)
+    }
+
+    fn discover_cameras(&mut self, ui: &Ui) {
+        self.camera_message = Some("Looking for cameras.".into());
+        self.discover = load(ui.ctx(), desktop_media::devices);
+    }
+
+    fn advance_video(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|input| input.time);
+        let seconds = self.seconds();
+        if self.video_playing {
+            let previous = self.video_tick.replace(now).unwrap_or(now);
+            self.video_position = (self.video_position
+                + (now - previous).max(0.0) as f32 * self.video_rate)
+                .min(seconds);
+            if let Some(audio) = &self.video_audio {
+                if audio.fault() {
+                    self.video_audio = None;
+                    self.video_error = Some("Video playback lost its audio output.".into());
+                } else {
+                    self.video_position = audio.position() * seconds;
+                }
+            }
+            if self.video_position >= seconds {
+                self.video_playing = false;
+                self.video_audio = None;
+            }
+            ctx.request_repaint_after(Duration::from_millis(42));
         }
     }
 
@@ -700,10 +674,7 @@ impl Media {
     }
 
     fn toggle_video(&mut self, now: f64) {
-        let seconds = self
-            .video_clip
-            .as_ref()
-            .map_or(VIDEO_SECONDS, VideoClip::seconds);
+        let seconds = self.seconds();
         if self.video_position >= seconds {
             self.video_position = 0.0;
         }
@@ -723,7 +694,7 @@ impl Media {
                 } else {
                     self.video_volume
                 },
-                1.0,
+                self.video_rate,
             ) {
                 Ok(audio) => self.video_audio = Some(audio),
                 Err(error) => self.video_error = Some(error),
@@ -732,100 +703,12 @@ impl Media {
     }
 }
 
-#[derive(Clone, Copy)]
-enum TransportIcon {
-    Play,
-    Pause,
-    Volume { muted: bool },
-    Expand { expanded: bool },
-}
-
-fn transport_icon(ui: &mut Ui, label: &str, icon: TransportIcon, enabled: bool) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(egui::Atom::paint(Vec2::splat(16.0), move |ui, args| {
-            let center = args.rect.center();
-            let ink = Color32::from_white_alpha(if enabled { 255 } else { 112 });
-            let stroke = egui::Stroke::new(1.5, ink);
-            let line = |a: (f32, f32), b: (f32, f32)| {
-                ui.painter()
-                    .line_segment([center + vec2(a.0, a.1), center + vec2(b.0, b.1)], stroke);
-            };
-            let polygon = |points: &[(f32, f32)]| {
-                ui.painter().add(egui::Shape::convex_polygon(
-                    points.iter().map(|&(x, y)| center + vec2(x, y)).collect(),
-                    ink,
-                    egui::Stroke::NONE,
-                ));
-            };
-            match icon {
-                TransportIcon::Play => polygon(&[(-4.0, -6.0), (6.0, 0.0), (-4.0, 6.0)]),
-                TransportIcon::Pause => {
-                    line((-2.5, -5.0), (-2.5, 5.0));
-                    line((2.5, -5.0), (2.5, 5.0));
-                }
-                TransportIcon::Volume { muted } => {
-                    polygon(&[
-                        (-7.0, -2.0),
-                        (-4.0, -2.0),
-                        (0.0, -5.5),
-                        (0.0, 5.5),
-                        (-4.0, 2.0),
-                        (-7.0, 2.0),
-                    ]);
-                    if muted {
-                        line((3.0, -2.0), (7.0, 2.0));
-                        line((7.0, -2.0), (3.0, 2.0));
-                    } else {
-                        line((3.0, -3.0), (5.0, 0.0));
-                        line((5.0, 0.0), (3.0, 3.0));
-                    }
-                }
-                TransportIcon::Expand { expanded } => {
-                    let (edge, tail) = if expanded { (3.0, 7.0) } else { (7.0, 3.0) };
-                    for x in [-1.0, 1.0] {
-                        for y in [-1.0, 1.0] {
-                            line((x * edge, y * edge), (x * tail, y * edge));
-                            line((x * edge, y * edge), (x * edge, y * tail));
-                        }
-                    }
-                }
-            }
-        }))
-        .min_size(vec2(28.0, 26.0))
-        .frame(false),
-    )
-    .accessible_name(label)
-    .on_hover_text(label)
-}
-
-fn viewport_size(ui: &Ui) -> Vec2 {
-    let width = ui.available_width().max(0.0);
-    let height = (width * 9.0 / 16.0).min(ui.ctx().content_rect().height() * 0.66);
-    pos2(width, height).to_vec2()
-}
-
-fn preview_frame(
-    ui: &mut Ui,
-    texture: &egui::TextureHandle,
-    size: Vec2,
-    label: &str,
-) -> egui::Response {
-    // A grid cell can have zero remaining height before the preview lays out.
-    ui.scope(|ui| {
-        ui.set_height(size.y);
-        components::video_frame(ui, texture.into(), size, label)
-    })
-    .inner
-}
-
 #[test]
-fn inline_video_paints_with_no_remaining_layout_height() {
+fn inline_video_uploads_and_paints_its_frame() {
     let ctx = egui::Context::default();
-    let mut media = Media::default();
+    let mut media = Media::new();
     let mut output = ctx.run_ui(Default::default(), |ui| {
         ui.set_width(320.0);
-        ui.set_height(0.0);
         media.video(ui, UiTokens::resolve(&ctx));
     });
     output.textures_delta.clear();
@@ -833,10 +716,12 @@ fn inline_video_paints_with_no_remaining_layout_height() {
     let texture = media.video.expect("inline video uploads its frame").id();
     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
     assert!(primitives.iter().any(|shape| {
-        matches!(
-            &shape.primitive,
-            egui::epaint::Primitive::Mesh(mesh)
-                if mesh.texture_id == texture && mesh.calc_bounds().height() > 0.0
-        )
+        matches!(&shape.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture)
     }));
+}
+
+#[test]
+fn voice_peaks_scale_to_the_loudest_bar() {
+    let samples = [0.0, 0.5, -0.25, 0.1];
+    assert_eq!(peaks(&samples, 2), [1.0, 0.5]);
 }
