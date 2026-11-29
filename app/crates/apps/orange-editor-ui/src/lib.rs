@@ -2153,8 +2153,8 @@ impl Editor {
     /// Draws the editor's top command bar in a top panel.
     pub fn toolbar(&mut self, ui: &mut egui::Ui, host: &mut Host) {
         icons::install(ui.ctx());
-        egui::Panel::top("orange-toolbar")
-            .show_separator_line(false)
+        orange_ui_controls::toolbar::Edge::Top
+            .panel("orange-toolbar")
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 28.0;
                 if ui.available_width() < if self.window_toolbar { 820.0 } else { 720.0 } {
@@ -2267,8 +2267,8 @@ impl Editor {
 
     /// Draws the workspace status and panel controls in a bottom panel.
     pub fn workspace_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("orange-workspace-bar")
-            .show_separator_line(false)
+        orange_ui_controls::toolbar::Edge::Bottom
+            .panel("orange-workspace-bar")
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 28.0;
                 ui.horizontal_wrapped(|ui| self.workspace_right(ui));
@@ -2666,31 +2666,38 @@ impl Editor {
     }
 
     fn package_manager(&mut self, ui: &mut egui::Ui, host: &mut Host) {
-        let header = |ui: &mut egui::Ui| {
-            if self.file_dialogs
-                && controls::button(
+        let mut import = false;
+        orange_ui_controls::action_row(
+            ui,
+            152.0,
+            |ui| {
+                if self.file_dialogs {
+                    import = controls::button(
+                        ui,
+                        Surface::Dialog,
+                        controls::Action::Secondary,
+                        true,
+                        egui::Button::new((
+                            icons::text(icons::IMPORT_PACKAGE),
+                            t("import-package"),
+                        ))
+                        .truncate(),
+                    )
+                    .clicked();
+                }
+            },
+            |ui| {
+                controls::search(
                     ui,
-                    Surface::Dialog,
-                    controls::Action::Secondary,
-                    true,
-                    egui::Button::new((icons::text(icons::IMPORT_PACKAGE), t("import-package"))),
+                    "package-search",
+                    &mut self.package_search,
+                    t("search-packages-hint"),
                 )
-                .clicked()
-            {
-                self.ask(FileRequest::ImportPackage);
-                ui.ctx().request_repaint();
-            }
-            let _ = controls::search(
-                ui,
-                "package-search",
-                &mut self.package_search,
-                t("search-packages-hint"),
-            );
-        };
-        if ui.available_width() >= 320.0 {
-            ui.horizontal(header);
-        } else {
-            ui.vertical(header);
+            },
+        );
+        if import {
+            self.ask(FileRequest::ImportPackage);
+            ui.ctx().request_repaint();
         }
         ui.add_space(4.0);
         let wanted = orange_host::SearchQuery::new(&self.package_search);

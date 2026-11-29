@@ -176,51 +176,6 @@ pub(crate) fn centered(icon: char) -> egui::Atom<'static> {
     shared::slot(move |ui, rect, color| paint_command(ui, rect, icon, color))
 }
 
-pub(crate) fn dock_tab(
-    ui: &mut egui::Ui,
-    icon: char,
-    active: bool,
-    label: Option<&str>,
-) -> egui::Response {
-    let width = label.map_or(26.0, |_| (ui.available_width() - 4.0).max(26.0));
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click_and_drag());
-    let visuals = ui.visuals();
-    if active || response.hovered() || response.has_focus() {
-        let fill = if active {
-            visuals.selection.bg_fill
-        } else {
-            visuals.widgets.hovered.bg_fill
-        };
-        ui.painter()
-            .rect_filled(rect, visuals.widgets.inactive.corner_radius, fill);
-    }
-    let ink = if active {
-        visuals.strong_text_color()
-    } else {
-        visuals.text_color()
-    };
-    paint_command(
-        ui,
-        egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 13.0, rect.center().y),
-            egui::Vec2::splat(18.0),
-        ),
-        icon,
-        ink,
-    );
-    if let Some(label) = label {
-        ui.painter().with_clip_rect(rect).text(
-            egui::pos2(rect.left() + 27.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::TextStyle::Small.resolve(ui.style()),
-            ink,
-        );
-    }
-    response
-}
-
 pub(crate) fn paint_command(ui: &egui::Ui, rect: egui::Rect, icon: char, color: egui::Color32) {
     let painter = ui
         .ctx()

@@ -315,8 +315,26 @@ impl crate::Editor {
             || self.has_node_ergonomics_modal()
             || self.value_form.is_some()
             || !ui.input(|i| i.focused)
-            || ui.ctx().egui_wants_keyboard_input()
         {
+            return;
+        }
+        let widget_focused = ui.ctx().egui_wants_keyboard_input();
+        if (!widget_focused || orange_ui_controls::toolbar::ToolbarFocus::has_focus(ui))
+            && !self.forms.open_connection
+            && self.quick.is_none()
+            && self.menu.is_none()
+            && self.node_config_menu.is_none()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|input| self.canvas.keys.pressed(input, "command-palette"))
+            && let Some(Some(binding)) = self.canvas.keys.0.get("command-palette")
+        {
+            ui.input_mut(|input| input.consume_key(input.modifiers, binding.logical_key));
+            self.command_palette = Some(orange_ui_controls::command_palette::CommandPalette::new(
+                ui.memory(|memory| memory.focused()),
+            ));
+            return;
+        }
+        if widget_focused {
             return;
         }
         let actions: Vec<_> = ui.input(|i| {
@@ -360,12 +378,6 @@ impl crate::Editor {
                 "run" => self.run_asked = true,
                 "stop" => self.stop(host),
                 "settings" => self.settings_open = true,
-                "command-palette" => {
-                    self.command_palette =
-                        Some(orange_ui_controls::command_palette::CommandPalette::new(
-                            ui.memory(|memory| memory.focused()),
-                        ));
-                }
                 "node-help" => {
                     if let Some(url) = self.node_docs_url(host) {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));

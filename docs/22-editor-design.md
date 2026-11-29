@@ -876,12 +876,18 @@ closes a focused closable tab. When Save and Save As are adjacent in the
 toolbar, the primary button saves and the chevron opens Save As. Down from
 the chevron opens the menu and focuses its first action. Opening toolbar
 overflow from the keyboard focuses its first enabled command. Escape or
-choosing a command returns focus to the overflow button. The command palette
-returns focus to its launcher when it closes. The spectrum band
+choosing a command returns focus to the overflow button. Resizing the bar moves
+focus through overflow and back to the displaced command when it fits again.
+Each dock rail uses Up/Down in visual order and offers its context menu on
+Shift+F10. The command palette shows unavailable matches with their reasons,
+uses the current shortcut from the workspace or a focused bar, and returns
+focus to its launcher when it closes. Escape from Quick Add restores workspace
+focus. The spectrum band
 range picker uses two independently focusable handles. Dragging previews
 the bounds and releasing commits the range together.
 
-The controls crate provides dock panel geometry, toolbar settings rows,
+The controls crate provides the four-edge toolbar API, command group positions,
+spacing marks, dock panel geometry, toolbar settings rows,
 selectable diagnostic lists, and drag-to-adjust field interaction. The
 editor owns graph data, command preferences, parsing, and localization.
 Tree hosts own checked state and asynchronous child loading. A tree reports

@@ -1,6 +1,7 @@
 //! Workspace tool placement, independent of the graph document.
 use super::*;
-use crate::bar_spacing::Spacing;
+use crate::bar_spacing::{Spacing, SpacingLabels};
+use orange_ui_controls::toolbar::{self, Edge, ToolbarFocus};
 use serde_json::{Value as Json, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +112,7 @@ fn dock_insertion_before(
     slots: &[(DockItem, egui::Rect)],
     dock: &Dock,
 ) -> Option<DockItem> {
-    orange_ui_controls::drag_feedback::insertion(
+    toolbar::insertion(
         slots
             .iter()
             .copied()
@@ -383,8 +384,7 @@ impl Editor {
     pub(super) fn dock_layout(&mut self, ui: &mut egui::Ui, host: &mut Host) -> Vec<DockSplitter> {
         Self::sync_visibility(&mut self.dock, self.panels, self.log_events, self.tab);
         self.sync_panels_from_dock();
-        let reorder =
-            orange_ui_controls::drag_feedback::Reorder::new(ui.scope_id().with("dock-reorder"));
+        let reorder = toolbar::Reorder::new(ui.scope_id().with("dock-reorder"));
         use orange_ui_controls::docking::{self, Region};
         let mut slots = Vec::new();
         let layout = docking::show(
@@ -460,7 +460,7 @@ impl Editor {
         ui: &mut egui::Ui,
         area: usize,
         slots: &mut Vec<(DockItem, egui::Rect)>,
-        reorder: &orange_ui_controls::drag_feedback::Reorder,
+        reorder: &toolbar::Reorder,
     ) {
         let mut items = self.dock.items[area]
             .iter()
@@ -473,6 +473,18 @@ impl Editor {
         if area >= 2 {
             items.reverse();
         }
+        let scope = ui.scope_id();
+        let tool_id = |tool: Tool| scope.with(("dock-tool", tool.key()));
+        let tool_ids = items
+            .iter()
+            .filter_map(|item| match item {
+                DockItem::Tool(tool) => Some(tool_id(*tool)),
+                DockItem::Spacing { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        let mut focus = ToolbarFocus::for_items(ui, scope.with("rail-focus"), &tool_ids);
+        let mut responses = Vec::new();
+        let mut removed = None;
         let flexible_count = items
             .iter()
             .filter(|item| {
@@ -502,11 +514,11 @@ impl Editor {
                     .push_id(("dock-spacing", id), |ui| {
                         ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), kind.extent(flexible)),
-                            egui::Sense::click_and_drag(),
+                            egui::Sense::CLICK | egui::Sense::DRAG,
                         )
                     })
                     .inner;
-                kind.paint(ui, rect, false);
+                kind.paint(ui, rect, Edge::Left);
                 slots.push((item, rect));
                 reorder.source(&response, item);
                 response.context_menu(|ui| {
@@ -537,16 +549,14 @@ impl Editor {
                 ),
                 _ => t(tool.key()).to_owned(),
             };
-            let response = ui
-                .push_id(tool.key(), |ui| {
-                    icons::dock_tab(
-                        ui,
-                        tool.icon(),
-                        active,
-                        self.dock.names.then(|| t(tool.key())),
-                    )
-                })
-                .inner;
+            let response = toolbar::rail_button(
+                ui,
+                tool_id(tool),
+                active,
+                self.dock.names.then(|| t(tool.key())),
+                focus.sense_for(true, egui::Sense::click_and_drag()),
+                |ui, rect, ink| icons::paint_command(ui, rect, tool.icon(), ink),
+            );
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::Button, true, active, t(tool.key()))
             });
@@ -560,38 +570,63 @@ impl Editor {
                 }
                 self.sync_panels_from_dock();
             }
-            response.context_menu(|ui| {
-                if ui
-                    .button((icons::centered(icons::CLOSE), t("dock-hide-icon")))
-                    .clicked()
-                {
-                    self.dock.hide(tool);
-                    self.sync_panels_from_dock();
-                    ui.close();
-                }
-                ui.checkbox(&mut self.dock.names, t("dock-show-names"));
-                self.dock_add_menu(ui, area);
-                self.dock_add_spacing_menu(ui, area);
-                ui.add_space(4.0);
-                for (destination, label) in AREA_LABELS.into_iter().enumerate() {
+            orange_ui_controls::overlay::secondary_context_menu(
+                ui,
+                &response,
+                response.id.with("context"),
+                |ui| {
                     if ui
-                        .add_enabled(destination != area, egui::Button::new(t(label)))
+                        .button((icons::centered(icons::CLOSE), t("dock-hide-icon")))
                         .clicked()
                     {
-                        self.move_dock_tool(tool, destination, None);
+                        self.dock.hide(tool);
+                        self.sync_panels_from_dock();
+                        removed = Some(responses.len());
                         ui.close();
                     }
-                }
-            });
-        }
-        let rest = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-        if rest.is_positive() {
-            ui.interact(rest, ui.scope_id().with("empty-rail"), egui::Sense::click())
-                .context_menu(|ui| {
                     ui.checkbox(&mut self.dock.names, t("dock-show-names"));
                     self.dock_add_menu(ui, area);
                     self.dock_add_spacing_menu(ui, area);
-                });
+                    ui.add_space(4.0);
+                    for (destination, label) in AREA_LABELS.into_iter().enumerate() {
+                        if ui
+                            .add_enabled(destination != area, egui::Button::new(t(label)))
+                            .clicked()
+                        {
+                            self.move_dock_tool(tool, destination, None);
+                            removed = Some(responses.len());
+                            ui.close();
+                        }
+                    }
+                },
+            );
+            responses.push(response);
+        }
+        if let Some(index) = removed {
+            responses.remove(index).surrender_focus();
+            if let Some(next) = responses.get(index.min(responses.len().saturating_sub(1))) {
+                next.request_focus();
+            }
+        }
+        focus.finish_vertical(ui, &responses);
+        let rest = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        if rest.is_positive() {
+            let sense = if responses.is_empty() {
+                egui::Sense::click()
+            } else {
+                egui::Sense::CLICK
+            };
+            let empty = ui
+                .interact(rest, scope.with("empty-rail"), sense)
+                .accessible_name(t("dock-add-icon"));
+            if responses.is_empty() && removed.is_some() {
+                empty.request_focus();
+            }
+            orange_ui_controls::overlay::context_menu(ui, &empty, empty.id.with("context"), |ui| {
+                ui.checkbox(&mut self.dock.names, t("dock-show-names"));
+                self.dock_add_menu(ui, area);
+                self.dock_add_spacing_menu(ui, area);
+            });
         }
     }
 
@@ -637,18 +672,20 @@ impl Editor {
         targets: [egui::Rect; 4],
         rails: [egui::Rect; 4],
         slots: &[(DockItem, egui::Rect)],
-        reorder: &orange_ui_controls::drag_feedback::Reorder,
+        reorder: &toolbar::Reorder,
     ) {
         let Some((item, pointer)) = reorder.hover::<DockItem>(ui) else {
             return;
         };
         self.dock_drag_preview(ui, *item, pointer);
-        let Some((area, target)) = rails
-            .iter()
-            .enumerate()
-            .chain(targets.iter().enumerate())
-            .find(|(_, rect)| rect.contains(pointer) && ui.rect_contains_pointer(**rect))
-        else {
+        let Some((area, target)) = toolbar::target_at(
+            ui,
+            pointer,
+            rails
+                .into_iter()
+                .enumerate()
+                .chain(targets.into_iter().enumerate()),
+        ) else {
             return;
         };
         let over_rail = rails[area].contains(pointer);
@@ -657,12 +694,7 @@ impl Editor {
             .flatten();
         let marker = ui.scope_id().with(("dock-drop", area));
         if !over_rail {
-            orange_ui_controls::drag_feedback::Marker::Outline.paint(
-                ui,
-                marker,
-                ui.clip_rect(),
-                target.shrink(1.0),
-            );
+            toolbar::Marker::Outline.paint(ui, marker, ui.clip_rect(), target.shrink(1.0));
         } else {
             let area_slots = slots
                 .iter()
@@ -683,7 +715,7 @@ impl Editor {
                 })
                 .unwrap_or(pointer.y)
                 .clamp(rails[area].top() + 2.0, rails[area].bottom() - 2.0);
-            orange_ui_controls::drag_feedback::Marker::Line.paint(
+            toolbar::Marker::Line.paint(
                 ui,
                 marker,
                 rails[area],
@@ -693,7 +725,7 @@ impl Editor {
                 ),
             );
         }
-        if let Some(item) = reorder.release::<DockItem>(ui, *target) {
+        if let Some(item) = reorder.release::<DockItem>(ui, target) {
             self.dock.move_item(*item, area, before);
             if let DockItem::Tool(tool) = *item {
                 self.remember_catalogue_tool(tool);
@@ -708,7 +740,7 @@ impl Editor {
             DockItem::Tool(tool) => (t(tool.key()), Some(tool.icon()), None),
             DockItem::Spacing { kind, .. } => (t(kind.key()), None, Some(kind)),
         };
-        orange_ui_controls::drag_feedback::preview(
+        toolbar::preview(
             ui,
             ui.scope_id().with("dock-drag-preview"),
             pointer,
@@ -716,7 +748,7 @@ impl Editor {
             label,
             |ui, rect, ink| {
                 if let Some(kind) = spacing {
-                    kind.paint(ui, rect, false);
+                    kind.paint(ui, rect, Edge::Left);
                 }
                 if let Some(icon) = icon {
                     icons::paint_command(ui, rect, icon, ink);
@@ -778,6 +810,81 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rail_has_one_tab_stop_and_uses_the_remapped_palette_shortcut() {
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let mut editor = Editor::new();
+        editor.canvas.keys.0.insert(
+            "command-palette".into(),
+            Some(egui::KeyboardShortcut::new(
+                egui::Modifiers::NONE,
+                egui::Key::F6,
+            )),
+        );
+        let frame = |editor: &mut Editor, host: &mut Host, key: Option<egui::Key>, pressed| {
+            let mut ids = [egui::Id::NULL; 4];
+            let events = key
+                .into_iter()
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    editor.keyboard(ui, host);
+                    ids[0] = ui.button("Before rail").id;
+                    ui.push_id("test-dock-rail", |ui| {
+                        ids[1] = ui.scope_id().with(("dock-tool", Tool::Nodes.key()));
+                        ids[2] = ui.scope_id().with(("dock-tool", Tool::Variables.key()));
+                        editor.dock_tabs(
+                            ui,
+                            0,
+                            &mut Vec::new(),
+                            &toolbar::Reorder::new(ui.scope_id()),
+                        );
+                    });
+                    ids[3] = ui.button("After rail").id;
+                    editor.show_command_palette(ui, host);
+                },
+            )
+            .drop_without_applying_deltas();
+            ids
+        };
+        let [before, nodes, variables, after] = frame(&mut editor, &mut host, None, false);
+        ctx.memory_mut(|memory| memory.request_focus(before));
+        frame(&mut editor, &mut host, Some(egui::Key::Tab), true);
+        assert!(ctx.memory(|memory| memory.has_focus(nodes)));
+        frame(&mut editor, &mut host, Some(egui::Key::Tab), false);
+        frame(&mut editor, &mut host, Some(egui::Key::ArrowDown), true);
+        assert!(ctx.memory(|memory| memory.has_focus(variables)));
+        frame(&mut editor, &mut host, Some(egui::Key::ArrowDown), false);
+        frame(&mut editor, &mut host, Some(egui::Key::Tab), true);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(after));
+        frame(&mut editor, &mut host, Some(egui::Key::Tab), false);
+        ctx.memory_mut(|memory| memory.request_focus(variables));
+        frame(&mut editor, &mut host, None, false);
+        frame(&mut editor, &mut host, Some(egui::Key::F6), true);
+        assert!(editor.command_palette.is_some());
+        frame(&mut editor, &mut host, Some(egui::Key::F6), false);
+        frame(&mut editor, &mut host, Some(egui::Key::Escape), true);
+        assert!(editor.command_palette.is_none());
+        frame(&mut editor, &mut host, Some(egui::Key::Escape), false);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(variables));
+        frame(&mut editor, &mut host, None, false);
+        frame(&mut editor, &mut host, Some(egui::Key::Tab), true);
+        assert_eq!(ctx.memory(|memory| memory.focused()), Some(after));
+    }
 
     #[test]
     fn dock_drop_inserts_before_the_next_visible_slot_between_items() {

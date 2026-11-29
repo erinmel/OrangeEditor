@@ -1,7 +1,7 @@
 //! Main toolbar actions and persistent customization.
 use super::*;
-use crate::bar_spacing::Spacing;
-use orange_ui_controls::{drag_feedback, layout::ToolbarFocus};
+use crate::bar_spacing::{Spacing, SpacingLabels};
+use orange_ui_controls::toolbar::{self, Edge, GroupPositions, ToolbarFocus};
 
 const GROUP_GAP: f32 = 4.0;
 
@@ -130,9 +130,11 @@ impl Action {
 
 impl Editor {
     pub(super) fn show_command_palette(&mut self, ui: &egui::Ui, host: &mut Host) {
-        use orange_ui_controls::command_palette::{Command, PaletteEvent};
+        use orange_ui_controls::command_palette::{Command, CommandPalette, PaletteEvent};
 
+        let id = egui::Id::unique("orange-command-palette");
         let Some(mut palette) = self.command_palette.take() else {
+            CommandPalette::restore_focus(ui, id);
             return;
         };
         let open = self.document.is_some();
@@ -151,33 +153,33 @@ impl Editor {
                 PaletteCommand::Toolbar(action),
                 t(label),
                 self.canvas.keys.label(key),
-                self.toolbar_command_enabled(action, open),
+                self.toolbar_command_disabled_reason(action, open),
             ));
         }
         entries.push((
             PaletteCommand::Settings,
             t("editor-command-settings"),
             self.canvas.keys.label("settings"),
-            true,
+            None,
         ));
         entries.push((
             PaletteCommand::Problems,
             t("editor-command-problems"),
             String::new(),
-            open,
+            (!open).then(|| t("editor-command-needs-graph")),
         ));
         let commands: Vec<_> = entries
             .iter()
-            .map(|(id, label, shortcut, enabled)| Command {
+            .map(|(id, label, shortcut, disabled_reason)| Command {
                 id: *id,
                 label,
                 shortcut,
-                enabled: *enabled,
+                disabled_reason: *disabled_reason,
             })
             .collect();
         match palette.show(
             ui,
-            egui::Id::unique("orange-command-palette"),
+            id,
             [
                 t("editor-command-palette"),
                 t("editor-command-search"),
@@ -360,8 +362,8 @@ fn close_toolbar_overflow(ui: &mut egui::Ui) {
     );
 }
 
-fn toolbar_reorder(ui: &egui::Ui) -> drag_feedback::Reorder {
-    drag_feedback::Reorder::new(ui.scope_id().with("toolbar-reorder"))
+fn toolbar_reorder(ui: &egui::Ui) -> toolbar::Reorder {
+    toolbar::Reorder::new(ui.scope_id().with("toolbar-reorder"))
 }
 
 impl Editor {
@@ -634,13 +636,11 @@ impl Editor {
         };
         self.toolbar_drag_preview(ui, *action, pointer);
         let clip = ui.clip_rect();
-        drag_feedback::edge_scroll(ui, clip, pointer, true);
-        let Some(&(group, zone)) = zones.iter().find(|(_, rect)| {
-            rect.intersect(clip).contains(pointer) && ui.rect_contains_pointer(*rect)
-        }) else {
+        toolbar::edge_scroll(ui, clip, pointer, true);
+        let Some((group, zone)) = toolbar::target_at(ui, pointer, zones.iter().copied()) else {
             return;
         };
-        let before = drag_feedback::insertion(
+        let before = toolbar::insertion(
             rows.iter()
                 .filter_map(|&(index, action, rect)| (index == group).then_some((action, rect))),
             egui::Direction::TopDown,
@@ -651,7 +651,7 @@ impl Editor {
             .map_or(zone.bottom() - 3.0, |(_, rect)| rect.top())
             .clamp(visible.top(), visible.bottom());
         let inset = (zone.width() * 0.25).min(12.0);
-        orange_ui_controls::drag_feedback::Marker::CappedLine.paint(
+        toolbar::Marker::CappedLine.paint(
             ui,
             ui.scope_id().with(("toolbar-drop-marker", group)),
             clip,
@@ -670,7 +670,7 @@ impl Editor {
     fn toolbar_drag_preview(&self, ui: &mut egui::Ui, action: Action, pointer: egui::Pos2) {
         let (_, icon, _, _) = action.details();
         let label = action.title();
-        orange_ui_controls::drag_feedback::preview(
+        toolbar::preview(
             ui,
             ui.scope_id().with("toolbar-drag-preview"),
             pointer,
@@ -715,12 +715,9 @@ impl Editor {
                 .map(|actions| Toolbar::group_width(actions, button))
         };
         let overflow_width = ui.spacing().interact_size.y + gap;
-        let visible = orange_ui_controls::layout::fit_toolbar(
-            available,
-            overflow_width,
-            &priorities,
-            |visible| base_widths(&filter_groups(visible)).iter().sum(),
-        );
+        let visible = toolbar::fit_toolbar(available, overflow_width, &priorities, |visible| {
+            base_widths(&filter_groups(visible)).iter().sum()
+        });
         let overflow = groups
             .iter()
             .flatten()
@@ -742,15 +739,12 @@ impl Editor {
         } else {
             (available - overflow_width).max(0.0)
         };
-        let spacer = ((command_width - base.iter().sum::<f32>()).max(0.0)
-            / spacers.iter().sum::<f32>().max(1.0))
-        .min(96.0);
-        let widths: [f32; 3] = std::array::from_fn(|index| base[index] + spacer * spacers[index]);
+        let GroupPositions {
+            starts,
+            extents: widths,
+            flexible_extent: spacer,
+        } = GroupPositions::fit(command_width, base, spacers, 96.0);
         let origin = ui.cursor().left();
-        let right = (command_width - widths[2]).max(widths[0] + widths[1]);
-        let center = ((command_width - widths[1]) / 2.0)
-            .clamp(widths[0], (right - widths[1]).max(widths[0]));
-        let starts = [0.0, center, right];
         self.toolbar_open_space(ui, command_width, starts, widths, &groups);
         let enabled_count = groups
             .iter()
@@ -783,14 +777,16 @@ impl Editor {
                 Some(&mut focus),
             ));
         }
-        if !overflow.is_empty() {
+        let overflow_button = if overflow.is_empty() {
+            None
+        } else {
             let distance = origin + command_width - ui.cursor().left();
             if distance > gap {
                 ui.add_space(distance - gap);
             }
             let overflow_button = ui
                 .push_id("toolbar-command-overflow", |ui| {
-                    orange_ui_controls::layout::toolbar_overflow_with_sense(
+                    toolbar::toolbar_overflow_with_sense(
                         ui,
                         t("toolbar-more-commands"),
                         focus.sense(true),
@@ -810,28 +806,15 @@ impl Editor {
                     )
                 })
                 .inner;
-            let previous_focus = ui.memory(|memory| memory.focused());
-            let ids = ui.scope_id().with("visible-toolbar-commands");
-            let previously_visible = ui
-                .data(|data| data.get_temp::<Vec<egui::Id>>(ids))
-                .unwrap_or_default();
-            if previous_focus.is_some_and(|id| {
-                previously_visible.contains(&id)
-                    && commands.iter().all(|response| response.id != id)
-            }) {
-                overflow_button.request_focus();
-            }
-            commands.push(overflow_button);
-        }
-        ui.data_mut(|data| {
-            data.insert_temp(
-                ui.scope_id().with("visible-toolbar-commands"),
-                commands
-                    .iter()
-                    .map(|response| response.id)
-                    .collect::<Vec<_>>(),
-            )
-        });
+            Some(overflow_button)
+        };
+        toolbar::retain_overflow_focus(
+            ui,
+            ui.scope_id().with("overflow-focus"),
+            &commands,
+            overflow_button.as_ref(),
+        );
+        commands.extend(overflow_button);
         (focus, commands)
     }
 
@@ -961,7 +944,7 @@ impl Editor {
                     egui::vec2(kind.extent(spacer), ui.spacing().interact_size.y),
                     egui::Sense::hover(),
                 );
-                kind.paint(ui, rect, true);
+                kind.paint(ui, rect, Edge::Top);
                 continue;
             }
             let (label, icon, key, category) = action.details();
@@ -1169,6 +1152,26 @@ impl Editor {
         }
     }
 
+    fn toolbar_command_disabled_reason(&self, action: Action, open: bool) -> Option<&'static str> {
+        if self.toolbar_command_enabled(action, open) {
+            return None;
+        }
+        let key = match action {
+            Action::New | Action::Open => "editor-command-needs-file-dialog",
+            _ if !open => "editor-command-needs-graph",
+            Action::SaveAs => "editor-command-needs-file-dialog",
+            Action::Undo => "editor-command-nothing-to-undo",
+            Action::Redo => "editor-command-nothing-to-redo",
+            Action::Group => "editor-command-select-ungrouped-nodes",
+            Action::Ungroup => "editor-command-select-group",
+            Action::Arrange => "editor-command-select-multiple-nodes",
+            Action::Unlink => "editor-command-select-wire",
+            Action::Run => "run-blocked-hint",
+            _ => "editor-command-needs-graph",
+        };
+        Some(t(key))
+    }
+
     fn execute_toolbar_command(&mut self, ui: &egui::Ui, host: &mut Host, action: Action) {
         match action {
             Action::New => self.ask(FileRequest::New),
@@ -1218,7 +1221,7 @@ fn paint_toolbar_item(
     icon: char,
 ) {
     if let Some(spacing) = action.spacing() {
-        spacing.paint(ui, rect, true);
+        spacing.paint(ui, rect, Edge::Top);
     } else {
         icons::paint_command(ui, rect, icon, ink);
     }

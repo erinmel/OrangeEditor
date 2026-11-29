@@ -97,6 +97,7 @@ pub(crate) struct QuickAdd {
     screen: egui::Pos2,
     search: String,
     focused: bool,
+    return_focus: Option<egui::Id>,
     /// The choice the arrow keys are on.
     highlighted: usize,
     choices_key: Option<(String, String, (u64, u64))>,
@@ -153,6 +154,7 @@ impl Editor {
             screen,
             search: String::new(),
             focused: false,
+            return_focus: None,
             highlighted: 0,
             choices_key: None,
             choices: Vec::new(),
@@ -525,11 +527,17 @@ impl Editor {
         let wired = quick.from.is_some() || quick.into.is_some();
         let mut search = quick.search.clone();
         let mut focused = quick.focused;
+        let return_focus = if focused {
+            quick.return_focus
+        } else {
+            ctx.memory(|memory| memory.focused())
+        };
         let mut highlighted = quick.highlighted;
         let screen = quick.screen;
         let was_focused = quick.focused;
         let mut picked = None;
         let mut close = false;
+        let mut search_field = None;
         let mut dragged = false;
         let bounds = ctx.content_rect().shrink(6.0);
         let shown = orange_ui_controls::anchored_popup(
@@ -556,6 +564,7 @@ impl Editor {
                         t("quick-add-hint")
                     },
                 );
+                search_field = Some(field.id);
                 if field.changed() {
                     highlighted = 0;
                 }
@@ -603,16 +612,7 @@ impl Editor {
                     }
                     focused = true;
                 }
-                let (enter, escape) = ui.input(|input| {
-                    (
-                        input.key_pressed(egui::Key::Enter),
-                        input.key_pressed(egui::Key::Escape),
-                    )
-                });
-                if escape {
-                    close = true;
-                }
-                if enter {
+                if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     picked = choices.get(highlighted).cloned();
                 }
                 ui.separator();
@@ -682,12 +682,26 @@ impl Editor {
                     });
             },
         );
+        let escaped =
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if escaped {
+            ctx.memory_mut(|memory| {
+                if let Some(id) = return_focus {
+                    memory.request_focus(id);
+                } else if let Some(id) = search_field {
+                    memory.surrender_focus(id);
+                }
+            });
+            self.quick = None;
+            return;
+        }
         if shown.response.clicked_elsewhere() && focused && was_focused {
             close = true;
         }
         if let Some(quick) = &mut self.quick {
             quick.search = search;
             quick.focused = focused;
+            quick.return_focus = return_focus;
             quick.highlighted = highlighted;
         }
         if dragged {
@@ -704,6 +718,45 @@ impl Editor {
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+
+    #[test]
+    fn escape_from_quick_add_returns_focus_to_the_workspace() {
+        let ctx = egui::Context::default();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let mut editor = Editor::new();
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        let mut launcher = egui::Id::NULL;
+        for key in [None, None, Some(egui::Key::Escape)] {
+            let events = key
+                .into_iter()
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .collect();
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let response = ui.button("Workspace");
+                    if launcher == egui::Id::NULL {
+                        launcher = response.id;
+                        response.request_focus();
+                        editor.open_quick_add(None, [0.0, 0.0], egui::pos2(40.0, 40.0));
+                    }
+                    editor.quick_add_popup(ui.ctx(), &mut host);
+                },
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(editor.quick.is_none());
+        assert!(ctx.memory(|memory| memory.has_focus(launcher)));
+    }
     #[test]
     fn sidebar_and_picker_share_preview_mode_without_editing_the_document() {
         let (mut host, _events) = Host::new(orange_host::HostOptions::default()).unwrap();
