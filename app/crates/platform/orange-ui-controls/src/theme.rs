@@ -683,6 +683,11 @@ impl UiTokens {
     }
 }
 
+/// Resolves the nearest painted frame over the host's panel fill.
+pub(crate) fn surrounding_fill(ui: &Ui) -> Color32 {
+    ui.visuals().panel_fill.blend(ui.stack().bg_color())
+}
+
 pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
     let luma = |color| {
         let [r, g, b, _] = egui::Rgba::from(color).to_array();

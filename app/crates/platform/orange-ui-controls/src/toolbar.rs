@@ -86,7 +86,7 @@ pub fn rail_button(
 }
 
 /// Spacing items used by command bars and dock rails.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Spacing {
     Fixed,
     Flexible,
@@ -105,50 +105,73 @@ impl Spacing {
     }
 
     pub fn paint(self, ui: &egui::Ui, rect: egui::Rect, edge: Edge) {
-        use crate::navigation::Grip;
-
-        let (along, cross) = if edge.is_horizontal() {
-            (Grip::Horizontal, Grip::Vertical)
-        } else {
-            (Grip::Vertical, Grip::Horizontal)
-        };
+        if !rect.is_positive() {
+            return;
+        }
         let direction = if edge.is_horizontal() {
             egui::Vec2::X
         } else {
             egui::Vec2::Y
         };
+        let cross = egui::vec2(direction.y, direction.x);
         let painter = ui.painter_at(rect);
         let center = rect.center();
-        let ink = ui.visuals().weak_text_color();
+        let colors = crate::ControlColors::of(ui);
+        let background = crate::theme::surrounding_fill(ui);
+        let outline =
+            |ink| crate::theme::ensure_contrast(ink, background, crate::theme::UI_CONTRAST);
         match self {
             Self::Divider => {
-                let size = egui::Vec2::splat(14.0) - direction * 11.0;
-                cross.paint(
-                    &painter,
-                    egui::Rect::from_center_size(center, size),
-                    egui::Stroke::new(1.5, ink.gamma_multiply(0.58)),
+                let half = cross * (cross.dot(rect.size()) * 0.5 - 2.0).max(0.0);
+                painter.line_segment(
+                    [center - half, center + half],
+                    egui::Stroke::new(1.0, outline(colors.border)),
                 );
             }
             Self::Fixed => {
-                let size = egui::Vec2::splat(3.0) + direction * 4.0;
-                along.paint(
-                    &painter,
-                    egui::Rect::from_center_size(center, size),
-                    egui::Stroke::new(2.0, ink.gamma_multiply(0.48)),
-                );
+                let ink = outline(colors.muted_text);
+                for offset in [-3.0, 3.0] {
+                    let tick = center + direction * offset;
+                    painter.line_segment(
+                        [tick - cross * 2.0, tick + cross * 2.0],
+                        egui::Stroke::new(1.0, ink),
+                    );
+                }
             }
             Self::Flexible if direction.dot(rect.size()) >= 9.0 => {
+                let ink = outline(colors.muted_text);
                 for offset in [-3.0, 0.0, 3.0] {
-                    painter.circle_filled(
-                        center + direction * offset,
-                        0.9,
-                        ink.gamma_multiply(0.48),
-                    );
+                    painter.circle_filled(center + direction * offset, 0.9, ink);
                 }
             }
             Self::Flexible => {}
         }
     }
+}
+
+/// Shows spacing choices. Labels are supplied in fixed, flexible, divider order.
+pub fn spacing_menu(
+    ui: &egui::Ui,
+    trigger: &egui::Response,
+    edge: Edge,
+    kind: crate::menu::MenuTrigger,
+    labels: [&str; 3],
+) -> Option<Spacing> {
+    let items = std::array::from_fn::<_, 3, _>(|index| crate::menu::MenuItem {
+        id: Spacing::ALL[index],
+        label: labels[index],
+        icon: None,
+        shortcut: None,
+        enabled: true,
+    });
+    crate::menu::show_with_icons(
+        ui,
+        crate::UiTokens::for_surface(ui, crate::Surface::Dialog),
+        trigger,
+        kind,
+        &items,
+        |spacing, ui, rect, _| spacing.paint(ui, rect, edge),
+    )
 }
 
 /// Positions leading, centered and trailing groups along the bar's length.
@@ -239,6 +262,105 @@ fn groups_share_flexible_space_and_keep_visual_order() {
     let narrow = GroupPositions::fit(100.0, [30.0, 50.0, 25.0], [1.0, 0.0, 1.0], 60.0);
     assert_eq!(narrow.flexible_extent, 0.0);
     assert_eq!(narrow.starts, [0.0, 30.0, 80.0]);
+}
+
+#[cfg(test)]
+#[test]
+fn divider_spans_each_toolbar_edge_as_a_thin_rule() {
+    use egui::{Rect, Shape, pos2, vec2};
+
+    let ctx = egui::Context::default();
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        for (index, edge) in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right]
+            .into_iter()
+            .enumerate()
+        {
+            let size = if edge.is_horizontal() {
+                vec2(12.0, 32.0)
+            } else {
+                vec2(32.0, 12.0)
+            };
+            Spacing::Divider.paint(
+                ui,
+                Rect::from_min_size(pos2(20.0 + index as f32 * 40.0, 20.0), size),
+                edge,
+            );
+        }
+    });
+    let strokes = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::LineSegment { points, stroke } if stroke.width == 1.0 => {
+                Some(points[1] - points[0])
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        strokes,
+        [
+            vec2(0.0, 28.0),
+            vec2(0.0, 28.0),
+            vec2(28.0, 0.0),
+            vec2(28.0, 0.0)
+        ]
+    );
+    output.drop_without_applying_deltas();
+}
+
+#[cfg(test)]
+#[test]
+fn vertical_spacing_choices_leave_the_parent_menu_available_for_more_additions() {
+    use egui::{Event, Id, PointerButton};
+    use orange_testkit::ui::{click, text_center};
+
+    let ctx = egui::Context::default();
+    let root = Id::unique("vertical-toolbar-context");
+    let mut inserted = Vec::new();
+    let mut frame = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let rail = ui.button("Vertical toolbar");
+                crate::overlay::context_menu(ui, &rail, root, |ui| {
+                    let trigger = ui.button("Add spacing");
+                    if let Some(spacing) = spacing_menu(
+                        ui,
+                        &trigger,
+                        Edge::Left,
+                        crate::menu::MenuTrigger::Button,
+                        ["Fixed spacer", "Flexible spacer", "Divider"],
+                    ) {
+                        inserted.push(spacing);
+                    }
+                });
+            },
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    let mut choose = |label: &str, button: PointerButton| {
+        let shapes = frame(Vec::<Event>::new());
+        click(
+            text_center(&shapes, label).expect(label),
+            button,
+            |events| {
+                frame(events);
+            },
+        );
+    };
+    choose("Vertical toolbar", PointerButton::Secondary);
+    for label in ["Fixed spacer", "Flexible spacer", "Divider"] {
+        choose("Add spacing", PointerButton::Primary);
+        choose(label, PointerButton::Primary);
+        assert!(crate::overlay::is_open(&ctx, root));
+    }
+    assert_eq!(inserted, Spacing::ALL);
 }
 
 #[cfg(test)]

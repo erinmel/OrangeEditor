@@ -1,11 +1,16 @@
 use egui::{Button, Direction, Rect, Sense, Ui, pos2, vec2};
 use orange_ui_controls::{Surface, UiTokens, continuous_slider, drag_feedback, layout};
+use orange_ui_controls::{
+    menu::MenuTrigger,
+    toolbar::{self as bars, Edge, Spacing},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Item {
     Open,
     Save,
     Undo,
+    Divider,
     Fit,
     Run,
 }
@@ -16,6 +21,7 @@ impl Item {
             Self::Open => "Open",
             Self::Save => "Save",
             Self::Undo => "Undo",
+            Self::Divider => "Divider",
             Self::Fit => "Fit",
             Self::Run => "Run",
         }
@@ -23,9 +29,10 @@ impl Item {
 
     fn priority(self) -> u8 {
         match self {
-            Self::Run => 2,
-            Self::Save => 1,
-            _ => 0,
+            Self::Run => 3,
+            Self::Save => 2,
+            Self::Divider => 0,
+            _ => 1,
         }
     }
 }
@@ -35,6 +42,7 @@ struct Workspace {
     toolbar_width: f32,
     areas: [Vec<Item>; 2],
     active: Option<Item>,
+    rail_spacing: Vec<Spacing>,
 }
 
 impl Default for Workspace {
@@ -42,10 +50,18 @@ impl Default for Workspace {
         Self {
             toolbar_width: 248.0,
             areas: [
-                vec![Item::Open, Item::Save, Item::Undo, Item::Fit, Item::Run],
+                vec![
+                    Item::Open,
+                    Item::Save,
+                    Item::Undo,
+                    Item::Divider,
+                    Item::Fit,
+                    Item::Run,
+                ],
                 Vec::new(),
             ],
             active: None,
+            rail_spacing: vec![Spacing::Divider],
         }
     }
 }
@@ -84,6 +100,7 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
         layout::toolbar(ui, tokens, |ui| toolbar(ui, &mut workspace));
     });
     ui.label(workspace.active.map_or("No command selected", Item::label));
+    vertical_toolbar(ui, tokens, id, &mut workspace);
     let reorder = drag_feedback::Reorder::new(id);
     let mut zones = [Rect::NOTHING; 2];
     let mut slots = Vec::new();
@@ -202,6 +219,86 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     ui.data_mut(|data| data.insert_temp(id, workspace));
 }
 
+fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspace) {
+    ui.horizontal(|ui| {
+        layout::island(tokens, tokens.theme.radii().radius_md).show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.set_width(32.0);
+                let flex_count = workspace
+                    .rail_spacing
+                    .iter()
+                    .filter(|&&kind| kind == Spacing::Flexible)
+                    .count();
+                let fixed_extent: f32 = workspace
+                    .rail_spacing
+                    .iter()
+                    .map(|kind| kind.extent(0.0))
+                    .sum();
+                let flexible = ((85.0 - fixed_extent) / flex_count.max(1) as f32).max(12.0);
+                for (index, (item, glyph)) in [(Item::Open, '\u{e2c8}'), (Item::Run, '\u{e037}')]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if index == 1 {
+                        for &spacing in &workspace.rail_spacing {
+                            let (rect, _) = ui.allocate_exact_size(
+                                vec2(30.0, spacing.extent(flexible)),
+                                Sense::hover(),
+                            );
+                            spacing.paint(ui, rect, Edge::Left);
+                        }
+                    }
+                    let button = bars::rail_button(
+                        ui,
+                        id.with(item),
+                        workspace.active == Some(item),
+                        None,
+                        Sense::click(),
+                        |ui, rect, ink| {
+                            orange_ui_controls::icons::paint_centered(
+                                ui.painter(),
+                                rect.center(),
+                                glyph,
+                                16.0,
+                                ink,
+                            )
+                        },
+                    )
+                    .accessible_name(item.label())
+                    .on_hover_text(item.label());
+                    if button.clicked() {
+                        workspace.active = Some(item);
+                    }
+                }
+            });
+        });
+        ui.vertical(|ui| {
+            ui.strong("Vertical toolbar");
+            let add = super::action(ui, "Add spacing");
+            if let Some(spacing) = bars::spacing_menu(
+                ui,
+                &add,
+                Edge::Left,
+                MenuTrigger::Button,
+                ["Fixed spacer", "Flexible spacer", "Divider"],
+            ) {
+                workspace.rail_spacing.push(spacing);
+                ui.request_repaint();
+            }
+            if ui
+                .add_enabled(
+                    !workspace.rail_spacing.is_empty(),
+                    Button::new("Remove last spacing"),
+                )
+                .clicked()
+            {
+                workspace.rail_spacing.pop();
+                ui.request_repaint();
+            }
+        });
+    });
+}
+
 fn grip_dots(ui: &Ui, rect: Rect, ink: egui::Color32) {
     for x in [-2.0, 2.0] {
         for y in [-4.0, 0.0, 4.0] {
@@ -221,6 +318,9 @@ fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {
         items
             .iter()
             .map(|item| {
+                if *item == Item::Divider {
+                    return Spacing::Divider.extent(0.0) + gap;
+                }
                 let title = fonts.layout_no_wrap(
                     item.label().to_owned(),
                     font.clone(),
@@ -245,6 +345,16 @@ fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {
     let mut active = None;
     let mut overflow = Vec::new();
     for (&item, shown) in items.iter().zip(visible) {
+        if item == Item::Divider {
+            if shown {
+                let (rect, _) = ui.allocate_exact_size(
+                    vec2(Spacing::Divider.extent(0.0), size.y),
+                    Sense::hover(),
+                );
+                Spacing::Divider.paint(ui, rect, Edge::Top);
+            }
+            continue;
+        }
         if shown {
             if ui
                 .add_sized(vec2(0.0, size.y), Button::new(item.label()))
@@ -272,4 +382,50 @@ fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {
     if let Some(item) = active {
         workspace.active = Some(item);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn vertical_toolbar_can_add_after_a_flexible_spacer_and_remove_the_last_item() {
+    use orange_testkit::ui::{click, text_center};
+
+    let ctx = egui::Context::default();
+    orange_ui_controls::icons::install(&ctx);
+    let mut workspace = Workspace::default();
+    let mut frame = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                vertical_toolbar(
+                    ui,
+                    UiTokens::resolve(&ctx),
+                    egui::Id::unique("rail-test"),
+                    &mut workspace,
+                );
+            },
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    for label in [
+        "Add spacing",
+        "Flexible spacer",
+        "Add spacing",
+        "Fixed spacer",
+        "Remove last spacing",
+    ] {
+        let shapes = frame(vec![]);
+        let at = text_center(&shapes, label).unwrap_or_else(|| panic!("{label} is visible"));
+        click(at, egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+    }
+    assert_eq!(
+        workspace.rail_spacing,
+        [Spacing::Divider, Spacing::Flexible]
+    );
 }

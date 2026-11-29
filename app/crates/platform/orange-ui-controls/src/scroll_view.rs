@@ -133,7 +133,9 @@ impl ScrollView {
         content: impl FnOnce(&mut Ui) -> R,
     ) -> ScrollAreaOutput<R> {
         ui.scope(|ui| {
-            let id = ui.scope_id();
+            // Sibling scopes share a persistent scope ID. Their per-view reveal
+            // metrics and autoscroll ownership must follow separate instances.
+            let id = ui.unique_id();
             let metrics_id = id.with("scroll-metrics");
             let previous = ui.data(|data| data.get_temp::<Metrics>(metrics_id));
             let session = update_autoscroll(ui, id, options.middle_autoscroll);
@@ -143,7 +145,14 @@ impl ScrollView {
                     session.delta(ui, previous)
                 });
             let original = ui.style().clone();
-            self.style(ui, tokens, options.visibility, previous, session.is_some());
+            self.style(
+                ui,
+                tokens,
+                id,
+                options.visibility,
+                previous,
+                session.is_some(),
+            );
             let reserved = self.layout == Layout::ReservedGutter;
             let area = if reserved {
                 area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -180,6 +189,7 @@ impl ScrollView {
         self,
         ui: &mut Ui,
         tokens: UiTokens,
+        id: Id,
         visibility: Visibility,
         previous: Option<Metrics>,
         autoscrolling: bool,
@@ -209,7 +219,7 @@ impl ScrollView {
             _ if edge || busy || autoscrolling => 1.0,
             _ => 0.0,
         };
-        let key = ui.scope_id().with("rail-reveal");
+        let key = id.with("rail-reveal");
         let opacity = motion.animate(ui, key, target, crate::Motion::Overlay);
         let floating_width = if crate::AnimationConfig::is_disabled(ui) {
             width + 2.0 * f32::from(edge)
@@ -273,7 +283,7 @@ impl Metrics {
         };
         Self {
             inner: output.inner_rect,
-            outer: ui.min_rect(),
+            outer: ui.min_rect().intersect(ui.clip_rect()),
             offset,
             maximum: (output.content_size - output.inner_rect.size()).max(Vec2::ZERO),
             reveal_until,
@@ -402,6 +412,9 @@ fn start_autoscroll(ui: &Ui, owner: Id, tokens: UiTokens, metrics: Metrics) {
     }) else {
         return;
     };
+    if !metrics.inner.intersect(ui.clip_rect()).contains(anchor) {
+        return;
+    }
     let key = autoscroll_key(ui);
     let frame = ui.ctx().cumulative_frame_nr();
     let session = ui.data_mut(|data| {
@@ -841,10 +854,62 @@ fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
 
 #[cfg(test)]
 #[test]
+fn adjacent_views_keep_autoscroll_on_the_clicked_view() {
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    let mut frame = |events| {
+        time += 0.016;
+        let mut views = [(Rect::NOTHING, Vec2::ZERO); 2];
+        ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let tokens = UiTokens::resolve(ui.ctx());
+                for (index, view) in views.iter_mut().enumerate() {
+                    let output = ScrollView::default().show(
+                        ui,
+                        tokens,
+                        ScrollArea::both()
+                            .id_salt(index)
+                            .max_width(240.0)
+                            .max_height(95.0)
+                            .auto_shrink([false; 2]),
+                        |ui| ui.set_min_size(egui::vec2(650.0, 500.0)),
+                    );
+                    *view = (output.inner_rect, output.state.clamped_offset());
+                }
+            },
+        )
+        .drop_without_applying_deltas();
+        views
+    };
+    let [_, (second, _)] = frame(vec![]);
+    let anchor = second.center();
+    frame(vec![pointer(anchor, true), pointer(anchor, false)]);
+    let [(.., first), (.., second)] =
+        frame(vec![egui::Event::PointerMoved(anchor + Vec2::splat(40.0))]);
+    assert_eq!(first, Vec2::ZERO);
+    assert!(second.x > 0.0 && second.y > 0.0, "{second:?}");
+}
+
+#[cfg(test)]
+#[test]
 fn animated_gutter_fades_without_changing_content_size() {
+    for pixels_per_point in [1.0, 2.0] {
+        check_animated_gutter(pixels_per_point);
+    }
+}
+
+#[cfg(test)]
+fn check_animated_gutter(pixels_per_point: f32) {
     let ctx = egui::Context::default();
     let frame = |layout, visibility, time, pointer, wheel| {
         let mut viewport = Vec2::ZERO;
+        let mut bounds = Rect::NOTHING;
         let mut rail = egui::Color32::TRANSPARENT;
         let mut events = vec![egui::Event::PointerMoved(pointer)];
         if wheel {
@@ -856,42 +921,55 @@ fn animated_gutter_fades_without_changing_content_size() {
                 modifiers: egui::Modifiers::NONE,
             });
         }
-        let output = ctx.run_ui(
-            egui::RawInput {
-                time: Some(time),
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(340.0, 300.0))),
-                events,
+        let mut input = egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(340.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(pixels_per_point);
+        let output = ctx.run_ui(input, |ui| {
+            let tokens = UiTokens::resolve(&ctx);
+            rail = RailStyle::AccentTrack.fill(tokens).gamma_multiply(0.8);
+            let shown = ScrollView {
+                layout,
+                rail: RailStyle::AccentTrack,
                 ..Default::default()
-            },
-            |ui| {
-                let tokens = UiTokens::resolve(&ctx);
-                rail = RailStyle::AccentTrack.fill(tokens).gamma_multiply(0.8);
-                viewport = ScrollView {
-                    layout,
-                    rail: RailStyle::AccentTrack,
+            }
+            .show_with_options(
+                ui,
+                tokens,
+                ScrollArea::both()
+                    .max_width(240.0)
+                    .max_height(150.0)
+                    .auto_shrink([false; 2]),
+                ScrollViewOptions {
+                    visibility,
                     ..Default::default()
-                }
-                .show_with_options(
-                    ui,
-                    tokens,
-                    ScrollArea::both()
-                        .max_width(240.0)
-                        .max_height(150.0)
-                        .auto_shrink([false; 2]),
-                    ScrollViewOptions {
-                        visibility,
-                        ..Default::default()
-                    },
-                    |ui| ui.set_min_size(egui::vec2(600.0, 500.0)),
-                )
-                .inner_rect
-                .size();
-            },
-        );
-        let visible = output
-            .shapes
-            .iter()
-            .any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill == rail));
+                },
+                |ui| ui.set_min_size(egui::vec2(600.0, 500.0)),
+            )
+            .inner_rect;
+            viewport = shown.size();
+            bounds = ui.min_rect();
+        });
+        let mut visible = false;
+        for clipped in &output.shapes {
+            if let egui::Shape::Rect(rect) = &clipped.shape
+                && rect.fill == rail
+            {
+                assert!(
+                    bounds
+                        .expand(1.0 / pixels_per_point)
+                        .contains_rect(rect.rect)
+                );
+                visible = true;
+            }
+        }
         output.drop_without_applying_deltas();
         (viewport, visible)
     };

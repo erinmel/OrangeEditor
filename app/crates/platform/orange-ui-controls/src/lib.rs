@@ -1617,16 +1617,48 @@ pub fn notice(ui: &mut Ui, tone: ButtonTone, text: impl Into<egui::WidgetText>) 
         | ButtonTone::Cancel
         | ButtonTone::Menu => theme.border,
     };
+    let fill = theme.dialog.lerp_to_gamma(accent, 0.11);
+    let border = if tone == ButtonTone::Warning {
+        theme::ensure_contrast(accent, fill, theme::UI_CONTRAST)
+    } else {
+        theme.border.lerp_to_gamma(accent, 0.52)
+    };
     egui::Frame::new()
-        .fill(theme.dialog.lerp_to_gamma(accent, 0.11))
-        .stroke(Stroke::new(1.0, theme.border.lerp_to_gamma(accent, 0.52)))
+        .fill(fill)
+        .stroke(Stroke::new(1.0, border))
         .corner_radius(control_radius(ui.ctx()))
         .inner_margin(egui::vec2(SPACE_MEDIUM, SPACE_SMALL))
         .show(ui, |ui| {
-            ui.visuals_mut().override_text_color = Some(theme.text);
+            ui.visuals_mut().override_text_color = Some(theme::ensure_contrast(
+                theme.text,
+                fill,
+                theme::TEXT_CONTRAST,
+            ));
             ui.add(egui::Label::new(text).wrap())
         })
         .inner
+}
+
+#[cfg(test)]
+#[test]
+fn warning_notice_keeps_a_yellow_accent_visible_on_a_white_surface() {
+    let ctx = egui::Context::default();
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.visuals_mut().window_fill = egui::Color32::WHITE;
+        ui.visuals_mut().warn_fg_color = egui::Color32::YELLOW;
+        notice(ui, ButtonTone::Warning, "Warning");
+    });
+    let expected_fill = egui::Color32::WHITE.lerp_to_gamma(egui::Color32::YELLOW, 0.11);
+    let frame = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == expected_fill => Some(rect),
+            _ => None,
+        })
+        .unwrap();
+    assert!(theme::contrast(frame.stroke.color, frame.fill) >= theme::UI_CONTRAST);
+    output.drop_without_applying_deltas();
 }
 
 /// A themed single-line text field for forms and in-place editors: a shorthand for

@@ -31,7 +31,7 @@ impl Marker {
         let theme = crate::ControlColors::of(ui);
         let color = crate::theme::ensure_contrast(
             theme.primary,
-            theme.background(crate::Surface::Card),
+            crate::theme::surrounding_fill(ui),
             crate::theme::UI_CONTRAST,
         );
         let stroke = Stroke::new(2.0, color);
@@ -215,6 +215,33 @@ pub fn edge_scroll(ui: &Ui, viewport: Rect, pointer: Pos2, vertical: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yellow_insertion_marker_is_contrasted_against_the_visible_frame() {
+        let ctx = egui::Context::default();
+        let background = Color32::WHITE;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut colors = crate::ControlColors::of(ui);
+            colors.primary = Color32::YELLOW;
+            crate::ControlColors::set(&ctx, Some(colors));
+            egui::Frame::new().fill(background).show(ui, |ui| {
+                let rect = Rect::from_min_max(egui::pos2(15.0, 15.0), egui::pos2(120.0, 15.0));
+                Marker::Line.paint(ui, Id::unique("contrast-marker"), ui.clip_rect(), rect);
+            });
+        });
+        let ink = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { stroke, .. } if stroke.width == 2.0 => {
+                    Some(stroke.color)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(crate::theme::contrast(ink, background) >= crate::theme::UI_CONTRAST);
+        output.drop_without_applying_deltas();
+    }
 
     #[test]
     fn insertion_uses_visual_order_and_respects_direction() {
