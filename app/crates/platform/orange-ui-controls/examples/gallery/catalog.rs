@@ -139,6 +139,8 @@ pub struct Fixture {
     revealed: bool,
     activated: bool,
     modal: bool,
+    sync: [bool; 2],
+    sync_draft: [bool; 2],
     extra_item: bool,
     continuous: f32,
     guided: f32,
@@ -158,6 +160,10 @@ pub struct Fixture {
     text: String,
     email: String,
     stepper: f64,
+    port: Option<u16>,
+    gain: Option<f32>,
+    sample_rate: Option<u32>,
+    slug: String,
     recorder: orange_ui_controls::shortcut::Recorder,
     shortcut: Option<egui::KeyboardShortcut>,
     track_showcase: [f32; 3],
@@ -183,6 +189,8 @@ impl Fixture {
             phase: 350.0,
             dot_knob: 58.0,
             stepper: 12.0,
+            port: Some(8080),
+            sample_rate: Some(48_000),
             track_showcase: [-0.32, 0.82, 0.54],
             hold: 150.0,
             styled: [50, 25, 75, 50, 75, 25],
@@ -311,6 +319,16 @@ fn render(
                 step_labels: ["Decrease count", "Increase count"],
             }
             .show(ui, &mut fixture.stepper);
+            numeric_examples(ui, fixture, id);
+            let label = ui.label("Studio handle");
+            TextField {
+                placeholder: "project-name",
+                leading: Some("@".into()),
+                clear_label: Some("Clear studio handle"),
+                ..Default::default()
+            }
+            .show(ui, id.with("slug"), &mut fixture.slug)
+            .labelled_by(label.id);
             fixture.recorder.show(
                 ui,
                 &mut fixture.shortcut,
@@ -615,8 +633,11 @@ fn render(
             trigger
         }
         Widget::Modal => {
-            let response = super::action(ui, "Open modal");
-            fixture.modal |= response.clicked();
+            let response = super::action(ui, "Sync settings");
+            if response.clicked() {
+                fixture.sync_draft = fixture.sync;
+                fixture.modal = true;
+            }
             if fixture.modal {
                 let modal = orange_ui_controls::patterns::dialog(
                     ui.ctx(),
@@ -624,22 +645,103 @@ fn render(
                     tokens,
                     orange_ui_controls::patterns::DialogOptions {
                         close_label: Some("Close dialog"),
+                        size: orange_ui_controls::patterns::DialogSize::Compact,
                         ..orange_ui_controls::patterns::DialogOptions::new("Sync settings")
                     },
                     |ui| {
-                        ui.label("Changes sync when connected.");
+                        super::check(ui, &mut fixture.sync_draft[0], "Sync session edits");
+                        ui.add_enabled_ui(fixture.sync_draft[0], |ui| {
+                            super::check(ui, &mut fixture.sync_draft[1], "Include audio previews");
+                        });
+                        fixture.sync_draft != fixture.sync
                     },
-                    |ui, _| super::dialog_action(ui, "Done").clicked(),
+                    |ui, dirty| {
+                        let (cancel, apply) = orange_ui_controls::confirm_cancel(
+                            ui,
+                            Surface::Dialog,
+                            "Apply",
+                            "Cancel",
+                            ButtonTone::Primary,
+                            *dirty,
+                        );
+                        (cancel.clicked(), apply.clicked())
+                    },
                 );
-                if modal.action || modal.close.is_some() {
+                let (cancel, apply) = modal.action;
+                if apply {
+                    fixture.sync = fixture.sync_draft;
+                }
+                if apply || cancel || modal.close.is_some() {
                     fixture.modal = false;
                     response.request_focus();
                 }
             }
+            ui.weak(if fixture.sync[0] {
+                "Session sync enabled"
+            } else {
+                "Session sync disabled"
+            });
             response
         }
     };
     Some(response)
+}
+
+fn numeric_examples(ui: &mut Ui, fixture: &mut Fixture, id: Id) {
+    use orange_ui_controls::fields::{NumericError, NumericField};
+    let message = |error| match error {
+        NumericError::Required => "Enter a value.",
+        NumericError::InvalidNumber => "Enter a valid number.",
+        NumericError::BelowMinimum => "The value is below the minimum.",
+        NumericError::AboveMaximum => "The value exceeds the maximum.",
+        NumericError::NotAllowed => "Choose 44100, 48000, or 96000.",
+        NumericError::VerificationFailed => "Use a port from 1024 through 65535.",
+    };
+    let label = ui.label("Port · 1024–65535");
+    NumericField {
+        label: "Port",
+        placeholder: "8080",
+        required: true,
+        range: 0..=u16::MAX,
+        allowed: None,
+    }
+    .show(
+        ui,
+        id.with("port"),
+        &mut fixture.port,
+        |port| *port >= 1024,
+        message,
+    )
+    .response
+    .labelled_by(label.id);
+    let label = ui.label("Gain · −24 to +12 dB");
+    NumericField {
+        label: "Gain",
+        placeholder: "Optional",
+        required: false,
+        range: -24.0..=12.0,
+        allowed: None,
+    }
+    .show(ui, id.with("gain"), &mut fixture.gain, |_| true, message)
+    .response
+    .labelled_by(label.id);
+    let label = ui.label("Sample rate · 44100, 48000, or 96000 Hz");
+    NumericField {
+        label: "Sample rate",
+        placeholder: "48000",
+        required: true,
+        range: 44_100..=96_000,
+        allowed: Some(&[44_100, 48_000, 96_000]),
+    }
+    .show(
+        ui,
+        id.with("sample-rate"),
+        &mut fixture.sample_rate,
+        |_| true,
+        message,
+    )
+    .response
+    .labelled_by(label.id);
 }
 
 fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
@@ -918,8 +1020,9 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
         );
     });
     ui.add_space(ui.spacing().item_spacing.y);
-    // The same stepped slider in each notch and thumb style.
-    for (index, (name, notch, placement, thumb)) in [
+    ui.separator();
+    ui.strong("Slider notches");
+    let styles = [
         (
             "Pills on rail",
             NotchStyle::Pill,
@@ -956,10 +1059,9 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
             NotchPlacement::Below,
             ThumbStyle::Capsule,
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    super::card_grid(ui, styles.len(), 180.0, 2, |ui, index| {
+        let (name, notch, placement, thumb) = styles[index];
         let label = ui.label(name);
         SliderStyle::scope(ui, SliderStyle { notch, thumb }, |ui| {
             placement.scope(ui, |ui| {
@@ -974,7 +1076,9 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
                 .labelled_by(label.id)
             })
         });
-    }
+    });
+    ui.separator();
+    ui.strong("Slider tracks");
     for (index, (label, track, range)) in [
         (
             "Bipolar",

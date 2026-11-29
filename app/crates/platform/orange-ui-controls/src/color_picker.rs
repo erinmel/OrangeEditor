@@ -483,7 +483,7 @@ fn picker_body(
         let alpha = show_alpha.then(|| target(ui, vec2(track, diameter), labels.channels[3]));
         let field = area.rect;
         let triangle = match config.shape {
-            PickerShape::Wheel => Some(SvTriangle::wheel(field, draft.hsv.h)),
+            PickerShape::Wheel => Some(SvTriangle::wheel(field)),
             PickerShape::Triangle => Some(SvTriangle::standalone(field)),
             PickerShape::Square => None,
         };
@@ -549,12 +549,10 @@ fn picker_body(
             draft.color[3] = linear_u8_from_linear_f32(1.0 - at.y);
         }
         let hsv = draft.hsv;
-        let marker = if wheel {
-            let triangle = SvTriangle::wheel(field, hsv.h);
+        if wheel {
             hue_ring(ui, field, hsv.h);
-            triangle.paint(ui, hsv.h);
-            triangle.marker(hsv)
-        } else if let Some(triangle) = triangle {
+        }
+        let marker = if let Some(triangle) = triangle {
             triangle.paint(ui, hsv.h);
             triangle.marker(hsv)
         } else {
@@ -1121,31 +1119,39 @@ enum HsvDrag {
 }
 
 const WHEEL_INNER: f32 = 0.80;
+const WHEEL_SEGMENTS: u16 = 180;
 
 fn hue_direction(hue: f32) -> Vec2 {
     Vec2::angled(-hue * std::f32::consts::TAU)
 }
 
 fn hue_ring(ui: &Ui, rect: Rect, hue: f32) {
-    const SEGMENTS: u16 = 96;
     let mut mesh = Mesh::default();
     let center = rect.center();
     let radius = rect.width() * 0.5;
-    for index in 0..=SEGMENTS {
-        let hue = f32::from(index) / f32::from(SEGMENTS);
-        let delta = hue_direction(hue) * radius;
+    let fringe = 0.5 / ui.ctx().pixels_per_point();
+    for index in 0..=WHEEL_SEGMENTS {
+        let hue = f32::from(index) / f32::from(WHEEL_SEGMENTS);
+        let direction = hue_direction(hue);
         let color = picker_color(hue, 1.0, 1.0);
-        for pos in [center + delta, center + delta * WHEEL_INNER] {
+        for (distance, color) in [
+            (radius + fringe, Color32::TRANSPARENT),
+            (radius - fringe, color),
+            (radius * WHEEL_INNER + fringe, color),
+            (radius * WHEEL_INNER - fringe, Color32::TRANSPARENT),
+        ] {
             mesh.vertices.push(Vertex {
-                pos,
+                pos: center + direction * distance,
                 uv: WHITE_UV,
                 color,
             });
         }
         if index > 0 {
-            let first = u32::from(index - 1) * 2;
-            mesh.add_triangle(first, first + 1, first + 2);
-            mesh.add_triangle(first + 1, first + 3, first + 2);
+            for band in 0..3 {
+                let first = u32::from(index - 1) * 4 + band;
+                mesh.add_triangle(first, first + 1, first + 4);
+                mesh.add_triangle(first + 1, first + 5, first + 4);
+            }
         }
     }
     ui.painter().add(mesh);
@@ -1180,13 +1186,13 @@ impl SvTriangle {
         }
     }
 
-    fn wheel(rect: Rect, hue: f32) -> Self {
+    fn wheel(rect: Rect) -> Self {
         let radius = (rect.width() * 0.5 * WHEEL_INNER - 6.0).max(1.0);
-        let corner = |angle| rect.center() + hue_direction(hue + angle) * radius;
+        let corner = |angle| rect.center() + hue_direction(angle) * radius;
         Self {
-            hue: corner(0.0),
-            white: corner(1.0 / 3.0),
-            black: corner(2.0 / 3.0),
+            hue: corner(1.0 / 12.0),
+            white: corner(5.0 / 12.0),
+            black: corner(3.0 / 4.0),
         }
     }
 
@@ -1250,6 +1256,20 @@ impl SvTriangle {
             });
         }
         mesh.add_triangle(0, 1, 2);
+        let center = self.white + ((self.hue - self.white) + (self.black - self.white)) / 3.0;
+        let fringe = 2.0 / ui.ctx().pixels_per_point();
+        for pos in [self.white, self.hue, self.black] {
+            mesh.vertices.push(Vertex {
+                pos: pos + (pos - center).normalized() * fringe,
+                uv: WHITE_UV,
+                color: Color32::TRANSPARENT,
+            });
+        }
+        for first in 0..3 {
+            let next = (first + 1) % 3;
+            mesh.add_triangle(first, next, first + 3);
+            mesh.add_triangle(next, next + 3, first + 3);
+        }
         ui.painter().add(mesh);
     }
 }
@@ -1677,12 +1697,16 @@ mod tests {
         let ring = shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Mesh(mesh) if mesh.vertices.len() == 194 => Some(mesh),
+                egui::Shape::Mesh(mesh)
+                    if mesh.vertices.len() == (usize::from(WHEEL_SEGMENTS) + 1) * 4 =>
+                {
+                    Some(mesh)
+                }
                 _ => None,
             })
             .unwrap();
         let right = ring.vertices[0].pos;
-        let left = ring.vertices[96].pos;
+        let left = ring.vertices[usize::from(WHEEL_SEGMENTS) * 2].pos;
         let center = left + (right - left) * 0.5;
         let radius = center.distance(right);
         let button = |pos, pressed| egui::Event::PointerButton {
@@ -1694,7 +1718,21 @@ mod tests {
         let start = center + hue_direction(0.0) * radius * 0.9;
         let end = center + hue_direction(1.0 / 3.0) * radius * 0.35;
         frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
-        frame(vec![egui::Event::PointerMoved(end)]);
+        let triangle = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Mesh(mesh) if mesh.vertices.len() == 6 => Some([
+                        mesh.vertices[0].pos,
+                        mesh.vertices[1].pos,
+                        mesh.vertices[2].pos,
+                    ]),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let changed = frame(vec![egui::Event::PointerMoved(end)]);
+        assert_eq!(triangle(&shapes), triangle(&changed));
         frame(vec![button(end, false)]);
         assert_eq!(color.get(), [0, 255, 0, 255]);
 
@@ -1852,7 +1890,7 @@ mod tests {
 fn hsv_triangle_markers_round_trip_and_drags_project_to_edges() {
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(180.0));
     for hue in [0.0, 0.25, 0.72] {
-        for triangle in [SvTriangle::standalone(rect), SvTriangle::wheel(rect, hue)] {
+        for triangle in [SvTriangle::standalone(rect), SvTriangle::wheel(rect)] {
             let original = Hsv {
                 h: hue,
                 s: 0.62,

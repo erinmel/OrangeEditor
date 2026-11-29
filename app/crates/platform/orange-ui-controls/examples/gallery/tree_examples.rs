@@ -12,6 +12,7 @@ struct State {
     drag: Option<&'static str>,
     message: String,
     selected: Option<usize>,
+    selected_track: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,18 +72,35 @@ pub(super) fn show(
                     .zip(["Ready", "Recording", "Draft"])
                     .map(|(name, status)| TreeNode::leaf(name, name).columns(vec![status])),
             );
-            let events = TreeView {
+            let tree = TreeView {
                 column_headers: &["Status"],
                 draggable: true,
                 ..view
             }
-            .show(ui, &nodes, None, "", &Default::default())
-            .events;
+            .show(ui, &nodes, state.selected_track, "", &Default::default());
+            if let Some(track) = tree.activated {
+                state.selected_track = Some(track);
+            }
+            if let Some(track) = state.selected_track {
+                let group = if track == TASKS[2] { "Music" } else { "Voice" };
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Session");
+                    ui.weak("›");
+                    ui.weak(group);
+                    ui.weak("›");
+                    ui.label(track);
+                });
+            }
             let (drop, _) = ui.allocate_exact_size(
                 egui::vec2(ui.available_width(), tokens.density.row_height()),
                 egui::Sense::hover(),
             );
-            let drop_active = state.drag.is_some() && ui.rect_contains_pointer(drop);
+            let drop_active = (state.drag.is_some()
+                || tree
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, TreeEvent::DragStarted(_))))
+                && ui.rect_contains_pointer(drop);
             ui.painter().rect_stroke(
                 drop.shrink(1.0),
                 4,
@@ -100,7 +118,7 @@ pub(super) fn show(
                 egui::TextStyle::Body.resolve(ui.style()),
                 tokens.theme.text_muted,
             );
-            for event in events {
+            for event in tree.events {
                 match event {
                     TreeEvent::DragStarted(name) => state.drag = Some(name),
                     TreeEvent::DragReleased(name, position) => {

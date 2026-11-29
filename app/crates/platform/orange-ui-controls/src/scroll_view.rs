@@ -1,5 +1,5 @@
 //! Theme-aware scroll areas with fixed gutters or floating thumbs.
-use egui::{ScrollArea, Ui};
+use egui::{Id, PointerButton, Pos2, Rect, ScrollArea, Ui, Vec2, scroll_area::ScrollAreaOutput};
 
 use crate::{SurfaceLayer, UiTokens};
 
@@ -17,13 +17,17 @@ pub enum ThumbShape {
     Square,
     ThinLine,
     GripPattern,
+    /// A wide, rounded handle for a larger pointer target.
+    WidePill,
 }
 
 impl ThumbShape {
     fn corner_radius(self, ui: &Ui, tokens: UiTokens) -> u8 {
         match self {
             Self::Square | Self::ThinLine => 0,
-            Self::RoundedPill | Self::GripPattern => tokens.scrollbar_thumb_radius(ui.ctx()),
+            Self::RoundedPill | Self::GripPattern | Self::WidePill => {
+                tokens.scrollbar_thumb_radius(ui.ctx())
+            }
         }
     }
 }
@@ -35,6 +39,49 @@ pub enum RailStyle {
     SubtleTonal,
     BorderedTrack,
     TickMarks,
+    RecessedTrack,
+    AccentTrack,
+}
+
+impl RailStyle {
+    fn fill(self, tokens: UiTokens) -> egui::Color32 {
+        let theme = tokens.theme;
+        match self {
+            Self::Hidden => egui::Color32::TRANSPARENT,
+            Self::SubtleTonal => theme.layer(SurfaceLayer::Control),
+            Self::BorderedTrack => theme.layer(SurfaceLayer::Panel),
+            Self::TickMarks | Self::RecessedTrack => theme.bg_input(),
+            Self::AccentTrack => theme.bg_input().lerp_to_gamma(theme.primary, 0.23),
+        }
+    }
+}
+
+/// When the scrollbar is painted. Its position is controlled by [`Layout`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Visibility {
+    /// Permanent for a reserved gutter, revealed on hover for an overlay.
+    #[default]
+    Default,
+    Always,
+    /// Reveals while hovering the view or scrolling, then fades.
+    OnHover,
+    /// Reveals during scrolling or when the pointer approaches a bar.
+    OnScroll,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollViewOptions {
+    pub visibility: Visibility,
+    pub middle_autoscroll: bool,
+}
+
+impl Default for ScrollViewOptions {
+    fn default() -> Self {
+        Self {
+            visibility: Visibility::Default,
+            middle_autoscroll: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -53,70 +100,378 @@ impl ScrollView {
         area: ScrollArea,
         content: impl FnOnce(&mut Ui) -> R,
     ) -> egui::scroll_area::ScrollAreaOutput<R> {
+        self.show_with_options(ui, tokens, area, ScrollViewOptions::default(), content)
+    }
+
+    /// Lets hosts reserve middle click for their own interactions when needed.
+    pub fn show_with_middle_pan<R>(
+        self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        area: ScrollArea,
+        middle_pan: bool,
+        content: impl FnOnce(&mut Ui) -> R,
+    ) -> egui::scroll_area::ScrollAreaOutput<R> {
+        self.show_with_options(
+            ui,
+            tokens,
+            area,
+            ScrollViewOptions {
+                middle_autoscroll: middle_pan,
+                ..Default::default()
+            },
+            content,
+        )
+    }
+
+    pub fn show_with_options<R>(
+        self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        area: ScrollArea,
+        options: ScrollViewOptions,
+        content: impl FnOnce(&mut Ui) -> R,
+    ) -> ScrollAreaOutput<R> {
         ui.scope(|ui| {
+            let id = ui.scope_id();
+            let metrics_id = id.with("scroll-metrics");
+            let previous = ui.data(|data| data.get_temp::<Metrics>(metrics_id));
+            let session = update_autoscroll(ui, id, options.middle_autoscroll);
+            let delta = session
+                .zip(previous)
+                .map_or(Vec2::ZERO, |(session, previous)| {
+                    session.delta(ui, previous)
+                });
             let original = ui.style().clone();
-            let theme = tokens.theme;
-            let overlay = self.layout == Layout::Overlay;
-            let radius = self.thumb.corner_radius(ui, tokens);
-            let scroll = &mut ui.spacing_mut().scroll;
-            let width = if self.thumb == ThumbShape::ThinLine {
-                3.0
-            } else {
-                tokens.density.spacing().sm + 1.0
-            };
-            *scroll = if overlay {
-                egui::style::ScrollStyle::floating()
-            } else {
-                egui::style::ScrollStyle::solid()
-            };
-            scroll.bar_width = width;
-            scroll.floating_width = if self.thumb == ThumbShape::ThinLine {
-                2.0
-            } else {
-                width * 0.7
-            };
-            scroll.bar_inner_margin = tokens.density.spacing().xs;
-            scroll.foreground_color = true;
-            if theme.border_policy == crate::BorderPolicy::HighContrast {
-                scroll.dormant_handle_opacity = 1.0;
-                scroll.active_handle_opacity = 1.0;
-                scroll.interact_handle_opacity = 1.0;
-            }
-            let rail = match self.rail {
-                RailStyle::Hidden => egui::Color32::TRANSPARENT,
-                RailStyle::SubtleTonal => theme.layer(SurfaceLayer::Control),
-                RailStyle::BorderedTrack | RailStyle::TickMarks => theme.layer(SurfaceLayer::Panel),
-            };
-            let rails = self.rail != RailStyle::Hidden;
-            scroll.dormant_background_opacity = f32::from(rails) * 0.35;
-            scroll.active_background_opacity = f32::from(rails) * 0.75;
-            scroll.interact_background_opacity = f32::from(rails);
-            ui.visuals_mut().extreme_bg_color = rail;
-            let widgets = &mut ui.visuals_mut().widgets;
-            for state in [
-                &mut widgets.inactive,
-                &mut widgets.hovered,
-                &mut widgets.active,
-            ] {
-                state.corner_radius = radius.into();
-                state.fg_stroke.color = theme.text_muted;
-                state.bg_stroke = if self.rail == RailStyle::BorderedTrack {
-                    theme.control_border()
-                } else {
-                    egui::Stroke::NONE
-                };
-            }
-            let area = if overlay {
-                area
-            } else {
+            self.style(ui, tokens, options.visibility, previous, session.is_some());
+            let reserved = self.layout == Layout::ReservedGutter;
+            let area = if reserved {
                 area.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            } else {
+                area
             };
-            area.show(ui, |ui| {
+            let area = if session.is_some() {
+                area.animated(false)
+            } else {
+                area
+            };
+            let output = area.show(ui, |ui| {
                 ui.set_style(original);
-                content(ui)
-            })
+                let result = content(ui);
+                if delta != Vec2::ZERO {
+                    ui.scroll_with_delta_animation(-delta, egui::style::ScrollAnimation::none());
+                }
+                result
+            });
+            let metrics = Metrics::update(ui, &output, previous);
+            ui.data_mut(|data| data.insert_temp(metrics_id, metrics));
+            if options.middle_autoscroll && ui.is_enabled() && !ui.is_sizing_pass() {
+                start_autoscroll(ui, id, tokens, metrics);
+            }
+            if let Some(session) = session {
+                session.paint(ui, tokens, metrics.maximum);
+            }
+            output
         })
         .inner
+    }
+
+    fn style(
+        self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        visibility: Visibility,
+        previous: Option<Metrics>,
+        autoscrolling: bool,
+    ) {
+        let overlay = self.layout == Layout::Overlay;
+        let visibility = match visibility {
+            Visibility::Default if overlay => Visibility::OnHover,
+            Visibility::Default => Visibility::Always,
+            explicit => explicit,
+        };
+        let width = match self.thumb {
+            ThumbShape::ThinLine => 5.0,
+            ThumbShape::WidePill => 14.0,
+            _ => (tokens.density.spacing().sm + 2.0).max(9.0),
+        };
+        let margin = tokens.density.spacing().xs;
+        let radius = self.thumb.corner_radius(ui, tokens);
+        let theme = tokens.theme;
+        let contrast = theme.border_policy == crate::BorderPolicy::HighContrast;
+        let motion = crate::AnimationConfig::from_ui(ui);
+        let hover = previous.is_some_and(|m| ui.rect_contains_pointer(m.outer));
+        let edge = previous.is_some_and(|m| m.bar_target(ui, width + margin, hover));
+        let busy = previous.is_some_and(|m| m.recently_scrolled(ui));
+        let target = match visibility {
+            Visibility::Always => 1.0,
+            Visibility::OnHover if hover => 1.0,
+            _ if edge || busy || autoscrolling => 1.0,
+            _ => 0.0,
+        };
+        let key = ui.scope_id().with("rail-reveal");
+        let opacity = motion.animate(ui, key, target, crate::Motion::Overlay);
+        let floating_width = if crate::AnimationConfig::is_disabled(ui) {
+            width
+        } else {
+            let expand =
+                motion.animate(ui, key.with("width"), f32::from(edge), crate::Motion::Micro);
+            egui::lerp((width * 0.62)..=width, expand).max(4.0)
+        };
+        // Floating bars can allocate a fixed gutter independently of their painted width.
+        let scroll = &mut ui.spacing_mut().scroll;
+        let kinetic = scroll.kinetic;
+        *scroll = egui::style::ScrollStyle::floating();
+        scroll.kinetic = kinetic;
+        scroll.bar_width = width;
+        scroll.floating_width = floating_width;
+        scroll.handle_min_length = if overlay { 40.0 } else { 28.0 };
+        scroll.bar_inner_margin = margin;
+        scroll.floating_allocated_width = if overlay { 0.0 } else { width + margin };
+        scroll.dormant_background_opacity = 0.8;
+        scroll.active_background_opacity = 0.8;
+        scroll.interact_background_opacity = 1.0;
+        scroll.dormant_handle_opacity = 1.0;
+        scroll.active_handle_opacity = 1.0;
+        scroll.interact_handle_opacity = 1.0;
+        ui.visuals_mut().extreme_bg_color = self.rail.fill(tokens).gamma_multiply(opacity);
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (state, color) in [
+            (&mut widgets.inactive, theme.text_muted),
+            (&mut widgets.hovered, theme.primary),
+            (&mut widgets.active, theme.primary),
+        ] {
+            state.corner_radius = radius.into();
+            state.fg_stroke.color = color.gamma_multiply(if contrast { 1.0 } else { opacity });
+        }
+    }
+}
+
+const SCROLL_REVEAL_SECONDS: f64 = 0.70;
+const DEAD_ZONE: f32 = 10.0;
+
+#[derive(Clone, Copy)]
+struct Metrics {
+    inner: Rect,
+    outer: Rect,
+    offset: Vec2,
+    maximum: Vec2,
+    reveal_until: f64,
+}
+
+impl Metrics {
+    fn update(ui: &Ui, output: &ScrollAreaOutput<impl Sized>, previous: Option<Self>) -> Self {
+        let offset = output.state.clamped_offset();
+        let now = ui.input(|input| input.time);
+        let previous_until = previous.map_or(0.0, |m| m.reveal_until);
+        let reveal_until = if previous.is_some_and(|m| m.offset != offset) {
+            ui.request_repaint();
+            now + SCROLL_REVEAL_SECONDS
+        } else {
+            previous_until
+        };
+        Self {
+            inner: output.inner_rect,
+            outer: ui.min_rect(),
+            offset,
+            maximum: (output.content_size - output.inner_rect.size()).max(Vec2::ZERO),
+            reveal_until,
+        }
+    }
+
+    fn bar_target(self, ui: &Ui, width: f32, hover: bool) -> bool {
+        let on_bar = |pos: Pos2| {
+            self.outer.contains(pos)
+                && ((self.maximum.y > 0.0 && pos.x >= self.outer.right() - width)
+                    || (self.maximum.x > 0.0 && pos.y >= self.outer.bottom() - width))
+        };
+        ui.input(|input| {
+            (hover && input.pointer.hover_pos().is_some_and(on_bar))
+                || (input.pointer.primary_down()
+                    && input.pointer.press_origin().is_some_and(on_bar))
+        })
+    }
+
+    fn recently_scrolled(self, ui: &Ui) -> bool {
+        let remaining = self.reveal_until - ui.input(|input| input.time);
+        if remaining > 0.0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        }
+        remaining > 0.0
+            || (ui.rect_contains_pointer(self.outer)
+                && ui.input(|input| input.smooth_scroll_delta() != Vec2::ZERO))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Autoscroll {
+    owner: Id,
+    anchor: Pos2,
+    seen: u64,
+    pressed_at: f64,
+    held_gesture: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+struct AutoscrollState {
+    session: Option<Autoscroll>,
+    middle_press: Option<u64>,
+}
+
+fn autoscroll_key(ui: &Ui) -> Id {
+    Id::unique(("orange-autoscroll", ui.ctx().viewport_id()))
+}
+
+fn update_autoscroll(ui: &Ui, owner: Id, enabled: bool) -> Option<Autoscroll> {
+    let key = autoscroll_key(ui);
+    let frame = ui.ctx().cumulative_frame_nr();
+    let (pointer, pressed, middle, released, time, cancel) = ui.input(|input| {
+        (
+            input.pointer.latest_pos(),
+            input.pointer.any_pressed(),
+            input.pointer.button_pressed(PointerButton::Middle),
+            input.pointer.button_released(PointerButton::Middle),
+            input.time,
+            !input.focused
+                || input.raw.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::MouseWheel { .. }
+                            | egui::Event::Key {
+                                key: egui::Key::Escape,
+                                pressed: true,
+                                ..
+                            }
+                    )
+                }),
+        )
+    });
+    ui.data_mut(|data| {
+        let state = data.get_temp_mut_or_default::<AutoscrollState>(key);
+        let mut session = state.session?;
+        let new_click = pressed && !(middle && state.middle_press == Some(frame));
+        if cancel || new_click || session.seen.saturating_add(1) < frame {
+            state.session = None;
+            if middle {
+                state.middle_press = Some(frame);
+            }
+            return None;
+        }
+        if session.owner != owner {
+            return None;
+        }
+        if !enabled || !ui.is_enabled() {
+            state.session = None;
+            return None;
+        }
+        if state.middle_press == Some(frame) {
+            return Some(session);
+        }
+        let moved = pointer.is_some_and(|pos| (pos - session.anchor).abs().max_elem() > DEAD_ZONE);
+        if released && (session.held_gesture || moved || time - session.pressed_at > 0.25) {
+            state.session = None;
+            return None;
+        }
+        if !released {
+            // After the first release the gesture remains latched until explicitly cancelled.
+            session.held_gesture |= moved;
+        }
+        session.seen = frame;
+        state.session = Some(session);
+        Some(session)
+    })
+}
+
+fn start_autoscroll(ui: &Ui, owner: Id, tokens: UiTokens, metrics: Metrics) {
+    if metrics.maximum == Vec2::ZERO || !ui.rect_contains_pointer(metrics.inner) {
+        return;
+    }
+    let Some((anchor, time)) = ui.input(|input| {
+        input.focused.then_some(())?;
+        input.raw.events.iter().find_map(|event| match event {
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Middle,
+                pressed: true,
+                ..
+            } => Some((*pos, input.time)),
+            _ => None,
+        })
+    }) else {
+        return;
+    };
+    let key = autoscroll_key(ui);
+    let frame = ui.ctx().cumulative_frame_nr();
+    let session = ui.data_mut(|data| {
+        let state = data.get_temp_mut_or_default::<AutoscrollState>(key);
+        if state.middle_press == Some(frame) || state.session.is_some() {
+            return None;
+        }
+        let session = Autoscroll {
+            owner,
+            anchor,
+            seen: frame,
+            pressed_at: time,
+            held_gesture: false,
+        };
+        state.middle_press = Some(frame);
+        state.session = Some(session);
+        Some(session)
+    });
+    if let Some(session) = session {
+        session.paint(ui, tokens, metrics.maximum);
+        ui.request_repaint();
+    }
+}
+
+impl Autoscroll {
+    fn delta(self, ui: &Ui, metrics: Metrics) -> Vec2 {
+        let (displacement, dt) = ui.input(|input| {
+            (
+                input
+                    .pointer
+                    .latest_pos()
+                    .map_or(Vec2::ZERO, |at| at - self.anchor),
+                input.stable_dt.clamp(0.0, 0.05),
+            )
+        });
+        let speed = |distance: f32| {
+            let travel = (distance.abs() - DEAD_ZONE).max(0.0);
+            distance.signum() * (travel * (3.0 + travel * 0.07)).min(1800.0)
+        };
+        let step = Vec2::new(speed(displacement.x), speed(displacement.y)) * dt;
+        let target = (metrics.offset + step).clamp(Vec2::ZERO, metrics.maximum);
+        target - metrics.offset
+    }
+
+    fn paint(self, ui: &Ui, tokens: UiTokens, maximum: Vec2) {
+        let theme = tokens.theme;
+        ui.ctx().set_cursor_icon(egui::CursorIcon::AllScroll);
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            self.owner.with("autoscroll-anchor"),
+        ));
+        let fill = theme.bg_elevated();
+        painter.circle(self.anchor, 13.0, fill, theme.control_border());
+        let ink = theme.text;
+        painter.circle_filled(self.anchor, 1.6, ink);
+        for (direction, enabled) in [
+            (Vec2::X, maximum.x > 0.0),
+            (-Vec2::X, maximum.x > 0.0),
+            (Vec2::Y, maximum.y > 0.0),
+            (-Vec2::Y, maximum.y > 0.0),
+        ] {
+            if enabled {
+                let tip = self.anchor + direction * 9.0;
+                let side = direction.rot90() * 2.5;
+                let base = tip - direction * 3.0;
+                painter.add(egui::Shape::line(
+                    vec![base + side, tip, base - side],
+                    egui::Stroke::new(1.2, ink),
+                ));
+            }
+        }
     }
 }
 
@@ -180,7 +535,7 @@ impl Scrollbar<'_> {
             )
             .accessible_name(label);
         let track_length = rail.size()[axis];
-        let handle_len = (track_length * visible).max(12.0).min(track_length);
+        let handle_len = (track_length * visible).max(28.0).min(track_length);
         let travel = (track_length - handle_len).max(0.0);
         if travel > 0.0 {
             if let Some(position) = response.interact_pointer_pos() {
@@ -248,7 +603,7 @@ impl Scrollbar<'_> {
             painter.rect(
                 rail,
                 theme.radii().radius_md,
-                theme.bg_input(),
+                self.rail.fill(tokens),
                 if self.rail == RailStyle::BorderedTrack {
                     theme.control_border()
                 } else {
@@ -272,7 +627,7 @@ impl Scrollbar<'_> {
         let mut thumb = rail;
         thumb.min[axis] += *offset * travel;
         thumb.max[axis] = thumb.min[axis] + handle_len;
-        let width = if self.thumb == ThumbShape::GripPattern {
+        let width = if matches!(self.thumb, ThumbShape::GripPattern | ThumbShape::WidePill) {
             (rail.size()[cross] - 4.0).max(0.0)
         } else {
             tokens.density.spacing().sm + 1.0
@@ -361,6 +716,8 @@ fn scrolling_restores_the_content_style_for_every_rail() {
             RailStyle::SubtleTonal,
             RailStyle::BorderedTrack,
             RailStyle::TickMarks,
+            RailStyle::RecessedTrack,
+            RailStyle::AccentTrack,
         ] {
             ScrollView {
                 layout: Layout::ReservedGutter,
@@ -381,4 +738,178 @@ fn scrolling_restores_the_content_style_for_every_rail() {
         }
     })
     .drop_without_applying_deltas();
+}
+
+#[cfg(test)]
+#[test]
+fn middle_click_latches_and_scrolls_continuously_in_both_directions() {
+    let ctx = egui::Context::default();
+    let start = egui::pos2(100.0, 70.0);
+    let near = egui::pos2(135.0, 100.0);
+    let outside = egui::pos2(255.0, 200.0);
+    let mut time = 0.0;
+    let mut frame = |events, enabled| {
+        time += 0.016;
+        let mut offset = Vec2::ZERO;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 250.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                offset = ScrollView::default()
+                    .show_with_middle_pan(
+                        ui,
+                        UiTokens::resolve(ui.ctx()),
+                        ScrollArea::both()
+                            .max_width(220.0)
+                            .max_height(160.0)
+                            .auto_shrink([false; 2]),
+                        enabled,
+                        |ui| {
+                            ui.set_min_size(egui::vec2(600.0, 500.0));
+                        },
+                    )
+                    .state
+                    .clamped_offset();
+            },
+        );
+        let scrolling = output.platform_output.cursor_icon == egui::CursorIcon::AllScroll;
+        output.drop_without_applying_deltas();
+        (offset, scrolling)
+    };
+    frame(vec![], true);
+    assert_eq!(
+        frame(vec![pointer(start, true), pointer(start, false)], true),
+        (Vec2::ZERO, true)
+    );
+    let idle = frame(
+        vec![egui::Event::PointerMoved(start + Vec2::splat(4.0))],
+        true,
+    );
+    assert_eq!(idle, (Vec2::ZERO, true));
+    let near = frame(vec![egui::Event::PointerMoved(near)], true).0;
+    assert!(near.x > 0.0 && near.y > 0.0);
+    let far = frame(vec![egui::Event::PointerMoved(outside)], true).0;
+    assert!(far.x - near.x > near.x && far.y - near.y > near.y);
+    let continued = frame(vec![], true).0;
+    assert!(continued.x > far.x && continued.y > far.y);
+    let reverse = frame(
+        vec![egui::Event::PointerMoved(start - Vec2::splat(55.0))],
+        true,
+    )
+    .0;
+    assert!(reverse.x < continued.x && reverse.y < continued.y);
+    let escape = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    assert_eq!(frame(vec![escape], true), (reverse, false));
+    assert_eq!(frame(vec![], true), (reverse, false));
+
+    assert!(frame(vec![pointer(start, true)], true).1);
+    let moved = frame(vec![egui::Event::PointerMoved(outside)], true).0;
+    assert_eq!(frame(vec![pointer(outside, false)], true), (moved, false));
+
+    assert!(frame(vec![pointer(start, true), pointer(start, false)], true).1);
+    assert!(!frame(vec![pointer(start, true), pointer(start, false)], true).1);
+    assert!(!frame(vec![pointer(start, true), pointer(start, false)], false).1);
+}
+
+#[cfg(test)]
+fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn animated_gutter_fades_without_changing_content_size() {
+    let ctx = egui::Context::default();
+    let frame = |layout, visibility, time, pointer, wheel| {
+        let mut viewport = Vec2::ZERO;
+        let mut rail = egui::Color32::TRANSPARENT;
+        let mut events = vec![egui::Event::PointerMoved(pointer)];
+        if wheel {
+            events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -70.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(340.0, 300.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let tokens = UiTokens::resolve(&ctx);
+                rail = RailStyle::AccentTrack.fill(tokens).gamma_multiply(0.8);
+                viewport = ScrollView {
+                    layout,
+                    rail: RailStyle::AccentTrack,
+                    ..Default::default()
+                }
+                .show_with_options(
+                    ui,
+                    tokens,
+                    ScrollArea::both()
+                        .max_width(240.0)
+                        .max_height(150.0)
+                        .auto_shrink([false; 2]),
+                    ScrollViewOptions {
+                        visibility,
+                        ..Default::default()
+                    },
+                    |ui| ui.set_min_size(egui::vec2(600.0, 500.0)),
+                )
+                .inner_rect
+                .size();
+            },
+        );
+        let visible = output
+            .shapes
+            .iter()
+            .any(|clipped| matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill == rail));
+        output.drop_without_applying_deltas();
+        (viewport, visible)
+    };
+    let gutter = Layout::ReservedGutter;
+    let hover = Visibility::OnHover;
+    let inside = egui::pos2(100.0, 80.0);
+    let outside = egui::pos2(310.0, 240.0);
+    let (fixed, visible) = frame(gutter, hover, 0.0, outside, false);
+    assert!(!visible);
+    frame(gutter, hover, 0.1, inside, false);
+    assert_eq!(frame(gutter, hover, 0.4, inside, false), (fixed, true));
+    frame(gutter, hover, 0.5, outside, false);
+    assert_eq!(frame(gutter, hover, 0.8, outside, false), (fixed, false));
+    let (overlay, _) = frame(Layout::Overlay, hover, 1.0, outside, false);
+    assert!(overlay.x > fixed.x && overlay.y > fixed.y);
+
+    let on_scroll = Visibility::OnScroll;
+    crate::AnimationConfig::set_enabled(&ctx, false);
+    assert_eq!(frame(gutter, on_scroll, 2.0, inside, false), (fixed, false));
+    assert_eq!(frame(gutter, on_scroll, 2.1, inside, true), (fixed, true));
+    assert_eq!(frame(gutter, on_scroll, 2.2, outside, false), (fixed, true));
+    assert_eq!(
+        frame(gutter, on_scroll, 3.2, outside, false),
+        (fixed, false)
+    );
 }

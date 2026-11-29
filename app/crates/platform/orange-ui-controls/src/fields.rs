@@ -53,7 +53,7 @@ impl TextField<'_> {
         let tokens = UiTokens::for_surface(ui, surface);
         let palette = tokens.theme;
         let colors = crate::ControlColors::of(ui);
-        let height = tokens.density.row_height();
+        let height = crate::single_line_height(ui);
         let gap = tokens.density.spacing().sm;
         let available = (ui.clip_rect().right() - ui.next_widget_position().x - 2.0)
             .min(ui.available_width())
@@ -87,9 +87,12 @@ impl TextField<'_> {
         let invalid = matches!(self.validation, Validation::Error(_));
         let frame =
             crate::input_frame(ui, surface, radius).inner_margin(egui::Margin::symmetric(9, 0));
+        let idle_stroke = frame.stroke;
+        let frame = frame.stroke(egui::Stroke::NONE);
         let text_width = (width - frame.total_margin().sum().x - slot_width).max(24.0);
         let body = frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().interact_size.y = height;
             ui.horizontal(|ui| {
                 let icon = |ui: &mut Ui, atom| {
                     ui.add_sized(
@@ -123,17 +126,10 @@ impl TextField<'_> {
                     icon(ui, trail);
                 }
                 if let Some(name) = clear {
-                    let remove = crate::icon_button(ui, icon_width, None, None, |ui, rect, ink| {
-                        for sign in [-1.0, 1.0] {
-                            let half = egui::vec2(3.5, sign * 3.5);
-                            ui.painter().line_segment(
-                                [rect.center() - half, rect.center() + half],
-                                egui::Stroke::new(1.4, ink),
-                            );
-                        }
-                    })
-                    .accessible_name(name)
-                    .on_hover_text(name);
+                    let remove =
+                        crate::icon_button(ui, icon_width, None, None, crate::paint_clear_icon)
+                            .accessible_name(name)
+                            .on_hover_text(name);
                     if remove.clicked() {
                         value.clear();
                         field.mark_changed();
@@ -158,16 +154,29 @@ impl TextField<'_> {
             .inner
         });
         let field = body.inner;
-        let outline = if field.has_focus() {
-            Some(palette.focus_ring)
-        } else if invalid {
-            Some(egui::Stroke::new(1.0, palette.danger))
-        } else {
-            None
-        };
-        if let Some(stroke) = outline {
+        let focused = field.has_focus();
+        let rect = body.response.rect;
+        if focused {
             ui.painter()
-                .rect_stroke(body.response.rect, radius, stroke, egui::StrokeKind::Inside);
+                .rect_stroke(rect, radius, palette.focus_ring, egui::StrokeKind::Inside);
+        }
+        let outline = if invalid {
+            egui::Stroke::new(1.0, palette.danger)
+        } else {
+            idle_stroke
+        };
+        if !outline.is_empty() && (!focused || invalid) {
+            let inset = if focused {
+                palette.focus_ring.width
+            } else {
+                0.0
+            };
+            ui.painter().rect_stroke(
+                rect.shrink(inset),
+                radius,
+                outline,
+                egui::StrokeKind::Inside,
+            );
         }
         let message = match self.validation {
             Validation::Default => None,
@@ -193,6 +202,157 @@ impl TextField<'_> {
             ui.weak(text);
         }
         field
+    }
+}
+
+/// A failed numeric commit. Hosts supply the text for each error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumericError {
+    Required,
+    InvalidNumber,
+    BelowMinimum,
+    AboveMaximum,
+    NotAllowed,
+    VerificationFailed,
+}
+
+/// A typed text input with a draft that survives empty and invalid edits.
+/// Enter and focus loss commit a valid value. Escape discards the draft.
+#[derive(Clone, Debug)]
+pub struct NumericField<'a, T> {
+    pub label: &'a str,
+    pub placeholder: &'a str,
+    pub required: bool,
+    pub range: std::ops::RangeInclusive<T>,
+    /// When supplied, only these values are accepted.
+    pub allowed: Option<&'a [T]>,
+}
+
+#[derive(Debug)]
+pub struct NumericEdit {
+    pub response: Response,
+    pub committed: bool,
+    pub error: Option<NumericError>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct NumericDraft {
+    text: String,
+    error: Option<NumericError>,
+}
+
+impl<T> NumericField<'_, T>
+where
+    T: std::str::FromStr + std::fmt::Display + PartialOrd,
+{
+    /// Parse and check a candidate without modifying the committed value.
+    pub fn validate(
+        &self,
+        text: &str,
+        verify: impl FnOnce(&T) -> bool,
+    ) -> Result<Option<T>, NumericError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return if self.required {
+                Err(NumericError::Required)
+            } else {
+                Ok(None)
+            };
+        }
+        let value = text.parse::<T>().map_err(|_| NumericError::InvalidNumber)?;
+        match (
+            value.partial_cmp(self.range.start()),
+            value.partial_cmp(self.range.end()),
+        ) {
+            (None, _) | (_, None) => return Err(NumericError::InvalidNumber),
+            (Some(std::cmp::Ordering::Less), _) => return Err(NumericError::BelowMinimum),
+            (_, Some(std::cmp::Ordering::Greater)) => return Err(NumericError::AboveMaximum),
+            _ => {}
+        }
+        if self
+            .allowed
+            .is_some_and(|allowed| !allowed.contains(&value))
+        {
+            return Err(NumericError::NotAllowed);
+        }
+        if !verify(&value) {
+            return Err(NumericError::VerificationFailed);
+        }
+        Ok(Some(value))
+    }
+
+    pub fn show<'a>(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        value: &mut Option<T>,
+        verify: impl FnOnce(&T) -> bool,
+        error_text: impl Fn(NumericError) -> &'a str,
+    ) -> NumericEdit {
+        let key = id.with("numeric-draft");
+        let saved = ui.data_mut(|data| data.remove_temp::<NumericDraft>(key));
+        let has_draft = saved.is_some();
+        let mut draft = saved.unwrap_or_else(|| NumericDraft {
+            text: value.as_ref().map_or_else(String::new, ToString::to_string),
+            error: None,
+        });
+        let focused = ui.memory(|memory| memory.has_focus(id));
+        let (enter, escape) = if focused {
+            ui.input_mut(|input| {
+                (
+                    input.key_pressed(egui::Key::Enter),
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+                )
+            })
+        } else {
+            (false, false)
+        };
+        let response = TextField {
+            label: Some(self.label),
+            placeholder: self.placeholder,
+            ..Default::default()
+        }
+        .show(ui, id, &mut draft.text);
+        let mut committed = false;
+        let mut keep = has_draft || response.changed();
+        if response.changed() {
+            draft.error = None;
+        }
+        if escape {
+            response.surrender_focus();
+            keep = false;
+            draft.error = None;
+        } else if enter || (response.lost_focus() && keep) {
+            match self.validate(&draft.text, verify) {
+                Ok(candidate) => {
+                    committed = *value != candidate;
+                    *value = candidate;
+                    keep = false;
+                    draft.error = None;
+                }
+                Err(error) => {
+                    draft.error = Some(error);
+                    keep = true;
+                }
+            }
+        }
+        let error = draft.error;
+        if let Some(error) = error {
+            let message = error_text(error);
+            ui.ctx().accesskit_node_builder(id, |node| {
+                node.set_invalid(egui::accesskit::Invalid::True);
+                node.set_description(message);
+            });
+            crate::notice(ui, crate::ButtonTone::Danger, message);
+        }
+        if keep {
+            ui.data_mut(|data| data.insert_temp(key, draft));
+        }
+        NumericEdit {
+            response,
+            committed,
+            error,
+        }
     }
 }
 
@@ -267,7 +427,8 @@ impl NumberField<'_> {
                     middle,
                     egui::DragValue::new(value)
                         .range(self.range.clone())
-                        .speed(self.step),
+                        .speed(self.step)
+                        .update_while_editing(false),
                 )
                 .accessible_name(self.label);
             })
@@ -357,4 +518,129 @@ pub fn positioned_dropdown(
         })
         .response
         .accessible_name(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_focused_invalid_field_keeps_both_outlines_and_its_height() {
+        let ctx = egui::Context::default();
+        UiTokens::install(
+            &ctx,
+            crate::ThemeMode::HighContrastDark,
+            crate::Density::Comfy,
+        );
+        let tokens = UiTokens::resolve(&ctx);
+        let id = Id::unique("focused-invalid-field");
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            tokens.scope(ui, None, |ui, _| {
+                let size = crate::ControlSize::Compact;
+                size.apply(ui.spacing_mut());
+                let field = TextField {
+                    validation: Validation::Error("Enter a name"),
+                    ..Default::default()
+                }
+                .show(ui, id, &mut String::new());
+                assert!(field.has_focus());
+                assert!((field.rect.height() - size.height()).abs() < 1.0);
+            });
+        });
+        let mut outlines = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) => Some(rect.stroke),
+            _ => None,
+        });
+        assert!(
+            outlines
+                .clone()
+                .any(|stroke| stroke == tokens.theme.focus_ring)
+        );
+        assert!(outlines.any(|stroke| stroke.color == tokens.theme.danger));
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn numeric_validation_reports_each_constraint() {
+        let mut field = NumericField {
+            label: "Gain",
+            placeholder: "",
+            required: true,
+            range: -24.0..=12.0,
+            allowed: Some(&[-6.0, 0.0, 6.0]),
+        };
+        for (text, error) in [
+            ("", NumericError::Required),
+            ("-", NumericError::InvalidNumber),
+            ("NaN", NumericError::InvalidNumber),
+            ("-25", NumericError::BelowMinimum),
+            ("13", NumericError::AboveMaximum),
+            ("1", NumericError::NotAllowed),
+            ("6", NumericError::VerificationFailed),
+        ] {
+            assert_eq!(field.validate(text, |value| *value <= 0.0), Err(error));
+        }
+        assert_eq!(field.validate("-6", |_| true), Ok(Some(-6.0)));
+        field.required = false;
+        assert_eq!(field.validate("  ", |_| true), Ok(None));
+    }
+
+    #[test]
+    fn required_number_stays_empty_until_replaced_and_committed() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("numeric-edit-test");
+        let field = NumericField {
+            label: "Count",
+            placeholder: "",
+            required: true,
+            range: 1..=100,
+            allowed: None,
+        };
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut value = Some(42);
+        let mut frame = |events| {
+            let mut outcome = None;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let edit = field.show(ui, id, &mut value, |_| true, |_| "Invalid number");
+                    let draft =
+                        ui.data(|data| data.get_temp::<NumericDraft>(id.with("numeric-draft")));
+                    outcome = Some((value, draft.map(|draft| draft.text), edit.error));
+                },
+            )
+            .drop_without_applying_deltas();
+            outcome.unwrap()
+        };
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        frame(vec![]);
+        let select_all = key(egui::Key::A, egui::Modifiers::COMMAND);
+        let backspace = key(egui::Key::Backspace, egui::Modifiers::NONE);
+        assert_eq!(
+            frame(vec![select_all, backspace]),
+            (Some(42), Some(String::new()), None)
+        );
+        assert_eq!(frame(vec![]), (Some(42), Some(String::new()), None));
+        assert_eq!(
+            frame(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]),
+            (Some(42), Some(String::new()), Some(NumericError::Required))
+        );
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        let text = egui::Event::Text("17".into());
+        assert_eq!(frame(vec![text]), (Some(42), Some("17".into()), None));
+        assert_eq!(
+            frame(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]),
+            (Some(17), None, None)
+        );
+    }
 }

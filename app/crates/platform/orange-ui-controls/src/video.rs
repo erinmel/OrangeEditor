@@ -92,7 +92,11 @@ impl VideoPlayer {
         } else {
             0.0
         };
-        let position = self.position.clamp(0.0, duration);
+        let position = if self.position.is_finite() {
+            self.position.clamp(0.0, duration)
+        } else {
+            0.0
+        };
         let width = ui.available_width().max(1.0);
         let size = vec2(width, (width * 9.0 / 16.0).min(max_height.max(1.0)));
         let (viewport, response) = ui.allocate_exact_size(size, Sense::click());
@@ -128,7 +132,7 @@ impl VideoPlayer {
             .unwrap_or(false);
         let idle = now - last;
         let visible = !self.playing || idle < IDLE_SECONDS || bar_focused;
-        if self.playing && visible && !bar_focused {
+        if self.playing && idle < IDLE_SECONDS && !bar_focused {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(
                     IDLE_SECONDS - idle + 0.05,
@@ -172,6 +176,9 @@ impl VideoPlayer {
             );
             bar.set_clip_rect(ui.clip_rect().intersect(viewport));
             bar.set_opacity(opacity);
+            if !visible {
+                bar.disable();
+            }
             bar.painter()
                 .rect_filled(strip, 8, Color32::from_black_alpha(170));
             let ink = Color32::WHITE;
@@ -235,15 +242,17 @@ impl VideoPlayer {
                         event = Some(VideoEvent::Volume(volume));
                     }
                 }
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} / {}",
-                        timestamp(position),
-                        timestamp(duration)
-                    ))
-                    .monospace()
-                    .color(ink),
-                );
+                if strip.width() >= 230.0 {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} / {}",
+                            timestamp(position),
+                            timestamp(duration)
+                        ))
+                        .monospace()
+                        .color(ink),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (glyph, label) = if self.expanded {
                         (MediaGlyph::Expand { expanded: true }, labels.collapse)
@@ -264,8 +273,9 @@ impl VideoPlayer {
                         )
                         .on_hover_text(labels.speed)
                         .accessible_name(labels.speed);
-                    any_focus |= speed.has_focus();
-                    crate::overlay::show(ui, &speed, speed.id.with("rates"), Some(96.0), |ui| {
+                    let rates = speed.id.with("rates");
+                    any_focus |= speed.has_focus() || crate::overlay::is_open(ui.ctx(), rates);
+                    crate::overlay::show(ui, &speed, rates, Some(96.0), |ui| {
                         for rate in RATES {
                             let current = (rate - self.rate).abs() < f32::EPSILON;
                             if crate::button(
@@ -315,11 +325,11 @@ fn keyboard(ui: &Ui, player: &VideoPlayer, position: f32, duration: f32) -> Opti
         Some(VideoEvent::Seek(0.0))
     } else if pressed(Key::End) {
         Some(VideoEvent::Seek(duration))
-    } else if pressed(Key::ArrowUp) {
+    } else if player.has_audio && pressed(Key::ArrowUp) {
         Some(VideoEvent::Volume((player.volume + 0.1).min(1.0)))
-    } else if pressed(Key::ArrowDown) {
+    } else if player.has_audio && pressed(Key::ArrowDown) {
         Some(VideoEvent::Volume((player.volume - 0.1).max(0.0)))
-    } else if pressed(Key::M) {
+    } else if player.has_audio && pressed(Key::M) {
         Some(VideoEvent::Mute(!player.muted))
     } else if pressed(Key::F) {
         Some(VideoEvent::Expand(!player.expanded))

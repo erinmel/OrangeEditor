@@ -22,14 +22,14 @@ impl Marker {
             theme.background(crate::Surface::Card),
             crate::theme::UI_CONTRAST,
         );
-        let stroke = Stroke::new(1.0, color);
+        let stroke = Stroke::new(2.0, color);
         if self == Self::Outline {
             painter.rect_stroke(target, 4, stroke, StrokeKind::Inside);
         } else {
             painter.line_segment([target.min, target.max], stroke);
             if self == Self::CappedLine {
                 for end in [target.min, target.max] {
-                    painter.circle_filled(end, 2.0, color);
+                    painter.circle_filled(end, 2.5, color);
                 }
             }
         }

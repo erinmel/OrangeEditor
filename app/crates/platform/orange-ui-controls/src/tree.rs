@@ -54,57 +54,65 @@ pub fn section_styled<R>(
     let theme = ControlColors::of(ui);
     let body_style = ui.style().clone();
     let ui_tokens = crate::UiTokens::for_surface(ui, surface);
-    AnimationConfig::with_native_selection(ui, |ui| {
-        with_style(ui, surface, Action::Menu, |ui| {
-            let spacing = ui.spacing_mut();
-            spacing.interact_size.y = 26.0;
-            spacing.button_padding = egui::vec2(SPACE_MEDIUM, 3.0);
-            spacing.indent_ends_with_horizontal_line = false;
-            spacing.indent = if tree.arrows || tree.guides {
-                20.0
-            } else {
-                9.0
-            };
-            spacing.item_spacing.x = SPACE_SMALL;
-            let visuals = ui.visuals_mut();
-            visuals.collapsing_header_frame = true;
-            visuals.indent_has_left_vline = tree.guides;
-            visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, theme.border);
-            let radius = visuals.widgets.inactive.corner_radius;
-            let background = branch_fill(ui_tokens, true);
-            for state in widget_states(&mut visuals.widgets) {
-                state.bg_stroke = Stroke::NONE;
-                state.corner_radius = radius;
-                state.expansion = 0.0;
-            }
-            visuals.widgets.inactive.weak_bg_fill = if tree.branch_background {
-                background
-            } else {
-                egui::Color32::TRANSPARENT
-            };
-            visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme.focus);
-            header
-                .icon(move |ui, openness, response| {
-                    if tree.arrows {
-                        let angle = (openness - 1.0) * std::f32::consts::FRAC_PI_2;
-                        paint_chevron(ui, response.rect.center(), angle, theme.muted_text);
-                    }
-                })
-                .show(ui, |ui| {
-                    ui.set_style(body_style);
-                    if tree.branch_background {
-                        egui::Frame::new()
-                            .fill(background)
-                            .corner_radius(radius)
-                            .inner_margin(3)
-                            .show(ui, contents)
-                            .inner
-                    } else {
-                        contents(ui)
-                    }
-                })
+    crate::layout::bounded_width(ui, f32::INFINITY, |ui| {
+        let right = ui.available_rect_before_wrap().right();
+        AnimationConfig::with_native_selection(ui, |ui| {
+            with_style(ui, surface, Action::Menu, |ui| {
+                let spacing = ui.spacing_mut();
+                spacing.interact_size.y = 26.0;
+                spacing.button_padding = egui::vec2(SPACE_MEDIUM, 3.0);
+                spacing.indent_ends_with_horizontal_line = false;
+                spacing.indent = if tree.arrows || tree.guides {
+                    20.0
+                } else {
+                    9.0
+                };
+                spacing.item_spacing.x = SPACE_SMALL;
+                let visuals = ui.visuals_mut();
+                visuals.collapsing_header_frame = true;
+                visuals.indent_has_left_vline = tree.guides;
+                visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, theme.border);
+                let radius = visuals.widgets.inactive.corner_radius;
+                let background = branch_fill(ui_tokens, true);
+                for state in widget_states(&mut visuals.widgets) {
+                    state.bg_stroke = Stroke::NONE;
+                    state.corner_radius = radius;
+                    state.expansion = 0.0;
+                }
+                visuals.widgets.inactive.weak_bg_fill = if tree.branch_background {
+                    background
+                } else {
+                    egui::Color32::TRANSPARENT
+                };
+                visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme.focus);
+                header
+                    .icon(move |ui, openness, response| {
+                        if tree.arrows {
+                            let angle = (openness - 1.0) * std::f32::consts::FRAC_PI_2;
+                            paint_chevron(ui, response.rect.center(), angle, theme.muted_text);
+                        }
+                    })
+                    .show(ui, |ui| {
+                        ui.set_style(body_style);
+                        let width = right - ui.available_rect_before_wrap().left();
+                        crate::layout::bounded_width(ui, width, |ui| {
+                            if tree.branch_background {
+                                egui::Frame::new()
+                                    .fill(background)
+                                    .corner_radius(radius)
+                                    .inner_margin(3)
+                                    .show(ui, contents)
+                                    .inner
+                            } else {
+                                contents(ui)
+                            }
+                        })
+                        .inner
+                    })
+            })
         })
     })
+    .inner
 }
 
 #[derive(Clone, Default)]
@@ -323,7 +331,9 @@ pub fn branch<R>(
             ui.visuals_mut().indent_has_left_vline = style.guides;
             ui.visuals_mut().widgets.noninteractive.bg_stroke =
                 Stroke::new(1.0, tokens.theme.border_subtle().color);
-            state.show_body_indented(&row, ui, contents)
+            state.show_body_indented(&row, ui, |ui| {
+                crate::layout::bounded_width(ui, f32::INFINITY, contents).inner
+            })
         })
         .inner
     });
@@ -975,16 +985,19 @@ impl<K: Copy + PartialEq + std::hash::Hash + std::fmt::Debug> Walk<'_, K> {
                     || (!self.searching && self.selected == Some(node.key));
                 let row = ui
                     .push_id(node.key, |ui| {
-                        draw_leaf(
-                            ui,
-                            LeafRow {
-                                node,
-                                index,
-                                current,
-                                surface: self.view.surface,
-                                height: self.height,
-                            },
-                        )
+                        crate::layout::bounded_width(ui, f32::INFINITY, |ui| {
+                            draw_leaf(
+                                ui,
+                                LeafRow {
+                                    node,
+                                    index,
+                                    current,
+                                    surface: self.view.surface,
+                                    height: self.height,
+                                },
+                            )
+                        })
+                        .inner
                     })
                     .inner;
                 if self.navigation.reveal(index) {
@@ -1085,6 +1098,82 @@ mod tests {
         assert_eq!(TreeView::match_count(&nodes, "media audio"), 1);
         assert_eq!(TreeView::match_count(&nodes, "media text"), 0);
         assert_eq!(TreeView::matching_keys(&nodes, "inputs"), [2, 3]);
+    }
+
+    #[test]
+    fn oversized_custom_leaf_keeps_nested_and_root_rows_aligned() {
+        let context = egui::Context::default();
+        context
+            .run_ui(egui::RawInput::default(), |ui| {
+                ui.scope(|ui| {
+                    ui.set_width(300.5);
+                    let outer = ui.available_rect_before_wrap();
+                    let nodes = [
+                        TreeNode::branch(
+                            0,
+                            "Group",
+                            vec![
+                                TreeNode::leaf(1, "Large preview"),
+                                TreeNode::leaf(2, "Nested"),
+                            ],
+                        ),
+                        TreeNode::leaf(3, "Root"),
+                    ];
+                    let mut rows = Vec::new();
+                    TreeView::new("bounded-tree").show_with(
+                        ui,
+                        &nodes,
+                        None,
+                        "",
+                        &Default::default(),
+                        |ui, leaf| {
+                            let response = label_leaf(
+                                ui,
+                                leaf.surface,
+                                leaf.height,
+                                leaf.node.label,
+                                leaf.current,
+                            );
+                            if leaf.node.key == 1 {
+                                ui.allocate_exact_size(egui::vec2(900.0, 35.0), Sense::hover());
+                            }
+                            rows.push(response.rect);
+                            response
+                        },
+                    );
+                    assert_eq!(rows.len(), 3);
+                    assert_eq!(rows[0].left(), rows[1].left());
+                    assert!(rows[2].left() < rows[1].left());
+                    for row in &rows {
+                        assert!((row.right() - outer.right()).abs() < 0.5);
+                    }
+                    assert!(rows[1].top() >= rows[0].bottom() + 35.0);
+                    assert!(ui.min_rect().right() <= outer.right() + 0.5);
+                });
+            })
+            .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn oversized_disclosure_title_does_not_expand_its_body_or_parent() {
+        let context = egui::Context::default();
+        context
+            .run_ui(egui::RawInput::default(), |ui| {
+                ui.scope(|ui| {
+                    ui.set_width(200.0);
+                    let right = ui.available_rect_before_wrap().right();
+                    let section = section(
+                        ui,
+                        Surface::Panel,
+                        egui::CollapsingHeader::new("A long section title ".repeat(10))
+                            .default_open(true),
+                        |ui| ui.available_rect_before_wrap(),
+                    );
+                    assert!((section.body_returned.unwrap().right() - right).abs() < 0.5);
+                    assert!(ui.min_rect().right() <= right + 0.5);
+                });
+            })
+            .drop_without_applying_deltas();
     }
 
     #[test]

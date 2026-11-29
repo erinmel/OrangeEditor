@@ -13,6 +13,60 @@ pub enum UiIcon {
     Lucide(Lucide),
 }
 
+/// Common control icons. Applications can replace individual roles per egui context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ControlIcon {
+    Search,
+    Clear,
+    Delete,
+    Folder,
+    OpenFolder,
+}
+
+impl ControlIcon {
+    fn override_id(self) -> egui::Id {
+        egui::Id::unique(("orange-ui-control-icon", self))
+    }
+
+    /// Sets an override, or restores the bundled default with `None`.
+    pub fn set_override(self, ctx: &egui::Context, icon: Option<UiIcon>) {
+        ctx.data_mut(|data| match icon {
+            Some(icon) => {
+                data.insert_temp(self.override_id(), icon);
+            }
+            None => {
+                data.remove::<UiIcon>(self.override_id());
+            }
+        });
+        ctx.request_repaint();
+    }
+
+    pub fn draw(self, ui: &egui::Ui, rect: egui::Rect, ink: egui::Color32) {
+        if let Some(icon) = ui
+            .ctx()
+            .data(|data| data.get_temp::<UiIcon>(self.override_id()))
+        {
+            draw_centered_icon(ui, rect, icon, ink);
+            return;
+        }
+        let icon = match self {
+            Self::Search => UiIcon::Material(SEARCH),
+            Self::Clear => {
+                crate::paint_clear_mark(ui, rect, ink);
+                return;
+            }
+            Self::Delete => UiIcon::Lucide(Lucide::Trash),
+            Self::Folder => UiIcon::Lucide(Lucide::Folder),
+            Self::OpenFolder => UiIcon::Lucide(Lucide::FolderOpen),
+        };
+        draw_centered_icon(ui, rect, icon, ink);
+    }
+
+    pub fn atom(self) -> egui::Atom<'static> {
+        slot(move |ui, rect, ink| self.draw(ui, rect, ink))
+    }
+}
+
 pub const FAMILY: &str = egui_material_icons::FONT_FAMILY_OUTLINED;
 pub const SIZE: f32 = 16.0;
 pub const WIDTH: f32 = 32.0;
@@ -132,6 +186,34 @@ pub fn paint_svg(ui: &egui::Ui, rect: egui::Rect, icon: Lucide, color: egui::Col
         .image()
         .tint(color)
         .paint_at(ui, rect);
+}
+
+#[cfg(test)]
+#[test]
+fn control_icon_overrides_are_context_local_and_can_be_reset() {
+    let first = egui::Context::default();
+    let second = egui::Context::default();
+    let render = |ctx: &egui::Context| {
+        install(ctx);
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(24.0));
+            ControlIcon::Search.draw(ui, rect, egui::Color32::WHITE);
+        });
+        let glyph = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => text.galley.text().chars().next(),
+                _ => None,
+            });
+        output.drop_without_applying_deltas();
+        glyph
+    };
+    ControlIcon::Search.set_override(&first, Some(UiIcon::Material(EDIT)));
+    assert_eq!(render(&first), Some(EDIT));
+    assert_eq!(render(&second), Some(SEARCH));
+    ControlIcon::Search.set_override(&first, None);
+    assert_eq!(render(&first), Some(SEARCH));
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use orange_host::{
     AdapterInfo, Connection, ConnectionScope, Declarations, SECRET_PREFIX, SettingChoices,
     SettingField, SettingText, SettingToggle, VarScope, Variable,
 };
+use orange_ui_controls::ControlSize;
 use std::collections::BTreeMap;
 
 pub(crate) mod network;
@@ -1257,6 +1258,7 @@ impl Editor {
             let enums = &self.canvas.enums;
             let form = &mut self.forms.variable;
             egui::Frame::group(ui.style()).show(ui, |ui| {
+                ControlSize::Standard.apply(ui.spacing_mut());
                 ui.strong(t("new-variable"));
                 if let Some(name) = &target_name {
                     ui.weak(tf(
@@ -1269,7 +1271,7 @@ impl Editor {
                     let id = ui.make_persistent_id("variable-name");
                     orange_ui_controls::text_field(
                         ui,
-                        Surface::Dialog,
+                        Surface::Panel,
                         id,
                         &mut form.name,
                         t("variable-name-hint"),
@@ -1328,7 +1330,7 @@ impl Editor {
                         let id = ui.make_persistent_id("variable-initial");
                         orange_ui_controls::text_field(
                             ui,
-                            Surface::Dialog,
+                            Surface::Panel,
                             id,
                             &mut form.initial,
                             t("empty-until-written"),
@@ -1347,11 +1349,18 @@ impl Editor {
                 });
                 ui.horizontal(|ui| {
                     let ready = !form.name.trim().is_empty();
-                    declare = ui.add_enabled(ready, egui::Button::new(t("add"))).clicked();
-                    cancel = orange_ui_controls::button(
+                    declare = button(
                         ui,
-                        orange_ui_controls::Surface::Panel,
-                        orange_ui_controls::Action::Secondary,
+                        Surface::Panel,
+                        Action::Primary,
+                        ready,
+                        egui::Button::new(t("add")),
+                    )
+                    .clicked();
+                    cancel = button(
+                        ui,
+                        Surface::Panel,
+                        Action::Secondary,
                         true,
                         egui::Button::new(t("cancel")),
                     )

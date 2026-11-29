@@ -310,13 +310,13 @@ impl Media {
         if let Some(take) = &mut self.take {
             take.show(ui, tokens);
         }
-        let event = self.recorder.show(
+        let event = self.recorder.show_with_hands_free(
             ui,
             tokens,
             RecorderLabels {
                 record: "Record voice message",
-                hint: "Hold to record, click for hands-free",
-                slide_to_cancel: "Slide to cancel",
+                hint: "Hold the microphone, then release to review.",
+                slide_to_cancel: "← Slide left to cancel",
                 slide_to_lock: "Slide up to lock",
                 pause: "Pause recording",
                 resume: "Resume recording",
@@ -326,6 +326,7 @@ impl Media {
                 retry: "Retry recording",
                 too_short: "Hold longer to record a message.",
             },
+            Some("Record hands-free"),
         );
         match event {
             Some(RecorderEvent::Start) => {

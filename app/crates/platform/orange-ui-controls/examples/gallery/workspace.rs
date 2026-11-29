@@ -88,6 +88,7 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     let mut zones = [Rect::NOTHING; 2];
     let mut slots = Vec::new();
     let mut pending_move = None;
+    ui.weak("Drag a grip to reorder or move a command. Open a command for keyboard actions.");
     ui.columns(2, |columns| {
         for (area, (ui, label)) in columns
             .iter_mut()
@@ -99,21 +100,26 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
                     ui.set_min_width(ui.available_width());
                     ui.set_min_height(154.0);
                     ui.strong(label);
-                    for &item in &workspace.areas[area] {
+                    if workspace.areas[area].is_empty() {
+                        ui.weak("Drop commands here");
+                    }
+                    for (index, &item) in workspace.areas[area].iter().enumerate() {
                         let row = ui.push_id(item, |ui| {
                             ui.horizontal(|ui| {
-                                let grip = ui
-                                    .add(
-                                        Button::new(egui::Atom::paint(
-                                            vec2(12.0, 12.0),
-                                            |ui, args| {
-                                                grip_dots(ui, args.rect, args.fallback_text_color)
-                                            },
-                                        ))
-                                        .sense(Sense::drag()),
-                                    )
-                                    .accessible_name(format!("Drag {}", item.label()))
-                                    .on_hover_cursor(egui::CursorIcon::Grab);
+                                let grip = orange_ui_controls::button(
+                                    ui,
+                                    Surface::Card,
+                                    orange_ui_controls::Action::Secondary,
+                                    true,
+                                    Button::new(egui::Atom::paint(vec2(14.0, 14.0), |ui, args| {
+                                        grip_dots(ui, args.rect, args.fallback_text_color);
+                                    }))
+                                    .min_size(vec2(28.0, 28.0))
+                                    .sense(Sense::drag()),
+                                )
+                                .accessible_name(format!("Drag {}", item.label()))
+                                .on_hover_text("Drag to move or reorder")
+                                .on_hover_and_drag_cursor(egui::CursorIcon::Grab);
                                 reorder.source(&grip, item);
                                 let move_button = super::action(ui, item.label());
                                 egui::Popup::menu(&move_button).show(|ui| {
@@ -123,7 +129,25 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
                                         "Add to toolbar"
                                     };
                                     if super::menu_action(ui, label).clicked() {
-                                        pending_move = Some((item, 1 - area));
+                                        pending_move = Some((item, 1 - area, None));
+                                        ui.close();
+                                    }
+                                    if index > 0 && super::menu_action(ui, "Move up").clicked() {
+                                        pending_move = Some((
+                                            item,
+                                            area,
+                                            Some(workspace.areas[area][index - 1]),
+                                        ));
+                                        ui.close();
+                                    }
+                                    if index + 1 < workspace.areas[area].len()
+                                        && super::menu_action(ui, "Move down").clicked()
+                                    {
+                                        pending_move = Some((
+                                            item,
+                                            area,
+                                            workspace.areas[area].get(index + 2).copied(),
+                                        ));
                                         ui.close();
                                     }
                                 });
@@ -150,27 +174,30 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
             .enumerate()
             .find(|(_, bounds)| ui.rect_contains_pointer(**bounds))
         {
-            let before = drag_feedback::insertion(
+            let rows = || {
                 slots
                     .iter()
-                    .filter_map(|&(region, item, rect)| (region == area).then_some((item, rect))),
-                Direction::TopDown,
-                pointer,
-            );
-            let y = before.map_or(bounds.bottom() - 4.0, |(_, rect)| rect.top());
-            drag_feedback::Marker::CappedLine.paint(
-                ui,
-                id.with(("marker", area)),
-                ui.clip_rect(),
-                Rect::from_min_max(pos2(bounds.left() + 6.0, y), pos2(bounds.right() - 6.0, y)),
-            );
+                    .filter_map(|&(region, item, rect)| (region == area).then_some((item, rect)))
+            };
+            let before = drag_feedback::insertion(rows(), Direction::TopDown, pointer);
+            let (marker, target) = if let Some((_, last)) = rows().next_back() {
+                let y = before.map_or(last.bottom() + 1.0, |(_, rect)| rect.top() - 1.0);
+                (
+                    drag_feedback::Marker::CappedLine,
+                    Rect::from_min_max(pos2(bounds.left() + 6.0, y), pos2(bounds.right() - 6.0, y)),
+                )
+            } else {
+                (drag_feedback::Marker::Outline, bounds.shrink(2.0))
+            };
+            marker.paint(ui, id.with(("marker", area)), ui.clip_rect(), target);
+            drag_feedback::edge_scroll(ui, ui.clip_rect(), pointer, true);
             if let Some(item) = reorder.release::<Item>(ui, *bounds) {
                 workspace.move_item(*item, area, before.map(|(item, _)| item));
             }
         }
     }
-    if let Some((item, area)) = pending_move {
-        workspace.move_item(item, area, None);
+    if let Some((item, area, before)) = pending_move {
+        workspace.move_item(item, area, before);
     }
     ui.data_mut(|data| data.insert_temp(id, workspace));
 }

@@ -153,9 +153,7 @@ impl Shell {
 
 /// A child UI confined and clipped to `rect`.
 pub fn pane(ui: &mut Ui, id: &str, rect: Rect) -> Ui {
-    let mut pane = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
-    pane.set_clip_rect(pane.clip_rect().intersect(rect));
-    pane
+    crate::layout::clipped_child(ui, egui::UiBuilder::new().id_salt(id), rect, rect)
 }
 
 /// A titled group of settings on a page.
@@ -176,31 +174,22 @@ pub fn row(
     control_width: f32,
     contents: impl FnOnce(&mut Ui, &Response),
 ) {
-    if ui.available_width() >= LABEL_WIDTH + SPACE_MEDIUM + control_width {
+    if ui.available_size_before_wrap().x
+        >= LABEL_WIDTH + ui.spacing().item_spacing.x + control_width
+    {
         ui.horizontal_top(|ui| {
-            let label = ui
-                .allocate_ui_with_layout(
-                    vec2(LABEL_WIDTH, CONTROL_HEIGHT),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_min_width(LABEL_WIDTH);
-                        ui.add(egui::Label::new(title).truncate())
-                    },
-                )
-                .inner;
-            let width = ui.available_width().min(control_width);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_max_width(width);
-                contents(ui, &label);
-            });
+            let label = crate::layout::slot(
+                ui,
+                vec2(LABEL_WIDTH, CONTROL_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| ui.add(egui::Label::new(title).truncate()),
+            )
+            .inner;
+            crate::layout::bounded_width(ui, control_width, |ui| contents(ui, &label));
         });
     } else {
         let label = ui.label(title);
-        let width = ui.available_width().min(control_width);
-        ui.scope(|ui| {
-            ui.set_max_width(width);
-            contents(ui, &label);
-        });
+        crate::layout::bounded_width(ui, control_width, |ui| contents(ui, &label));
     }
 }
 
@@ -230,6 +219,31 @@ pub fn switch_row(ui: &mut Ui, value: &mut bool, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_controls_keep_their_width_in_inline_and_stacked_rows() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            for width in [300.0, 101.0] {
+                ui.scope(|ui| {
+                    ui.set_width(width);
+                    let right = ui.available_rect_before_wrap().right();
+                    row(ui, "Control", 120.0, |ui, label| {
+                        let bounds = ui.available_rect_before_wrap();
+                        assert!((bounds.width() - width.min(120.0)).abs() < 0.5);
+                        if width > 120.0 {
+                            assert!(bounds.left() >= label.rect.right());
+                        } else {
+                            assert!(bounds.top() >= label.rect.bottom());
+                        }
+                        ui.allocate_exact_size(vec2(900.0, 40.0), egui::Sense::hover());
+                    });
+                    assert!(ui.min_rect().right() <= right + 0.5);
+                });
+            }
+        })
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn wide_content_places_the_sidebar_beside_the_page_with_its_footer() {

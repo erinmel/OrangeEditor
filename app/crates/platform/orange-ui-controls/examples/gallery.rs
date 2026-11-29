@@ -944,66 +944,103 @@ impl Gallery {
 
     fn scrollbars(&mut self, ui: &mut Ui, tokens: UiTokens) {
         components::card(ui, tokens, |ui| {
-            use orange_ui_controls::scroll_view::{Layout, RailStyle, ScrollView, ThumbShape};
+            use orange_ui_controls::scroll_view::{
+                Layout, RailStyle, ScrollView, ScrollViewOptions, ThumbShape, Visibility,
+            };
             ui.heading("Scrollbars");
-            card_grid(ui, 2, 260.0, 2, |ui, index| {
-                if index == 0 {
-                    ui.strong("Reserved gutters");
-                    ScrollView {
-                        layout: Layout::ReservedGutter,
-                        thumb: ThumbShape::Square,
-                        rail: RailStyle::SubtleTonal,
-                    }
-                    .show(
-                        ui,
-                        tokens,
-                        egui::ScrollArea::both()
-                            .id_salt("classic-scroll")
-                            .max_height(100.0)
-                            .auto_shrink([false; 2]),
-                        |ui| {
-                            ui.set_min_width(640.0);
-                            for name in [
-                                "Lead vocal",
-                                "Room microphones",
-                                "Bass guitar",
-                                "Acoustic guitar",
-                                "Floor tom",
-                                "Snare",
-                                "Overheads",
-                            ] {
-                                ui.label(name);
-                            }
-                        },
-                    );
-                } else {
-                    ui.strong("Overlay thumb");
-                    ScrollView {
-                        thumb: ThumbShape::ThinLine,
-                        ..Default::default()
-                    }
-                    .show(
-                        ui,
-                        tokens,
-                        egui::ScrollArea::both()
-                            .id_salt("overlay-scroll")
-                            .max_height(100.0)
-                            .auto_shrink([false; 2]),
-                        |ui| {
-                            ui.set_min_width(640.0);
-                            for label in [
-                                "00:00   Room tone",
-                                "00:32   First take",
-                                "01:06   Bridge",
-                                "01:20   Pickup",
-                                "01:48   Outro",
-                                "02:04   End marker",
-                            ] {
-                                ui.monospace(label);
-                            }
-                        },
-                    );
+            ui.weak("Middle-click inside a sample. Move away from the marker to scroll. Click again or press Esc to stop.");
+            let examples = [
+                (
+                    "Fixed gutter",
+                    Layout::ReservedGutter,
+                    Visibility::Always,
+                    ThumbShape::Square,
+                    RailStyle::RecessedTrack,
+                ),
+                (
+                    "Persistent overlay",
+                    Layout::Overlay,
+                    Visibility::Always,
+                    ThumbShape::WidePill,
+                    RailStyle::SubtleTonal,
+                ),
+                (
+                    "Fading gutter",
+                    Layout::ReservedGutter,
+                    Visibility::OnHover,
+                    ThumbShape::RoundedPill,
+                    RailStyle::AccentTrack,
+                ),
+                (
+                    "Fading overlay",
+                    Layout::Overlay,
+                    Visibility::OnHover,
+                    ThumbShape::RoundedPill,
+                    RailStyle::AccentTrack,
+                ),
+                (
+                    "Gutter on scroll",
+                    Layout::ReservedGutter,
+                    Visibility::OnScroll,
+                    ThumbShape::WidePill,
+                    RailStyle::RecessedTrack,
+                ),
+                (
+                    "Minimal overlay on scroll",
+                    Layout::Overlay,
+                    Visibility::OnScroll,
+                    ThumbShape::ThinLine,
+                    RailStyle::Hidden,
+                ),
+            ];
+            card_grid(ui, examples.len(), 240.0, 2, |ui, index| {
+                let (title, layout, visibility, thumb, rail) = examples[index];
+                ui.strong(title);
+                ScrollView {
+                    layout,
+                    thumb,
+                    rail,
                 }
+                .show_with_options(
+                    ui,
+                    tokens,
+                    egui::ScrollArea::both()
+                        .id_salt(("scrollbar-demo", index))
+                        .max_height(142.0)
+                        .auto_shrink([false; 2]),
+                    ScrollViewOptions {
+                        visibility,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        for (time, track, detail) in [
+                            ("00:00", "Room tone", "Stereo ambience"),
+                            ("00:32", "Lead vocal", "Comped takes"),
+                            ("01:06", "Acoustic guitar", "Bridge overdubs"),
+                            ("01:20", "Bass guitar", "Pickup take"),
+                            ("01:48", "Floor tom", "Outro"),
+                            ("02:04", "Snare", "Center mic"),
+                            ("02:22", "Overheads", "Stereo pair"),
+                            ("03:08", "Room microphones", "Alternate take"),
+                            ("03:52", "Room reverb", "Fade out"),
+                            ("04:12", "Mix bus", "Master print"),
+                            ("04:34", "Reference", "Level matched"),
+                        ] {
+                            ui.horizontal(|ui| {
+                                ui.monospace(time);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(310.0, 0.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.set_min_width(310.0);
+                                        ui.label(track);
+                                    },
+                                );
+                                ui.weak(detail);
+                            });
+                        }
+                    },
+                );
             });
             ui.add_space(tokens.density.spacing().sm);
             ui.strong("Stepped rail");

@@ -1,10 +1,70 @@
 //! Layout helpers that reuse egui's spacing, sizing passes and widget IDs.
-use egui::{Response, Ui};
+use egui::{Rect, Response, Ui, UiBuilder, pos2, vec2};
 
 use crate::UiTokens;
 
 pub fn flex<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
     ui.horizontal_wrapped(contents)
+}
+
+/// Reserves a fixed-size slot. Child painting and hit tests are clipped to the slot.
+pub fn slot<R>(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    layout: egui::Layout,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let (rect, response) = ui.allocate_exact_size(size.max(egui::Vec2::ZERO), egui::Sense::hover());
+    let mut child = clipped_child(ui, UiBuilder::new().layout(layout), rect, rect);
+    egui::InnerResponse::new(contents(&mut child), response)
+}
+
+pub(crate) fn clipped_child(ui: &mut Ui, builder: UiBuilder, rect: Rect, clip: Rect) -> Ui {
+    let mut child = ui.new_child(builder.max_rect(rect));
+    child.set_clip_rect(ui.clip_rect().intersect(clip));
+    child
+}
+
+fn column(ui: &mut Ui, builder: UiBuilder, bounds: Rect, width: f32) -> Ui {
+    let rect = Rect::from_min_max(bounds.min, pos2(bounds.left() + width, bounds.bottom()));
+    let clip = Rect::from_x_y_ranges(rect.x_range(), ui.clip_rect().y_range());
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    let mut child = clipped_child(ui, builder.layout(layout), rect, clip);
+    child.set_width(width);
+    child
+}
+
+/// Reserves a capped width and measures the child's height. Horizontal overflow
+/// is clipped at the assigned width.
+pub fn bounded_width<R>(
+    ui: &mut Ui,
+    max_width: f32,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let width = ui.available_size_before_wrap().x.min(max_width).max(0.0);
+    ui.allocate_ui_with_layout(
+        vec2(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            let bounds = ui.available_rect_before_wrap();
+            let mut child = column(ui, UiBuilder::new(), bounds, width);
+            let inner = contents(&mut child);
+            ui.advance_cursor_after_rect(Rect::from_min_size(
+                bounds.min,
+                vec2(width, child.min_size().y),
+            ));
+            inner
+        },
+    )
+}
+
+/// Centers a vertical group in the available width, capped at `max_width`.
+pub fn centered<R>(
+    ui: &mut Ui,
+    max_width: f32,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.vertical_centered(|ui| bounded_width(ui, max_width, contents).inner)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -14,32 +74,42 @@ pub struct ResponsiveGrid {
 }
 
 impl ResponsiveGrid {
+    /// Fits equal-width columns into the parent. Cells may increase their row's height.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "column count is bounded by viewport width"
+    )]
     pub fn show(self, ui: &mut Ui, count: usize, mut cell: impl FnMut(&mut Ui, usize)) {
         let spacing = ui.spacing().item_spacing;
         let gap = spacing.x * 3.0;
-        let width = ui.available_width();
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "column count is bounded by viewport width"
-        )]
+        let width = ui.available_size_before_wrap().x;
         let columns = (1..=self.max_columns.min(count))
             .rev()
             .find(|&n| n as f32 * (self.min_cell_width + gap) - gap <= width)
             .unwrap_or(1);
+        let cell_width = ((width - gap * (columns - 1) as f32) / columns as f32).max(0.0);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
             for first in (0..count).step_by(columns) {
-                ui.push_id(first, |ui| {
-                    ui.columns(columns, |cells| {
-                        for (offset, ui) in cells.iter_mut().take(count - first).enumerate() {
-                            ui.spacing_mut().item_spacing = spacing;
-                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                                ui.set_width(ui.available_width());
-                                cell(ui, first + offset);
-                            });
-                        }
-                    });
-                });
+                let bounds = ui.available_rect_before_wrap();
+                let mut height: f32 = 0.0;
+                for offset in 0..columns.min(count - first) {
+                    let left = bounds.left() + offset as f32 * (cell_width + gap);
+                    let bounds = Rect::from_min_max(pos2(left, bounds.top()), bounds.max);
+                    let mut child = column(
+                        ui,
+                        UiBuilder::new().id_salt(("grid-cell", first + offset)),
+                        bounds,
+                        cell_width,
+                    );
+                    child.spacing_mut().item_spacing = spacing;
+                    cell(&mut child, first + offset);
+                    height = height.max(child.min_size().y);
+                }
+                ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+                    bounds.min,
+                    egui::vec2(width, height),
+                ));
             }
         });
     }
@@ -300,6 +370,83 @@ pub fn island(tokens: UiTokens, radius: u8) -> egui::Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centered_stacks_use_the_available_width_without_overflowing() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            for (width, expected) in [(340.0, 220.0), (160.0, 160.0)] {
+                ui.scope(|ui| {
+                    ui.set_width(width);
+                    let bounds = ui.available_rect_before_wrap();
+                    let stacked = centered(ui, 220.0, |ui| {
+                        let bounds = ui.available_rect_before_wrap();
+                        ui.allocate_exact_size(vec2(900.0, 40.0), egui::Sense::hover());
+                        bounds
+                    });
+                    assert!((stacked.inner.width() - expected).abs() < 0.5);
+                    assert!((stacked.inner.center().x - bounds.center().x).abs() < 0.5);
+                    assert!(stacked.response.rect.right() <= bounds.right() + 0.5);
+                    assert!(stacked.response.rect.height() >= 40.0);
+                });
+            }
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn bounded_children_in_flex_rows_reserve_width_but_report_height() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            for child_width in [40.0, 500.0] {
+                let spacing = ui.spacing().item_spacing.x;
+                let row = flex(ui, |ui| {
+                    let child = bounded_width(ui, 120.0, |ui| {
+                        let clip = ui.clip_rect();
+                        ui.allocate_exact_size(vec2(child_width, 50.0), egui::Sense::hover());
+                        clip
+                    });
+                    let sibling = ui
+                        .allocate_exact_size(vec2(40.0, 20.0), egui::Sense::hover())
+                        .0;
+                    assert!((child.inner.width() - 120.0).abs() < 0.5);
+                    assert!((sibling.left() - child.response.rect.right() - spacing).abs() < 0.5);
+                    assert!((child.response.rect.height() - 50.0).abs() < 0.5);
+                });
+                assert!((row.response.rect.width() - (160.0 + spacing)).abs() < 0.5);
+            }
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn grid_keeps_column_edges_when_one_child_is_too_wide() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.scope(|ui| {
+                ui.set_width(320.5);
+                let bounds = ui.available_rect_before_wrap();
+                let mut cells = Vec::new();
+                ResponsiveGrid {
+                    min_cell_width: 100.0,
+                    max_columns: 2,
+                }
+                .show(ui, 4, |ui, offset| {
+                    cells.push(ui.available_rect_before_wrap());
+                    ui.allocate_exact_size(
+                        egui::vec2(if offset == 0 { 900.0 } else { 30.0 }, 40.0),
+                        egui::Sense::hover(),
+                    );
+                });
+                assert_eq!(cells[0].left(), cells[2].left());
+                assert_eq!(cells[1].left(), cells[3].left());
+                assert!((cells[1].right() - bounds.right()).abs() < 0.5);
+                assert!(cells[2].top() >= cells[0].top() + 40.0);
+                assert!(ui.min_rect().right() <= bounds.right() + 0.5);
+            });
+        })
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn toolbar_overflow_reserves_the_trigger_and_keeps_priority_and_order() {

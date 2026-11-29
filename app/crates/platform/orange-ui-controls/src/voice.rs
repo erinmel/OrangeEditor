@@ -199,6 +199,18 @@ impl VoiceRecorder {
         tokens: UiTokens,
         labels: RecorderLabels<'_>,
     ) -> Option<RecorderEvent> {
+        self.show_with_hands_free(ui, tokens, labels, None)
+    }
+
+    /// Optionally exposes a click-to-start path for hands-free recording.
+    #[allow(clippy::too_many_lines)]
+    pub fn show_with_hands_free(
+        &mut self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        labels: RecorderLabels<'_>,
+        hands_free: Option<&str>,
+    ) -> Option<RecorderEvent> {
         let mut event = None;
         let recording = matches!(
             self.phase,
@@ -216,132 +228,148 @@ impl VoiceRecorder {
         if self.phase == (RecorderPhase::Recording { locked: false }) {
             event = self.follow_hold(ui, labels.too_short);
         }
-        ui.horizontal(|ui| match self.phase {
-            RecorderPhase::Idle | RecorderPhase::Failed => {
-                let failed = self.phase == RecorderPhase::Failed;
-                let side = 36.0;
-                let (rect, mic) =
-                    ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
-                mic.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Button,
-                        true,
-                        if failed { labels.retry } else { labels.record },
-                    )
-                });
-                let mic = mic.on_hover_text(labels.hint);
-                let fill =
-                    tokens
-                        .theme
-                        .danger
-                        .gamma_multiply(if mic.hovered() { 1.0 } else { 0.9 });
-                ui.painter().circle_filled(rect.center(), side / 2.0, fill);
-                if mic.has_focus() {
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        side / 2.0 + 2.0,
-                        tokens.theme.focus_ring,
+        crate::layout::island(tokens, tokens.theme.radii().radius_lg).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            match self.phase {
+                RecorderPhase::Idle | RecorderPhase::Failed => {
+                    let failed = self.phase == RecorderPhase::Failed;
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), 36.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let mic = crate::button_with(
+                                ui,
+                                crate::Surface::Card,
+                                crate::ButtonSpec::new(
+                                    crate::ButtonStyle::Tonal,
+                                    crate::ButtonTone::Primary,
+                                ),
+                                egui::Button::new(egui::Atom::paint(
+                                    Vec2::splat(18.0),
+                                    |ui, args| {
+                                        MediaGlyph::Microphone.paint(
+                                            ui.painter(),
+                                            args.rect.center(),
+                                            18.0,
+                                            args.fallback_text_color,
+                                        );
+                                    },
+                                ))
+                                .min_size(Vec2::splat(36.0))
+                                .sense(Sense::click_and_drag()),
+                            )
+                            .accessible_name(if failed { labels.retry } else { labels.record })
+                            .on_hover_text(labels.hint);
+                            if mic.is_pointer_button_down_on()
+                                && event.is_none()
+                                && ui.input(|input| input.pointer.primary_down())
+                            {
+                                event = self
+                                    .start(false, ui.input(|input| input.pointer.press_origin()));
+                            } else if mic.clicked() && event.is_none() {
+                                event = self.start(true, None);
+                            }
+                            if let Some(label) = hands_free
+                                && crate::button(
+                                    ui,
+                                    crate::Surface::Card,
+                                    crate::Action::Secondary,
+                                    event.is_none(),
+                                    egui::Button::new(label).truncate(),
+                                )
+                                .clicked()
+                            {
+                                event = self.start(true, None);
+                            }
+                        },
                     );
+                    ui.weak(labels.hint);
                 }
-                let ink =
-                    crate::theme::ensure_contrast(Color32::WHITE, fill, crate::theme::UI_CONTRAST);
-                MediaGlyph::Microphone.paint(ui.painter(), rect.center(), 18.0, ink);
-                if mic.is_pointer_button_down_on() && event.is_none() {
-                    let origin = ui.input(|input| input.pointer.press_origin());
-                    event = self.start(false, origin);
-                } else if mic.clicked() && event.is_none() {
-                    // Keyboard activation records hands-free.
-                    event = self.start(true, None);
-                }
-                ui.weak(labels.hint);
-            }
-            RecorderPhase::Recording { .. } | RecorderPhase::Paused => {
-                let paused = self.phase == RecorderPhase::Paused;
-                let now = ui.input(|input| input.time);
-                let pulse = if paused {
-                    0.45
-                } else {
-                    0.6 + 0.4 * (now * 4.0).sin().abs() as f32
-                };
-                let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                ui.painter().circle_filled(
-                    dot.center(),
-                    5.0,
-                    tokens.theme.danger.gamma_multiply(pulse),
-                );
-                ui.monospace(timestamp(self.elapsed.as_secs_f32()));
-                let held = self.phase == (RecorderPhase::Recording { locked: false });
-                let wave_width =
-                    (ui.available_width() - if held { 150.0 } else { 120.0 }).max(40.0);
-                live_waveform(ui, tokens, &self.levels, vec2(wave_width, 24.0));
-                if held {
-                    ui.weak(format!("‹ {}", labels.slide_to_cancel));
-                    let (lock, hint) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                    hint.on_hover_text(labels.slide_to_lock);
-                    MediaGlyph::Lock.paint(
-                        ui.painter(),
-                        lock.center(),
-                        14.0,
-                        tokens.theme.text_muted,
-                    );
-                    ui.ctx().request_repaint();
-                    return;
-                }
-                if glyph_button(ui, MediaGlyph::Trash, labels.discard, None, true).clicked() {
-                    event = self.cancel(None);
-                }
-                let (glyph, label) = if paused {
-                    (MediaGlyph::Record, labels.resume)
-                } else {
-                    (MediaGlyph::Pause, labels.pause)
-                };
-                if glyph_button(ui, glyph, label, None, true).clicked() {
-                    self.phase = if paused {
-                        RecorderPhase::Recording { locked: true }
-                    } else {
-                        RecorderPhase::Paused
-                    };
-                    event = Some(if paused {
-                        RecorderEvent::Resume
-                    } else {
-                        RecorderEvent::Pause
+                RecorderPhase::Recording { .. } | RecorderPhase::Paused => {
+                    let paused = self.phase == RecorderPhase::Paused;
+                    let held = self.phase == (RecorderPhase::Recording { locked: false });
+                    ui.horizontal(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                        let color = if paused {
+                            tokens.theme.text_muted
+                        } else {
+                            tokens.theme.danger
+                        };
+                        ui.painter().circle_filled(dot.center(), 4.0, color);
+                        ui.monospace(timestamp(self.elapsed.as_secs_f32()));
+                        let width = ui.available_width().max(0.0);
+                        live_waveform(ui, tokens, &self.levels, vec2(width, 24.0));
                     });
+                    if held {
+                        let travel = ui
+                            .input(|input| input.pointer.latest_pos())
+                            .zip(self.origin)
+                            .map_or(Vec2::ZERO, |(pointer, origin)| pointer - origin);
+                        ui.horizontal_wrapped(|ui| {
+                            gesture_hint(
+                                ui,
+                                tokens,
+                                labels.slide_to_cancel,
+                                -travel.x / CANCEL_DISTANCE,
+                                tokens.theme.danger,
+                            );
+                            gesture_hint(
+                                ui,
+                                tokens,
+                                labels.slide_to_lock,
+                                -travel.y / LOCK_DISTANCE,
+                                tokens.theme.primary,
+                            );
+                        });
+                        ui.ctx().request_repaint();
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            if glyph_button(ui, MediaGlyph::Trash, labels.discard, None, true)
+                                .clicked()
+                            {
+                                event = self.cancel(None);
+                            }
+                            let (glyph, label) = if paused {
+                                (MediaGlyph::Record, labels.resume)
+                            } else {
+                                (MediaGlyph::Pause, labels.pause)
+                            };
+                            if glyph_button(ui, glyph, label, None, true).clicked() {
+                                self.phase = if paused {
+                                    RecorderPhase::Recording { locked: true }
+                                } else {
+                                    RecorderPhase::Paused
+                                };
+                                event = Some(if paused {
+                                    RecorderEvent::Resume
+                                } else {
+                                    RecorderEvent::Pause
+                                });
+                            }
+                            if glyph_button(ui, MediaGlyph::Stop, labels.stop, None, true).clicked()
+                            {
+                                event = self.stop();
+                            }
+                            if self.send_button(ui, labels.send) {
+                                event = Some(RecorderEvent::Send);
+                            }
+                        });
+                    }
+                    if !paused {
+                        ui.ctx().request_repaint();
+                    }
                 }
-                if glyph_button(ui, MediaGlyph::Stop, labels.stop, None, true).clicked() {
-                    event = self.stop();
-                }
-                if glyph_button(
-                    ui,
-                    MediaGlyph::Send,
-                    labels.send,
-                    Some(tokens.theme.primary),
-                    true,
-                )
-                .clicked()
-                {
-                    self.reset();
-                    event = Some(RecorderEvent::Send);
-                }
-                if !paused {
-                    ui.ctx().request_repaint();
-                }
-            }
-            RecorderPhase::Review => {
-                if glyph_button(ui, MediaGlyph::Trash, labels.discard, None, true).clicked() {
-                    event = self.cancel(None);
-                }
-                ui.monospace(timestamp(self.elapsed.as_secs_f32()));
-                if glyph_button(
-                    ui,
-                    MediaGlyph::Send,
-                    labels.send,
-                    Some(tokens.theme.primary),
-                    true,
-                )
-                .clicked()
-                {
-                    self.reset();
-                    event = Some(RecorderEvent::Send);
+                RecorderPhase::Review => {
+                    ui.horizontal_wrapped(|ui| {
+                        if glyph_button(ui, MediaGlyph::Trash, labels.discard, None, true).clicked()
+                        {
+                            event = self.cancel(None);
+                        }
+                        ui.monospace(timestamp(self.elapsed.as_secs_f32()));
+                        if self.send_button(ui, labels.send) {
+                            event = Some(RecorderEvent::Send);
+                        }
+                    });
                 }
             }
         });
@@ -353,6 +381,37 @@ impl VoiceRecorder {
         }
         event
     }
+
+    fn send_button(&mut self, ui: &mut Ui, label: &str) -> bool {
+        let clicked = crate::button(
+            ui,
+            crate::Surface::Card,
+            crate::Action::Primary,
+            true,
+            egui::Button::new(label),
+        )
+        .clicked();
+        if clicked {
+            self.reset();
+        }
+        clicked
+    }
+}
+
+fn gesture_hint(ui: &mut Ui, tokens: UiTokens, label: &str, progress: f32, ink: Color32) {
+    ui.vertical(|ui| {
+        let caption = ui.label(label);
+        let (bar, _) = ui.allocate_exact_size(vec2(caption.rect.width(), 3.0), Sense::hover());
+        let fraction = crate::AnimationConfig::from_ui(ui).animate(
+            ui,
+            caption.id,
+            progress.clamp(0.0, 1.0),
+            crate::Motion::Micro,
+        );
+        ui.painter().rect_filled(bar, 2, tokens.theme.bg_input());
+        let filled = Rect::from_min_size(bar.min, vec2(bar.width() * fraction, bar.height()));
+        ui.painter().rect_filled(filled, 2, ink);
+    });
 }
 
 /// Scrolling level bars, newest on the right.
@@ -583,6 +642,7 @@ mod tests {
             ctx.run_ui(
                 egui::RawInput {
                     events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(320.0, 240.0))),
                     ..Default::default()
                 },
                 |ui| {
@@ -595,7 +655,7 @@ mod tests {
         emitted
     }
 
-    const MIC: Pos2 = pos2(26.0, 26.0);
+    const MIC: Pos2 = pos2(286.0, 32.0);
 
     #[test]
     fn holding_records_and_releasing_keeps_the_take_for_review() {

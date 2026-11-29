@@ -5,9 +5,10 @@ use std::{
 
 use egui::{TextureHandle, Ui};
 use orange_ui_controls::{
-    UiTokens,
+    ButtonTone, Surface, UiTokens,
     avatar::{self, Avatar, AvatarShape, Persona, Presence, PresenceKind},
     overlay,
+    photo_crop::{Aspect, Labels},
 };
 
 const PEOPLE: [(&str, &str, &str, PresenceKind, &str); 7] = [
@@ -64,7 +65,7 @@ const PEOPLE: [(&str, &str, &str, PresenceKind, &str); 7] = [
 
 #[derive(Clone)]
 struct PhotoEdit {
-    profile: usize,
+    profile: Option<usize>,
     original: std::sync::Arc<egui::ColorImage>,
     texture: TextureHandle,
     crop: orange_ui_controls::photo_crop::PhotoCrop,
@@ -74,6 +75,7 @@ struct PhotoEdit {
 struct Profiles {
     active: usize,
     photos: [Option<TextureHandle>; 2],
+    banner: Option<TextureHandle>,
     error: bool,
     menu_open: bool,
     photo_edit: Option<PhotoEdit>,
@@ -125,23 +127,29 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     });
     person.show(ui, tokens);
     ui.horizontal_wrapped(|ui| {
-        if super::action(ui, "Choose photo").clicked()
+        let profile = super::action(ui, "Choose profile photo").clicked();
+        let banner = super::action(ui, "Choose banner photo").clicked();
+        if (profile || banner)
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Profile photo", &["png", "jpg", "jpeg"])
+                .add_filter("Photo", &["png", "jpg", "jpeg"])
                 .pick_file()
         {
             match load_photo(&path) {
                 Ok(photo) => {
                     let original = std::sync::Arc::new(photo);
+                    let mut crop = orange_ui_controls::photo_crop::PhotoCrop::default();
+                    if banner {
+                        crop.set_aspect(Aspect::fixed(3, 1).unwrap());
+                    }
                     state.photo_edit = Some(PhotoEdit {
-                        profile: active,
+                        profile: profile.then_some(active),
                         texture: ui.ctx().load_texture(
                             "photo-to-crop",
                             egui::ImageData::Color(original.clone()),
                             egui::TextureOptions::LINEAR,
                         ),
                         original,
-                        crop: Default::default(),
+                        crop,
                     });
                     state.error = false;
                 }
@@ -153,36 +161,96 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
             state.error = false;
         }
     });
+    if let Some(banner) = &state.banner {
+        ui.add(
+            egui::Image::new(banner)
+                .max_width(ui.available_width().min(360.0))
+                .max_height(150.0),
+        );
+    }
     if let Some(mut edit) = state.photo_edit.take() {
         let mut done = false;
         let modal =
             orange_ui_controls::modal(ui.ctx(), id.with("photo-crop")).show(ui.ctx(), |ui| {
-                ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(1.0, 250.0));
-                ui.heading("Crop profile photo");
-                edit.crop.show(
+                ui.set_width((ui.ctx().content_rect().width() - 32.0).clamp(1.0, 340.0));
+                ui.heading(if edit.profile.is_some() {
+                    "Crop profile photo"
+                } else {
+                    "Crop banner photo"
+                });
+                if edit.profile.is_none() {
+                    let options = [
+                        (Aspect::Free, "Free"),
+                        (Aspect::Square, "1:1"),
+                        (Aspect::fixed(16, 9).unwrap(), "16:9"),
+                        (Aspect::fixed(3, 1).unwrap(), "3:1"),
+                    ];
+                    let mut aspect = edit.crop.aspect();
+                    let caption = options
+                        .iter()
+                        .find(|(value, _)| *value == aspect)
+                        .map_or("Aspect ratio", |(_, label)| *label);
+                    orange_ui_controls::select(
+                        ui,
+                        Surface::Dialog,
+                        id.with("crop-aspect"),
+                        &mut aspect,
+                        caption,
+                        &options,
+                    )
+                    .accessible_name("Aspect ratio");
+                    edit.crop.set_aspect(aspect);
+                }
+                edit.crop.show_with_tools(
                     ui,
                     tokens,
                     (&edit.texture).into(),
-                    orange_ui_controls::photo_crop::Labels {
+                    Labels {
                         preview: "Photo crop position",
                         rotate: "Rotate clockwise",
                         zoom: "Zoom",
                         reset: "Reset crop",
                     },
+                    Some("Rotate counterclockwise"),
+                    Some("Resize crop frame"),
                 );
-                ui.horizontal(|ui| {
-                    if super::action(ui, "Apply crop").clicked() {
-                        if let Some(photo) = edit.crop.render(&edit.original, 256) {
-                            state.photos[edit.profile] = Some(ui.ctx().load_texture(
-                                "profile-photo",
-                                photo,
-                                egui::TextureOptions::LINEAR,
-                            ));
-                        }
-                        done = true;
+                if edit.profile.is_some() {
+                    ui.horizontal(|ui| {
+                        edit.crop.show_circle_preview(
+                            ui,
+                            (&edit.texture).into(),
+                            48.0,
+                            "Avatar preview",
+                        );
+                        ui.label("Avatar preview");
+                    });
+                }
+                ui.add_space(tokens.density.spacing().sm);
+                let (cancel, apply) = orange_ui_controls::confirm_cancel(
+                    ui,
+                    Surface::Dialog,
+                    "Apply crop",
+                    "Cancel",
+                    ButtonTone::Primary,
+                    true,
+                );
+                if apply.clicked()
+                    && let Some(photo) = edit.crop.render(
+                        &edit.original,
+                        if edit.profile.is_some() { 256 } else { 768 },
+                    )
+                {
+                    let texture =
+                        ui.ctx()
+                            .load_texture("cropped-photo", photo, egui::TextureOptions::LINEAR);
+                    if let Some(profile) = edit.profile {
+                        state.photos[profile] = Some(texture);
+                    } else {
+                        state.banner = Some(texture);
                     }
-                    done |= super::action(ui, "Cancel").clicked();
-                });
+                    done = true;
+                }
+                done |= cancel.clicked();
             });
         if !done && !modal.should_close() {
             state.photo_edit = Some(edit);
@@ -221,26 +289,39 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     ui.data_mut(|data| data.insert_temp(id, state));
 }
 
+const PHOTO_LIMITS: orange_ui_controls::photo_crop::PhotoLimits =
+    orange_ui_controls::photo_crop::PhotoLimits {
+        max_file_bytes: Some(8_000_000),
+        min_dimensions: None,
+        max_dimensions: Some([2048, 2048]),
+    };
+
 fn load_photo(path: &Path) -> Result<egui::ColorImage, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
-    const MAX_BYTES: u64 = 8_000_000;
     std::fs::File::open(path)?
-        .take(MAX_BYTES + 1)
+        .take(
+            PHOTO_LIMITS
+                .max_file_bytes
+                .map_or(u64::MAX, |max| max.saturating_add(1)),
+        )
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("Photo is too large".into());
-    }
+    PHOTO_LIMITS
+        .validate_file_size(bytes.len() as u64)
+        .map_err(|_| "Photo file is too large")?;
     decode_photo(&bytes)
 }
 
 fn decode_photo(bytes: &[u8]) -> Result<egui::ColorImage, Box<dyn std::error::Error>> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
+    limits.max_image_width = PHOTO_LIMITS.max_dimensions.map(|size| size[0]);
+    limits.max_image_height = PHOTO_LIMITS.max_dimensions.map(|size| size[1]);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let photo = reader.decode()?;
+    PHOTO_LIMITS
+        .validate_dimensions([photo.width(), photo.height()])
+        .map_err(|_| "Photo dimensions are outside the allowed bounds")?;
     let thumbnail = photo.into_rgba8();
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [thumbnail.width() as usize, thumbnail.height() as usize],

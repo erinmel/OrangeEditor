@@ -372,12 +372,24 @@ pub fn help_popover<R>(
 
 /// An applied filter with a visible remove mark and a host-supplied action name.
 pub fn filter_chip(ui: &mut Ui, text: &str, remove_label: &str) -> Response {
+    removable_chip(ui, text, remove_label, crate::ButtonTone::Primary)
+}
+
+pub(crate) fn removable_chip(
+    ui: &mut Ui,
+    text: &str,
+    remove_label: &str,
+    tone: crate::ButtonTone,
+) -> Response {
+    let close = egui::Atom::paint(egui::Vec2::splat(12.0), |ui, args| {
+        crate::paint_clear_icon(ui, args.rect, args.fallback_text_color);
+    });
     crate::button_with(
         ui,
         crate::Surface::Card,
-        crate::ButtonSpec::new(crate::ButtonStyle::Tonal, crate::ButtonTone::Primary)
+        crate::ButtonSpec::new(crate::ButtonStyle::Tonal, tone)
             .geometry(crate::ButtonGeometry::PILL),
-        egui::Button::new((text, "×")).truncate(),
+        egui::Button::new((text, close)).truncate(),
     )
     .accessible_name(remove_label)
     .on_hover_text(remove_label)

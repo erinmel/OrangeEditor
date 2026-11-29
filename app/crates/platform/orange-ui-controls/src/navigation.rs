@@ -144,21 +144,18 @@ pub fn settings_row(
     trailing: impl FnOnce(&mut Ui),
 ) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
+        egui::vec2(ui.available_size_before_wrap().x, height),
         egui::Sense::hover(),
     );
-    let split = (rect.right() - trailing_width).max(rect.left());
-    let cell = |index, bounds, layout| {
-        let mut cell = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(index)
-                .max_rect(bounds)
-                .layout(layout),
-        );
-        cell.set_clip_rect(ui.clip_rect().intersect(bounds));
-        cell
+    let split = rect.right() - trailing_width.clamp(0.0, rect.width());
+    let mut cell = |index, bounds, layout| {
+        crate::layout::clipped_child(
+            ui,
+            egui::UiBuilder::new().id_salt(index).layout(layout),
+            bounds,
+            bounds,
+        )
     };
-    let mut cell = cell;
     leading(&mut cell(
         0,
         egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom())),
@@ -373,30 +370,51 @@ pub fn pagination_full(
     *page = (*page).min(pages.saturating_sub(1));
     let mut row = ui
         .horizontal_wrapped(|ui| {
-            if boundary_button(ui, false, *page > 0, labels.first).clicked() {
-                *page = 0;
-            }
             if arrow_button(ui, false, *page > 0, labels.previous).clicked() {
                 *page -= 1;
             }
-            let label = ui.label(labels.page);
-            let mut value = *page + 1;
-            if ui
-                .add_enabled(
-                    pages > 0,
-                    egui::DragValue::new(&mut value).range(1..=pages.max(1)),
-                )
-                .labelled_by(label.id)
-                .changed()
-            {
-                *page = value - 1;
+            let current = if pages == 0 { 0 } else { *page + 1 };
+            let trigger = crate::outline_button(
+                ui,
+                Surface::Panel,
+                pages > 1,
+                Button::new(format!("{} {current} {} {pages}", labels.page, labels.of)),
+            )
+            .on_hover_text(labels.jump);
+            if pages > 1 {
+                crate::overlay::show(ui, &trigger, trigger.id.with("jump"), Some(170.0), |ui| {
+                    ui.label(labels.jump);
+                    let mut value = current;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut value)
+                                .range(1..=pages)
+                                .update_while_editing(false),
+                        )
+                        .accessible_name(labels.jump)
+                        .changed()
+                    {
+                        *page = value - 1;
+                    }
+                    for (label, target) in [(labels.first, 0), (labels.last, pages - 1)] {
+                        if crate::menu::row(
+                            ui,
+                            UiTokens::resolve(ui.ctx()),
+                            label,
+                            None,
+                            None,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            *page = target;
+                            crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
+                        }
+                    }
+                });
             }
-            ui.weak(format!("{} {pages}", labels.of));
             if arrow_button(ui, true, page.saturating_add(1) < pages, labels.next).clicked() {
                 *page += 1;
-            }
-            if boundary_button(ui, true, page.saturating_add(1) < pages, labels.last).clicked() {
-                *page = pages.saturating_sub(1);
             }
         })
         .response;
@@ -406,28 +424,29 @@ pub fn pagination_full(
             if let Some(before) = previous
                 && index > before + 1
             {
-                let jump = before + (index - before) / 2;
-                if ui
-                    .button("...")
-                    .accessible_name(format!("{} {}", labels.jump, jump + 1))
-                    .clicked()
-                {
-                    *page = jump;
-                }
+                ui.weak("…");
             }
-            if button(
+            let selected = *page == index;
+            let response = button(
                 ui,
                 Surface::Panel,
-                if *page == index {
+                if selected {
                     Action::Primary
                 } else {
                     Action::Tertiary
                 },
                 true,
                 Button::new((index + 1).to_string()),
-            )
-            .clicked()
-            {
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::RadioButton,
+                    true,
+                    selected,
+                    (index + 1).to_string(),
+                )
+            });
+            if response.clicked() {
                 *page = index;
             }
             previous = Some(index);
@@ -462,28 +481,6 @@ fn numbered_pages_stay_bounded_at_both_ends() {
         page_window(999, 1000).collect::<Vec<_>>(),
         [0, 995, 996, 997, 998, 999]
     );
-}
-
-fn boundary_button(ui: &mut Ui, end: bool, enabled: bool, name: &str) -> Response {
-    let atom = egui::Atom::paint(egui::Vec2::splat(14.0), move |ui, args| {
-        let center = args.rect.center();
-        let side = if end { 1.0 } else { -1.0 };
-        let angle = -side * std::f32::consts::FRAC_PI_2;
-        crate::paint_chevron(
-            ui,
-            center - egui::vec2(side * 1.5, 0.0),
-            angle,
-            args.fallback_text_color,
-        );
-        ui.painter().vline(
-            center.x + side * 4.0,
-            center.y - 4.0..=center.y + 4.0,
-            egui::Stroke::new(1.25, args.fallback_text_color),
-        );
-    });
-    crate::outline_button(ui, Surface::Panel, enabled, Button::new(atom))
-        .accessible_name(name)
-        .on_hover_text(name)
 }
 
 fn arrow_button(ui: &mut Ui, forward: bool, enabled: bool, name: &str) -> Response {
@@ -862,17 +859,13 @@ pub fn table_cell_styled<R>(
         egui::Align::Max => egui::Layout::right_to_left(egui::Align::Center),
     };
     let backdrop = style.fill.map(|_| ui.painter().add(egui::Shape::Noop));
-    let result = ui.allocate_ui_with_layout(size, layout, |ui| {
-        ui.set_min_size(size);
-        content(ui)
-    });
+    let result = crate::layout::slot(ui, size, layout, |ui| (ui.max_rect(), content(ui)));
+    let (rect, inner) = result.inner;
     if let Some((backdrop, fill)) = backdrop.zip(style.fill) {
-        ui.painter().set(
-            backdrop,
-            egui::Shape::rect_filled(result.response.rect, 0.0, fill),
-        );
+        ui.painter()
+            .set(backdrop, egui::Shape::rect_filled(rect, 0.0, fill));
     }
-    result
+    egui::InnerResponse::new(inner, result.response)
 }
 
 #[cfg(test)]
@@ -892,6 +885,40 @@ fn table_cells_align_contents_to_their_own_column_edges() {
             span >= 2.0 * size.x,
             "cells should reserve both columns: {span}"
         );
+    })
+    .drop_without_applying_deltas();
+}
+
+#[cfg(test)]
+#[test]
+fn oversized_cells_keep_neighboring_columns_and_row_height_fixed() {
+    let ctx = egui::Context::default();
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut next_columns = Vec::new();
+        let size = egui::vec2(100.0, 28.0);
+        let gap = ui.spacing().item_spacing;
+        for child_size in [size, egui::vec2(180.0, 50.0)] {
+            let row = ui.horizontal(|ui| {
+                let cell = table_cell_styled(
+                    ui,
+                    size,
+                    TableCellStyle {
+                        alignment: egui::Align::Min,
+                        fill: None,
+                    },
+                    |ui| {
+                        ui.allocate_exact_size(child_size, egui::Sense::hover());
+                        ui.clip_rect()
+                    },
+                );
+                assert_eq!(cell.inner, cell.response.rect);
+                let next = ui.allocate_exact_size(size, egui::Sense::hover()).0;
+                assert!((next.left() - cell.response.rect.right() - gap.x).abs() < 0.5);
+                next_columns.push(next);
+            });
+            assert!((row.response.rect.height() - size.y).abs() < 0.5);
+        }
+        assert_eq!(next_columns[0].left(), next_columns[1].left());
     })
     .drop_without_applying_deltas();
 }
@@ -1120,69 +1147,121 @@ fn table_sort_uses_the_selected_column_and_direction() {
     assert_eq!(rows.map(|row| row.1), [106, 61, 42]);
 }
 
-#[derive(Debug, Default)]
-pub struct MultiSelect {
+/// Caller-localized text for a searchable multi-select.
+#[derive(Clone, Copy, Debug)]
+pub struct MultiSelectLabels<'a> {
+    pub trigger: &'a str,
+    pub filter: &'a str,
+    pub clear_filter: Option<&'a str>,
+}
+
+/// Search and selection state. Use stable values when options can be reordered or renamed.
+#[derive(Debug)]
+pub struct MultiSelect<T = usize> {
     pub query: String,
-    pub selected: Vec<usize>,
+    pub selected: Vec<T>,
+}
+
+impl<T> Default for MultiSelect<T> {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            selected: Vec::new(),
+        }
+    }
 }
 
 impl MultiSelect {
+    /// Convenience for a fixed list whose indices are its selection values.
     pub fn show(&mut self, ui: &mut Ui, label: &str, hint: &str, options: &[&str]) -> Response {
+        self.show_choices(
+            ui,
+            MultiSelectLabels {
+                trigger: label,
+                filter: hint,
+                clear_filter: None,
+            },
+            &options.iter().copied().enumerate().collect::<Vec<_>>(),
+            str::to_owned,
+        )
+    }
+}
+
+impl<T: Copy + Eq + egui::AsIdSalt> MultiSelect<T> {
+    /// Shows the full list of choices with unique values. Filtering preserves selections
+    /// hidden by the query. Values removed from the full list are dropped from the selection.
+    /// The caller formats each remove action for the active locale.
+    pub fn show_choices(
+        &mut self,
+        ui: &mut Ui,
+        labels: MultiSelectLabels<'_>,
+        choices: &[(T, &str)],
+        remove_label: impl Fn(&str) -> String,
+    ) -> Response {
         let mut changed = false;
         let mut response = ui
             .vertical(|ui| {
                 let id = ui.make_persistent_id("multi-select-filter");
+                let state = id.with("was-open");
+                let was_open = ui.data(|data| data.get_temp::<bool>(state).unwrap_or(false));
+                let mut opened = false;
                 crate::dropdown_button(
                     ui,
                     Surface::Card,
                     crate::ButtonSpec::new(crate::ButtonStyle::Tonal, crate::ButtonTone::Menu),
-                    label,
+                    labels.trigger,
                     |ui| {
-                        TextField {
-                            placeholder: hint,
+                        opened = !ui.is_sizing_pass();
+                        let filter = TextField {
+                            placeholder: labels.filter,
+                            label: Some(labels.filter),
+                            clear_label: labels.clear_filter,
                             ..TextField::default()
                         }
                         .show(ui, id, &mut self.query);
+                        if opened && !was_open {
+                            filter.request_focus();
+                        }
                         let query = self.query.to_lowercase();
-                        let matching: Vec<(usize, &str)> = options
+                        let matching = choices
                             .iter()
                             .copied()
-                            .enumerate()
-                            .filter(|(_, option)| option.to_lowercase().contains(&query))
-                            .collect();
+                            .filter(|(_, label)| label.to_lowercase().contains(&query))
+                            .map(|choice| (choice.0, choice));
                         egui::ScrollArea::vertical()
                             .max_height(180.0)
                             .show(ui, |ui| {
-                                changed |= crate::multi_select(
+                                changed |= crate::multi_select_rows(
                                     ui,
                                     Surface::Dialog,
                                     &mut self.selected,
-                                    &matching,
+                                    matching,
                                 )
                                 .changed();
                             });
                     },
                 );
+                ui.data_mut(|data| data.insert_temp(state, opened));
+                let selected_count = self.selected.len();
                 ui.horizontal_wrapped(|ui| {
-                    self.selected.retain(|&i| {
-                        let Some(label) = options.get(i) else {
+                    self.selected.retain(|value| {
+                        let Some((_, label)) = choices.iter().find(|(key, _)| key == value) else {
                             return false;
                         };
-                        let remove = crate::button_with(
-                            ui,
-                            Surface::Card,
-                            crate::ButtonSpec::new(
-                                crate::ButtonStyle::Tonal,
-                                crate::ButtonTone::Secondary,
-                            )
-                            .geometry(crate::ButtonGeometry::PILL),
-                            egui::Button::new(format!("{label} ×")),
-                        )
-                        .clicked();
-                        changed |= remove;
-                        !remove
+                        let remove = ui
+                            .push_id(*value, |ui| {
+                                crate::patterns::removable_chip(
+                                    ui,
+                                    label,
+                                    &remove_label(label),
+                                    crate::ButtonTone::Secondary,
+                                )
+                            })
+                            .inner;
+                        !remove.clicked()
                     });
                 });
+                changed |= self.selected.len() != selected_count;
             })
             .response;
         if changed {
@@ -1246,6 +1325,45 @@ fn multi_select_keeps_its_popup_open_between_choices() {
     assert!(changed);
     assert!(click(rows[1].unwrap()).1);
     assert_eq!(select.selected, vec![0, 1]);
+}
+
+#[cfg(test)]
+#[test]
+fn multi_select_keeps_values_across_reordering_and_exposes_localized_removal() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut select = MultiSelect {
+        query: "FLAC".to_owned(),
+        selected: vec![("wav", 1)],
+    };
+    let mut frame = |choices: &[(_, &str)]| {
+        let mut changed = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            changed = select
+                .show_choices(
+                    ui,
+                    MultiSelectLabels {
+                        trigger: "Elegir formatos",
+                        filter: "Filtrar formatos",
+                        clear_filter: Some("Limpiar filtro"),
+                    },
+                    choices,
+                    |label| format!("Quitar {label}"),
+                )
+                .changed();
+        });
+        let update = output.platform_output.accesskit_update.take().unwrap();
+        output.drop_without_applying_deltas();
+        (changed, update)
+    };
+    frame(&[(("wav", 1), "WAV"), (("flac", 2), "FLAC")]);
+    let (changed, update) = frame(&[(("flac", 2), "FLAC"), (("wav", 1), "Audio WAV")]);
+    assert!(!changed);
+    assert!(update.nodes.iter().any(|(_, node)| {
+        node.role() == egui::accesskit::Role::Button && node.label() == Some("Quitar Audio WAV")
+    }));
+    assert!(frame(&[(("flac", 2), "FLAC")]).0);
+    assert!(select.selected.is_empty());
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1591,6 +1709,88 @@ pub struct CalendarRange {
     pub end: Option<CalendarDate>,
 }
 
+/// Two ordered month pages for a range picker. Linked pages always stay adjacent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalendarMonthPair {
+    months: [CalendarDate; 2],
+    linked: bool,
+}
+
+impl CalendarMonthPair {
+    pub fn consecutive(first: CalendarDate) -> Self {
+        let mut pair = Self {
+            months: [first; 2],
+            linked: true,
+        };
+        pair.set_left(first);
+        pair
+    }
+
+    pub fn months(self) -> [CalendarDate; 2] {
+        self.months
+    }
+
+    pub fn linked(self) -> bool {
+        self.linked
+    }
+
+    pub fn set_linked(&mut self, linked: bool) {
+        self.linked = linked;
+        self.set_left(self.months[0]);
+    }
+
+    pub fn set_left(&mut self, date: CalendarDate) {
+        let first = month_start(date).min(CalendarDate::new(9999, 11, 1));
+        let next = first.shift_month(1);
+        self.months = [
+            first,
+            if self.linked {
+                next
+            } else {
+                self.months[1].max(next)
+            },
+        ];
+    }
+
+    pub fn set_right(&mut self, date: CalendarDate) {
+        let last = month_start(date).max(CalendarDate::new(1, 2, 1));
+        let previous = last.shift_month(-1);
+        self.months = [
+            if self.linked {
+                previous
+            } else {
+                self.months[0].min(previous)
+            },
+            last,
+        ];
+    }
+}
+
+fn month_start(date: CalendarDate) -> CalendarDate {
+    CalendarDate::new(date.year, date.month, 1)
+}
+
+#[test]
+fn range_months_can_move_independently_or_as_an_adjacent_pair() {
+    let date = |year, month| CalendarDate::new(year, month, 1);
+    let mut pages = CalendarMonthPair::consecutive(date(2028, 12));
+    assert_eq!(pages.months(), [date(2028, 12), date(2029, 1)]);
+    pages.set_linked(false);
+    pages.set_right(date(2029, 3));
+    assert_eq!(pages.months(), [date(2028, 12), date(2029, 3)]);
+    pages.set_left(date(2029, 4));
+    assert_eq!(pages.months(), [date(2029, 4), date(2029, 5)]);
+    pages.set_linked(true);
+    pages.set_right(date(1, 1));
+    assert_eq!(pages.months(), [date(1, 1), date(1, 2)]);
+    pages.set_left(date(9999, 12));
+    assert_eq!(pages.months(), [date(9999, 11), date(9999, 12)]);
+    assert_eq!(
+        CalendarRange::month(date(2028, 2)).end,
+        Some(CalendarDate::new(2028, 2, 29))
+    );
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CalendarRangeEvent {
     Started(CalendarDate),
@@ -1601,6 +1801,20 @@ pub enum CalendarRangeEvent {
 }
 
 impl CalendarRange {
+    pub fn between(a: CalendarDate, b: CalendarDate) -> Self {
+        Self {
+            start: Some(a.min(b)),
+            end: Some(a.max(b)),
+        }
+    }
+
+    pub fn month(date: CalendarDate) -> Self {
+        Self::between(
+            month_start(date),
+            CalendarDate::new(date.year, date.month, month_days(date.year, date.month)),
+        )
+    }
+
     pub fn select(&mut self, day: CalendarDate) {
         self.select_with_event(day);
     }
@@ -1608,8 +1822,7 @@ impl CalendarRange {
     pub fn select_with_event(&mut self, day: CalendarDate) -> CalendarRangeEvent {
         if let (Some(start), None) = (self.start, self.end) {
             let (start, end) = (start.min(day), start.max(day));
-            self.start = Some(start);
-            self.end = Some(end);
+            *self = Self::between(start, end);
             CalendarRangeEvent::Completed { start, end }
         } else {
             self.start = Some(day);

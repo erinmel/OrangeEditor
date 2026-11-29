@@ -98,6 +98,13 @@ impl ControlSize {
     }
 }
 
+fn single_line_height(ui: &Ui) -> f32 {
+    ui.spacing()
+        .interact_size
+        .y
+        .max(ControlSize::Compact.height())
+}
+
 /// Control roles resolved from the installed [`theme::Theme`] palette, or from egui
 /// visuals when no palette is installed. A host override set with [`ControlColors::set`]
 /// also applies to shared controls drawn inside popups of the same egui context.
@@ -915,26 +922,49 @@ pub fn multi_select<T: Copy + PartialEq>(
     selected: &mut Vec<T>,
     choices: &[(T, &str)],
 ) -> Response {
-    let mut states: Vec<bool> = choices
-        .iter()
-        .map(|(choice, _)| selected.contains(choice))
-        .collect();
-    let mut rows: Vec<(&mut bool, &str)> = states
-        .iter_mut()
-        .zip(choices)
-        .map(|(state, (_, label))| (state, *label))
-        .collect();
-    let response = check_list(ui, surface, CheckStyle::Simple, &mut rows);
-    if response.changed() {
-        for ((choice, _), on) in choices.iter().zip(&states) {
-            if *on && !selected.contains(choice) {
-                selected.push(*choice);
-            } else if !*on {
-                selected.retain(|value| value != choice);
+    multi_select_rows(ui, surface, selected, choices.iter().copied().enumerate())
+}
+
+fn multi_select_rows<'a, T: Copy + PartialEq>(
+    ui: &mut Ui,
+    surface: Surface,
+    selected: &mut Vec<T>,
+    choices: impl IntoIterator<Item = (impl egui::AsIdSalt, (T, &'a str))>,
+) -> Response {
+    checklist_rows(ui, choices, |ui, (id, (choice, label))| {
+        let mut on = selected.contains(&choice);
+        let item = ui
+            .push_id(id, |ui| {
+                checkbox(ui, surface, CheckStyle::Simple, &mut on, label)
+            })
+            .inner;
+        if item.changed() {
+            if on {
+                selected.push(choice);
+            } else {
+                selected.retain(|value| *value != choice);
             }
         }
+        item
+    })
+}
+
+fn paint_clear_mark(ui: &Ui, rect: egui::Rect, ink: egui::Color32) {
+    let arm = (rect.width().min(rect.height()) * 0.25).min(3.5);
+    for sign in [-1.0, 1.0] {
+        let half = egui::vec2(arm, sign * arm);
+        ui.painter().line_segment(
+            [rect.center() - half, rect.center() + half],
+            egui::Stroke::new(1.4, ink),
+        );
     }
-    response
+}
+
+fn paint_clear_icon(ui: &Ui, rect: egui::Rect, ink: egui::Color32) {
+    #[cfg(feature = "icons")]
+    icons::ControlIcon::Clear.draw(ui, rect, ink);
+    #[cfg(not(feature = "icons"))]
+    paint_clear_mark(ui, rect, ink);
 }
 
 fn motion(ui: &Ui, response: &Response) -> (f32, f32) {
@@ -1148,11 +1178,21 @@ pub fn check_list(
     style: CheckStyle,
     choices: &mut [(&mut bool, &str)],
 ) -> Response {
+    checklist_rows(ui, choices, |ui, (value, label)| {
+        checkbox(ui, surface, style, value, label)
+    })
+}
+
+fn checklist_rows<T>(
+    ui: &mut Ui,
+    choices: impl IntoIterator<Item = T>,
+    mut draw: impl FnMut(&mut Ui, T) -> Response,
+) -> Response {
     let mut changed = false;
     let mut response = None;
     ui.vertical(|ui| {
-        for (value, label) in choices.iter_mut() {
-            let item = checkbox(ui, surface, style, value, label);
+        for choice in choices {
+            let item = draw(ui, choice);
             changed |= item.changed();
             response = Some(item);
         }
@@ -1331,7 +1371,8 @@ pub fn consume_plain_keys<const N: usize>(ui: &Ui, keys: [egui::Key; N]) -> [boo
 }
 
 /// Draws wrapping toolbar actions followed by a field that fills the remaining
-/// row. When the field would fall below its minimum width, it wraps below.
+/// row. All children inherit the enclosing control size. When the field
+/// would fall below its minimum width, it wraps below.
 pub fn action_row<R>(
     ui: &mut Ui,
     field_min: f32,
@@ -1339,9 +1380,10 @@ pub fn action_row<R>(
     field: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let full_width = ui.available_width().max(0.0);
+    let height = single_line_height(ui);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(SPACE_MEDIUM, SPACE_SMALL);
-        ControlSize::Standard.apply(ui.spacing_mut());
+        ui.spacing_mut().interact_size.y = height;
         actions(ui);
         let remaining = ui.available_rect_before_wrap().width().max(0.0);
         let width = if remaining >= field_min.min(full_width) {
@@ -1351,7 +1393,7 @@ pub fn action_row<R>(
             full_width
         };
         ui.allocate_ui_with_layout(
-            egui::vec2(width, CONTROL_HEIGHT),
+            egui::vec2(width, height),
             egui::Layout::top_down(egui::Align::Min),
             field,
         )
@@ -1965,8 +2007,8 @@ mod tests {
     }
 
     #[test]
-    fn action_row_preserves_order_and_wraps_the_field_at_narrow_widths() {
-        for (width, wraps) in [(200.0, true), (420.0, false)] {
+    fn action_row_aligns_shared_controls_and_wraps_the_field_at_narrow_widths() {
+        for (width, wraps) in [(285.0, true), (440.0, false)] {
             let ctx = egui::Context::default();
             ctx.run_ui(
                 egui::RawInput {
@@ -1977,40 +2019,84 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    let bounds = ui.available_rect_before_wrap();
-                    let mut action = egui::Rect::NOTHING;
-                    let field = action_row(
-                        ui,
-                        120.0,
-                        |ui| {
-                            action = ui
-                                .allocate_exact_size(
-                                    egui::vec2(124.0, CONTROL_HEIGHT),
-                                    egui::Sense::hover(),
-                                )
-                                .0;
-                        },
-                        |ui| {
-                            ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), CONTROL_HEIGHT),
-                                egui::Sense::hover(),
-                            )
-                            .0
-                        },
-                    );
-                    assert!(
-                        bounds.expand(1.0).contains_rect(field),
-                        "{width}: {bounds:?} does not contain {field:?}"
-                    );
-                    if wraps {
-                        assert!(
-                            field.top() >= action.bottom(),
-                            "{width}: {action:?}, {field:?}"
-                        );
-                        assert!((field.left() - bounds.left()).abs() < 1.0);
-                    } else {
-                        assert!(field.left() >= action.right());
-                        assert!((field.center().y - action.center().y).abs() < 1.0);
+                    let previous = ui.spacing().interact_size.y;
+                    for (index, size) in [
+                        ControlSize::Compact,
+                        ControlSize::Standard,
+                        ControlSize::Comfortable,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        ui.push_id(index, |ui| {
+                            size.apply(ui.spacing_mut());
+                            let bounds = ui.available_rect_before_wrap();
+                            let mut actions = [egui::Rect::NOTHING; 2];
+                            let field = action_row(
+                                ui,
+                                120.0,
+                                |ui| {
+                                    actions[0] = button(
+                                        ui,
+                                        Surface::Panel,
+                                        Action::Primary,
+                                        true,
+                                        Button::new("Apply").min_size(egui::vec2(124.0, 0.0)),
+                                    )
+                                    .rect;
+                                    actions[1] = ComboBox::from_id_salt("format")
+                                        .selected_text("WAV")
+                                        .width(76.0)
+                                        .show_select(ui, Surface::Panel, |_| ())
+                                        .response
+                                        .rect;
+                                },
+                                |ui| {
+                                    let id = ui.make_persistent_id("value");
+                                    if wraps {
+                                        fields::NumericField {
+                                            label: "Count",
+                                            placeholder: "1",
+                                            required: true,
+                                            range: 1..=10,
+                                            allowed: None,
+                                        }
+                                        .show(ui, id, &mut Some(1), |_| true, |_| "Invalid count")
+                                        .response
+                                        .rect
+                                    } else {
+                                        text_field(
+                                            ui,
+                                            Surface::Panel,
+                                            id,
+                                            &mut String::new(),
+                                            "Name",
+                                        )
+                                        .rect
+                                    }
+                                },
+                            );
+                            for rect in actions.into_iter().chain([field]) {
+                                assert!(
+                                    (rect.height() - size.height()).abs() < 1.0,
+                                    "{size:?} at width {width}: {rect:?}"
+                                );
+                                assert!(bounds.expand(1.0).contains_rect(rect), "{rect:?}");
+                            }
+                            for rect in &actions[1..] {
+                                assert!(
+                                    (rect.center().y - actions[0].center().y).abs() < 1.0,
+                                    "{size:?} at width {width}: {actions:?}, field: {field:?}"
+                                );
+                            }
+                            if wraps {
+                                assert!(field.top() >= actions[1].bottom());
+                            } else {
+                                assert!(field.left() >= actions[1].right());
+                                assert!((field.center().y - actions[1].center().y).abs() < 1.0);
+                            }
+                        });
+                        assert!((ui.spacing().interact_size.y - previous).abs() < 1.0);
                     }
                 },
             )

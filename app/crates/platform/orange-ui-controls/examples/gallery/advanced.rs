@@ -2,12 +2,12 @@ use std::time::Duration;
 
 use egui::{Button, Response, Ui};
 use orange_ui_controls::{
-    Action, Divider, Surface, UiTokens, button, components,
+    Action, ControlSize, Divider, Surface, UiTokens, button, components,
     navigation::{
-        self, CalendarDate, CalendarDayMarker, CalendarDayStyle, CalendarMonthStyle,
-        CalendarPickerConfig, CalendarRange, ClockPickerConfig, DayPeriodLabels, IntervalUnit,
-        MultiSelect, RepeatInterval, SearchDropdown, TableCellStyle, TableColumnWidths, TableSort,
-        TimeOfDay,
+        self, CalendarDate, CalendarDayMarker, CalendarDayStyle, CalendarMonthPair,
+        CalendarMonthStyle, CalendarPickerConfig, CalendarRange, ClockPickerConfig,
+        DayPeriodLabels, IntervalUnit, MultiSelect, MultiSelectLabels, RepeatInterval,
+        SearchDropdown, TableCellStyle, TableColumnWidths, TableSort, TimeOfDay,
     },
     overlay,
     patterns::{self, CheckState, OptionRow, OptionStyle, Tone},
@@ -30,38 +30,30 @@ pub(super) enum Glyph {
 }
 
 impl Glyph {
-    #[cfg(feature = "icons")]
-    fn icon(self) -> orange_ui_controls::icons::UiIcon {
-        use orange_ui_controls::icons::{Lucide, UiIcon, phosphor};
-        match self {
-            Self::Wave => UiIcon::Phosphor(phosphor::WAVEFORM),
-            Self::Files => UiIcon::Lucide(Lucide::Folder),
-            Self::Search => UiIcon::Material(orange_ui_controls::icons::SEARCH),
-            Self::Sun => UiIcon::Lucide(Lucide::Sun),
-            Self::Moon => UiIcon::Lucide(Lucide::Moon),
-            Self::Copy => UiIcon::Lucide(Lucide::Copy),
-            Self::Edit => UiIcon::Material(orange_ui_controls::icons::EDIT),
-            Self::Play => UiIcon::Lucide(Lucide::Play),
-            Self::Trash => UiIcon::Lucide(Lucide::Trash),
-            Self::Browse => UiIcon::Lucide(Lucide::FolderOpen),
-        }
+    pub(super) fn atom(self) -> egui::Atom<'static> {
+        egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+            self.draw(ui, args.rect, args.fallback_text_color)
+        })
     }
 
-    pub(super) fn atom(self) -> egui::Atom<'static> {
-        #[cfg(feature = "icons")]
-        {
-            self.icon().atom()
-        }
-        #[cfg(not(feature = "icons"))]
-        {
-            egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
-                self.draw(ui, args.rect, args.fallback_text_color)
-            })
-        }
-    }
     pub(super) fn draw(self, ui: &Ui, rect: egui::Rect, ink: egui::Color32) {
         #[cfg(feature = "icons")]
-        orange_ui_controls::icons::draw_centered_icon(ui, rect, self.icon(), ink);
+        {
+            use orange_ui_controls::icons::{self, ControlIcon, Lucide, UiIcon, phosphor};
+            let icon = match self {
+                Self::Files => return ControlIcon::Folder.draw(ui, rect, ink),
+                Self::Search => return ControlIcon::Search.draw(ui, rect, ink),
+                Self::Trash => return ControlIcon::Delete.draw(ui, rect, ink),
+                Self::Browse => return ControlIcon::OpenFolder.draw(ui, rect, ink),
+                Self::Wave => UiIcon::Phosphor(phosphor::WAVEFORM),
+                Self::Sun => UiIcon::Lucide(Lucide::Sun),
+                Self::Moon => UiIcon::Lucide(Lucide::Moon),
+                Self::Copy => UiIcon::Lucide(Lucide::Copy),
+                Self::Edit => UiIcon::Material(icons::EDIT),
+                Self::Play => UiIcon::Lucide(Lucide::Play),
+            };
+            icons::draw_centered_icon(ui, rect, icon, ink);
+        }
         #[cfg(not(feature = "icons"))]
         ui.painter().text(
             rect.center(),
@@ -174,7 +166,7 @@ pub(super) struct Catalog {
     services: [Status; 4],
     track_queries: [String; 2],
     step: usize,
-    dropdown: MultiSelect,
+    dropdown: MultiSelect<&'static str>,
     combo: usize,
     format_picker: SearchDropdown,
     region_picker: SearchDropdown,
@@ -193,7 +185,8 @@ pub(super) struct Catalog {
     date: CalendarDate,
     inline_date: CalendarDate,
     inline_month: CalendarDate,
-    range_month: CalendarDate,
+    calendar_agenda: bool,
+    range_months: CalendarMonthPair,
     range: CalendarRange,
     applied_range: CalendarRange,
     interval: RepeatInterval,
@@ -204,7 +197,7 @@ pub(super) struct Catalog {
     twelve_hour: bool,
     repeat_next: Option<f64>,
     repeat_count: u32,
-    bars: [u16; 2],
+    alarm: Option<jiff::Timestamp>,
     timestamp: Option<f32>,
     toasts: Vec<Toast>,
     next_toast: u64,
@@ -255,7 +248,8 @@ impl Default for Catalog {
             date: local_day(),
             inline_date: local_day(),
             inline_month: local_day(),
-            range_month: local_day(),
+            calendar_agenda: false,
+            range_months: CalendarMonthPair::consecutive(local_day()),
             range: CalendarRange::default(),
             applied_range: CalendarRange::default(),
             interval: RepeatInterval {
@@ -269,7 +263,7 @@ impl Default for Catalog {
             twelve_hour: false,
             repeat_next: None,
             repeat_count: 0,
-            bars: [1, 1],
+            alarm: None,
             timestamp: None,
             toasts: Vec::new(),
             next_toast: 0,
@@ -1087,19 +1081,26 @@ impl Catalog {
             });
         });
 
-        let options = ["WAV", "FLAC", "MP3", "Ogg"];
-        let format = ui.label("File format");
+        let formats = [
+            ("wav", "WAV"),
+            ("flac", "FLAC"),
+            ("mp3", "MP3"),
+            ("ogg", "Ogg"),
+        ];
+        let options = formats.map(|(_, label)| label);
+        let format = ui.strong("Export format");
         self.format_picker
             .show(
                 ui,
                 egui::Id::unique("gallery-format"),
                 &mut self.combo,
                 &options,
-                Some("Filter formats"),
+                Some("Search audio formats"),
                 |query, label| navigation::search_rank(query, label).is_some(),
             )
             .labelled_by(format.id);
-        let region = ui.label("Region · type a letter to jump");
+        ui.add_space(tokens.density.spacing().xs);
+        let region = ui.strong("Region");
         self.region_picker
             .show(
                 ui,
@@ -1109,17 +1110,42 @@ impl Catalog {
                 None,
                 |_, _| true,
             )
-            .labelled_by(region.id);
-        self.dropdown
-            .show(ui, "Select multiple formats", "Filter formats", &options);
-        let search = icon_button(ui, Glyph::Search, "Expand search");
+            .labelled_by(region.id)
+            .on_hover_text("Open the list, then type the first letter of a region.");
+        ui.add_space(tokens.density.spacing().xs);
+        ui.strong("Compatible formats");
+        self.dropdown.show_choices(
+            ui,
+            MultiSelectLabels {
+                trigger: "Choose formats",
+                filter: "Filter formats",
+                clear_filter: Some("Clear format filter"),
+            },
+            &formats,
+            |label| format!("Remove {label}"),
+        );
+        ui.separator();
+        let search_label = if self.expanded {
+            "Hide asset filters"
+        } else {
+            "Find assets"
+        };
+        let search = button(
+            ui,
+            Surface::Card,
+            Action::Toggle(self.expanded),
+            true,
+            Button::new((Glyph::Search.atom(), search_label)),
+        );
+        ui.ctx()
+            .accesskit_node_builder(search.id, |node| node.set_expanded(self.expanded));
         if search.clicked() {
             self.expanded = !self.expanded;
             ui.ctx()
                 .data_mut(|data| data.remove::<bool>(search.id.with("opened")));
         }
-        let width = ui.ctx().animate_bool(search.id, self.expanded) * ui.available_width();
-        if width > 38.0 {
+        if self.expanded {
+            let width = ui.available_width();
             let field = search_field(ui, "asset-search", &mut self.query, "Search assets", width);
             if self.expanded
                 && !ui
@@ -1131,7 +1157,13 @@ impl Catalog {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(search.id.with("opened"), true));
             }
-            let label = ui.weak("Filter");
+            if field.has_focus()
+                && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                self.expanded = false;
+                search.request_focus();
+            }
+            let label = ui.weak("Asset type");
             orange_ui_controls::pill_segmented(
                 ui,
                 tokens,
@@ -1143,15 +1175,21 @@ impl Catalog {
                     (Filter::Presets, "Presets"),
                 ],
             );
+            let query = self.query.to_lowercase();
+            let mut found = false;
             for (name, category) in [
                 ("rehearsal.wav", Filter::Wav),
                 ("Studio Preset", Filter::Presets),
             ] {
                 if (self.filter == Filter::All || self.filter == category)
-                    && name.to_lowercase().contains(&self.query.to_lowercase())
+                    && name.to_lowercase().contains(&query)
                 {
+                    found = true;
                     ui.label(name);
                 }
+            }
+            if !found {
+                ui.weak("No matching assets.");
             }
         }
     }
@@ -1207,16 +1245,14 @@ impl Catalog {
     fn dialogs(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.heading("Cards, dialogs and popovers");
         let deleted = self.deleted;
-        if patterns::structured_card(
+        let (rename, clear) = patterns::structured_card(
             ui,
             tokens,
             |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&self.project);
-                    patterns::badge(ui, tokens, Tone::Success, "Ready");
-                    if super::action(ui, "Rename").clicked() {
-                        self.draft.clone_from(&self.project);
-                        self.modal = Some(Dialog::Form);
+                    if !deleted {
+                        patterns::badge(ui, tokens, Tone::Success, "Take ready");
                     }
                 });
                 ui.weak("Session workspace");
@@ -1228,25 +1264,33 @@ impl Catalog {
                     "The rehearsal take is ready to review."
                 });
             },
-            |ui| super::action(ui, "Clear take").clicked(),
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let rename = super::action(ui, "Rename project").clicked();
+                    let clear = !deleted && super::action(ui, "Clear take").clicked();
+                    (rename, clear)
+                })
+                .inner
+            },
         )
-        .inner
-        {
+        .inner;
+        if rename {
+            self.draft.clone_from(&self.project);
+            self.modal = Some(Dialog::Form);
+        }
+        if clear {
             self.modal = Some(Dialog::Confirm);
         }
         ui.horizontal_wrapped(|ui| {
-            if super::action(ui, "Form").clicked() {
-                self.draft.clone_from(&self.project);
-                self.modal = Some(Dialog::Form);
-            }
             if super::action(ui, "Image preview").clicked() {
                 self.modal = Some(Dialog::Media);
             }
             if super::action(ui, "Settings tabs").clicked() {
                 self.modal = Some(Dialog::Settings);
             }
-            ui.menu_button("Popover", |ui| {
-                ui.strong("Session defaults");
+            let defaults = super::action(ui, "Session defaults");
+            overlay::show(ui, &defaults, defaults.id.with("defaults"), None, |ui| {
+                ui.strong("Audio defaults");
                 ui.label("48 kHz · 256 samples");
             });
             super::action(ui, "Tooltip").on_hover_ui(|ui| {
@@ -1294,6 +1338,9 @@ impl Catalog {
             Dialog::Settings => "Session settings",
             Dialog::Media => "Image preview",
         };
+        let focus = ui.scope_id().with("rename-focus");
+        let autofocus = matches!(kind, Dialog::Form)
+            && !ui.data(|data| data.get_temp::<bool>(focus).unwrap_or_default());
         let response = patterns::dialog(
             ui.ctx(),
             ui.scope_id().with("patterns-dialog"),
@@ -1318,8 +1365,23 @@ impl Catalog {
                         ui.label("Clear the rehearsal take from this demo session.");
                     }
                     Dialog::Form => {
-                        ui.label("Project name");
-                        ui.text_edit_singleline(&mut self.draft);
+                        ControlSize::Standard.apply(ui.spacing_mut());
+                        orange_ui_controls::form_grid("rename-project").show(ui, |ui| {
+                            let label = ui.label("Project name");
+                            let input = orange_ui_controls::fields::TextField {
+                                placeholder: "Project name",
+                                char_limit: Some(80),
+                                surface: Some(Surface::Dialog),
+                                ..Default::default()
+                            }
+                            .show(ui, label.id.with("edit"), &mut self.draft)
+                            .labelled_by(label.id);
+                            if autofocus && !ui.is_sizing_pass() {
+                                input.request_focus();
+                                ui.data_mut(|data| data.insert_temp(focus, true));
+                            }
+                            ui.end_row();
+                        });
                     }
                     Dialog::Media => paint_media_preview(ui, tokens),
                     Dialog::Settings => {
@@ -1348,6 +1410,9 @@ impl Catalog {
                     Dialog::Settings | Dialog::Media => "Done",
                 };
                 ui.horizontal_wrapped(|ui| {
+                    if matches!(kind, Dialog::Form) {
+                        ControlSize::Standard.apply(ui.spacing_mut());
+                    }
                     let action = if matches!(kind, Dialog::Confirm) {
                         Action::Destructive
                     } else {
@@ -1361,7 +1426,8 @@ impl Catalog {
                         Button::new(label),
                     )
                     .clicked();
-                    let cancel = super::dialog_action(ui, "Cancel").clicked();
+                    let cancel = matches!(kind, Dialog::Form | Dialog::Confirm)
+                        && super::dialog_action(ui, "Cancel").clicked();
                     (accept, cancel)
                 })
                 .inner
@@ -1380,35 +1446,43 @@ impl Catalog {
         }
         if accept || cancel || response.close.is_some() {
             self.modal = None;
+            ui.data_mut(|data| data.remove::<bool>(focus));
         }
     }
 
     fn calendars(&mut self, ui: &mut Ui) {
         ui.heading("Calendar and date ranges");
         let theme = UiTokens::resolve(ui.ctx()).theme;
-        let decorate = |date: CalendarDate| match date.parts().2 {
-            8 => CalendarDayStyle {
-                marker: Some(CalendarDayMarker {
+        let today = local_day();
+        let events = [
+            (
+                8,
+                CalendarDayMarker {
                     color: theme.primary,
                     label: "Recording session",
-                }),
-                ..Default::default()
-            },
-            17 => CalendarDayStyle {
-                marker: Some(CalendarDayMarker {
+                },
+            ),
+            (
+                17,
+                CalendarDayMarker {
                     color: theme.success(),
                     label: "Mix approved",
-                }),
-                ..Default::default()
-            },
-            23 => CalendarDayStyle {
-                marker: Some(CalendarDayMarker {
+                },
+            ),
+            (
+                23,
+                CalendarDayMarker {
                     color: theme.warning,
                     label: "Delivery due",
-                }),
-                ..Default::default()
-            },
-            _ => CalendarDayStyle::default(),
+                },
+            ),
+        ];
+        let decorate = |date: CalendarDate| CalendarDayStyle {
+            fill: (date == today).then_some(theme.bg_surface().lerp_to_gamma(theme.primary, 0.22)),
+            marker: events
+                .iter()
+                .find_map(|&(day, marker)| (date.parts().2 == day).then_some(marker)),
+            ..Default::default()
         };
         let month_style = |level| CalendarMonthStyle {
             max_width: 280.0,
@@ -1431,7 +1505,7 @@ impl Catalog {
                     months: Some(MONTHS),
                     previous: "Previous month",
                     next: "Next month",
-                    today: Some((local_day(), "Today")),
+                    today: Some((today, "Today")),
                 },
                 month_style(1),
             )
@@ -1440,15 +1514,42 @@ impl Catalog {
 
         ui.separator();
         ui.strong("Month and year only");
-        month_header(ui, &mut self.month_only);
+        month_header(ui, &mut self.month_only, |_| {});
         ui.separator();
-        ui.strong("Inline date");
-        month_header(ui, &mut self.inline_month);
-        if super::action(ui, "Today").clicked() {
-            self.inline_date = local_day();
-            self.inline_month = self.inline_date;
+        let view = ui.strong("Session calendar");
+        orange_ui_controls::pill_segmented(
+            ui,
+            UiTokens::resolve(ui.ctx()),
+            &view,
+            &mut self.calendar_agenda,
+            &[(false, "Month"), (true, "Agenda")],
+        );
+        let mut jump = false;
+        month_header(ui, &mut self.inline_month, |ui| {
+            jump = super::action(ui, "Today").clicked();
+        });
+        if jump {
+            self.inline_date = today;
+            self.inline_month = today;
         }
-        if let Some(date) = navigation::calendar_month_styled(
+        if self.calendar_agenda {
+            let (year, month, _) = self.inline_month.parts();
+            for (day, event) in events {
+                let date = CalendarDate::new(year, month, day);
+                let label = format!("{date}  {}", event.label);
+                if button(
+                    ui,
+                    Surface::Card,
+                    Action::Toggle(date == self.inline_date),
+                    true,
+                    Button::new(label),
+                )
+                .clicked()
+                {
+                    self.inline_date = date;
+                }
+            }
+        } else if let Some(date) = navigation::calendar_month_styled(
             ui,
             ui.scope_id().with("single"),
             self.inline_month,
@@ -1465,13 +1566,19 @@ impl Catalog {
         ui.strong("Date range");
         let draw_months = |ui: &mut Ui, gallery: &mut Self| {
             let selected = gallery.range;
-            let mut choose = |ui: &mut Ui, index: i32| {
-                let month = gallery.range_month.shift_month(index);
-                let (year, number, _) = month.parts();
-                ui.label(
-                    egui::RichText::new(format!("{} {year}", MONTHS[usize::from(number - 1)]))
-                        .strong(),
-                );
+            let mut choose = |ui: &mut Ui, index: usize| {
+                let mut month = gallery.range_months.months()[index];
+                ui.push_id(("range-month-header", index), |ui| {
+                    month_header(ui, &mut month, |_| {});
+                });
+                if month != gallery.range_months.months()[index] {
+                    if index == 0 {
+                        gallery.range_months.set_left(month);
+                    } else {
+                        gallery.range_months.set_right(month);
+                    }
+                }
+                let month = gallery.range_months.months()[index];
                 if let Some(date) = navigation::calendar_month_styled(
                     ui,
                     ui.scope_id().with(index),
@@ -1516,18 +1623,28 @@ impl Catalog {
                             value.map_or_else(|| "Choose date".to_owned(), |date| date.to_string());
                         ui.label(format!("{label}  {value}"));
                     }
-                    if (self.range.start.is_some() || self.applied_range.start.is_some())
-                        && super::action(ui, "Clear dates").clicked()
-                    {
+                    if self.range.start.is_some() && super::action(ui, "Clear dates").clicked() {
                         self.range = CalendarRange::default();
-                        self.applied_range = CalendarRange::default();
                     }
                 });
                 ui.separator();
-                month_header(ui, &mut self.range_month);
-                if super::action(ui, "Today").clicked() {
-                    self.range_month = local_day();
-                }
+                ui.horizontal_wrapped(|ui| {
+                    let mut linked = self.range_months.linked();
+                    if super::check(ui, &mut linked, "Keep months together").changed() {
+                        self.range_months.set_linked(linked);
+                    }
+                    if super::action(ui, "Today").clicked() {
+                        self.range_months.set_left(today);
+                    }
+                    for (label, month) in
+                        [("This month", today), ("Next month", today.shift_month(1))]
+                    {
+                        if super::action(ui, label).clicked() {
+                            self.range = CalendarRange::month(month);
+                            self.range_months.set_left(month);
+                        }
+                    }
+                });
                 draw_months(ui, self);
                 if self.range.start.is_some() && self.range.end.is_none() {
                     ui.weak("Choose an end date");
@@ -1538,7 +1655,8 @@ impl Catalog {
                     "Apply dates",
                     "Cancel",
                     orange_ui_controls::ButtonTone::Primary,
-                    self.range.end.is_some() && self.range != self.applied_range,
+                    (self.range.end.is_some() || self.range.start.is_none())
+                        && self.range != self.applied_range,
                 );
                 if cancel.clicked() {
                     self.range = self.applied_range;
@@ -1571,6 +1689,7 @@ impl Catalog {
                 confirm: "Done",
             },
         );
+        self.alarm(ui);
         ui.separator();
         ui.strong("Recurring interval");
         let old_interval = self.interval;
@@ -1609,30 +1728,37 @@ impl Catalog {
         self.recurring_timer(ui, old_interval != self.interval);
         ui.separator();
         self.timer(ui);
-        ui.add_space(tokens.density.spacing().md);
-        ui.label("Musical position · four beats per bar");
-        ui.weak("Choose the bar, then the beat within it.");
-        for (i, (label, max)) in [("Bar", 9999), ("Beat", 4)].into_iter().enumerate() {
-            ui.horizontal(|ui| {
-                let name = ui.label(label);
-                if ui
-                    .add_enabled(self.bars[i] > 1, Button::new("−"))
-                    .accessible_name(format!("Previous {label}"))
-                    .clicked()
-                {
-                    self.bars[i] -= 1;
+    }
+
+    fn alarm(&mut self, ui: &mut Ui) {
+        let now = jiff::Zoned::now();
+        ui.horizontal_wrapped(|ui| {
+            if let Some(alarm) = self.alarm {
+                let local = alarm.to_zoned(now.time_zone().clone());
+                ui.label(format!(
+                    "Alarm set for {} at {}",
+                    local.date(),
+                    local.time()
+                ));
+                if super::action(ui, "Cancel alarm").clicked() {
+                    self.alarm = None;
                 }
-                ui.add(egui::DragValue::new(&mut self.bars[i]).range(1..=max))
-                    .labelled_by(name.id);
-                if ui
-                    .add_enabled(self.bars[i] < max, Button::new("+"))
-                    .accessible_name(format!("Next {label}"))
-                    .clicked()
-                {
-                    self.bars[i] += 1;
-                }
-            });
-        }
+            } else if super::action(ui, "Set alarm for this time").clicked() {
+                let [hour, minute, second] =
+                    self.time.parts().map(|part| i8::try_from(part).unwrap());
+                let zone = now.time_zone();
+                let at = |date: jiff::civil::Date| {
+                    date.at(hour, minute, second, 0)
+                        .to_zoned(zone.clone())
+                        .ok()
+                        .map(|time| time.timestamp())
+                };
+                self.alarm = at(now.date())
+                    .filter(|&time| time > now.timestamp())
+                    .or_else(|| now.date().tomorrow().ok().and_then(at));
+                ui.ctx().request_repaint();
+            }
+        });
     }
 
     fn recurring_timer(&mut self, ui: &mut Ui, interval_changed: bool) {
@@ -1695,6 +1821,31 @@ impl Catalog {
             }
         }
         let change_mode = super::check(ui, &mut self.stopwatch, "Stopwatch mode").changed();
+        if !self.stopwatch && self.timer_started.is_none() {
+            let label = ui.label("Duration in seconds");
+            let mut duration = Some(seconds.ceil() as u32);
+            let edit = orange_ui_controls::fields::NumericField {
+                label: "Duration in seconds",
+                placeholder: "0–86400",
+                required: true,
+                range: 0..=86_400,
+                allowed: None,
+            }
+            .show(
+                ui,
+                ui.scope_id().with("countdown-duration"),
+                &mut duration,
+                |_| true,
+                |_| "Enter a whole number from 0 through 86400.",
+            );
+            edit.response.labelled_by(label.id);
+            if edit.committed
+                && let Some(duration) = duration
+            {
+                seconds = f64::from(duration);
+                self.timer_seconds = seconds;
+            }
+        }
         let shown = seconds.ceil() as u64;
         ui.monospace(format!(
             "{:02}:{:02}:{:02}",
@@ -1795,6 +1946,14 @@ impl Catalog {
     }
 
     pub(super) fn toasts(&mut self, ui: &Ui, tokens: UiTokens) {
+        if let Some(alarm) = self.alarm {
+            if jiff::Timestamp::now() >= alarm {
+                self.alarm = None;
+                self.push_toast(ui, Tone::Info, "Alarm due");
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
+        }
         let now = ui.input(|input| input.time);
         let remaining = |toast: &Toast| {
             toast
@@ -1935,7 +2094,7 @@ fn local_day() -> CalendarDate {
     )
 }
 
-fn month_header(ui: &mut Ui, date: &mut CalendarDate) {
+fn month_header(ui: &mut Ui, date: &mut CalendarDate, actions: impl FnOnce(&mut Ui)) {
     ui.horizontal_wrapped(|ui| {
         let (year, month, day) = date.parts();
         if super::action(ui, "<")
@@ -1994,6 +2153,7 @@ fn month_header(ui: &mut Ui, date: &mut CalendarDate) {
         {
             *date = date.shift_month(1);
         }
+        actions(ui);
     });
 }
 

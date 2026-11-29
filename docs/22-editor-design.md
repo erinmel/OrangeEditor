@@ -417,9 +417,26 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Arrow keys move between matches and Enter selects a command. Leaving search
   returns to the previous disclosure state. The
   System tile previews Light and Dark together. `ResponsiveGrid` reflows these
-  previews with the available width and `ScrollView` delegates wheel and drag
-  scrolling to egui with reserved or overlay rails. `Scrollbar` also exposes
-  a normalized offset, vector rail ticks, grip patterns and optional steppers.
+  previews with the available width. Grid cells keep their column width and
+  contribute their measured height to the row. Table cells reserve both
+  dimensions so oversized content cannot shift a neighboring column.
+  For custom layouts, `layout::slot` reserves both dimensions, and
+  `layout::bounded_width` reserves a width and measures the child's height.
+  Use the latter inside a wrapping flex row for a child with a known width.
+  Centered groups, settings controls, and custom tree content clip horizontal
+  overflow at their assigned width. Tree indentation applies inside that
+  boundary and custom previews can still grow vertically.
+  `ScrollView` supports fixed gutters and floating overlays. Either can be
+  permanent, reveal on hover, or reveal during scrolling and near the rail.
+  Gutter space stays reserved as the bars fade and widen. The transitions
+  follow shared motion settings, and high contrast keeps handles visible.
+  A middle click anchors browser-style autoscroll. The pointer's distance
+  from the anchor controls speed and direction on enabled axes. Another
+  click, wheel input or Escape stops it. Holding the middle button while
+  moving gives temporary autoscroll that stops on release. Hosts can turn
+  this off through `ScrollViewOptions::middle_autoscroll`.
+  `Scrollbar` also exposes a normalized offset, vector rail ticks, grip patterns
+  and optional steppers.
   Hosts can override the thumb radius independently with
   `UiTokens::set_scrollbar_thumb_radius`.
 
@@ -434,6 +451,14 @@ Click either connector, then click the opposite endpoint to wire without draggin
   in memory for the session. The shared controls take prepared textures and
   labels from the host.
 
+  `PhotoCrop` shows the source and a crop frame with square, fixed-ratio and
+  free aspect modes. Drag the frame or use the arrow keys to pan. The free
+  crop handle resizes both dimensions. Scrolling zooms around the pointer,
+  and the slider zooms around the center. Quarter-turn and reset controls
+  apply to the draft. A square crop can show a circular avatar preview. Hosts
+  can validate source file bytes and pixel dimensions with `PhotoLimits` and
+  own decoding and encoding. The output cap applies to the longer edge.
+
   Media controls present host-owned streams and return events; decoding,
   capture and audio stay in the host. `video::VideoPlayer` letterboxes the
   frame in a 16:9 viewport. Its overlay bar has play, a scrubber with a time
@@ -441,13 +466,13 @@ Click either connector, then click the opposite endpoint to wire without draggin
   the bar fades after three seconds without pointer movement; it stays while
   paused or while one of its controls has focus. The focused player answers
   Space or K, J and L (10 s), Left and Right (5 s), Home, End, Up, Down, M and
-  F. `voice::VoiceRecorder` records while the microphone is held, cancels on a
-  left slide and locks for hands-free recording on an upward slide. Clicking
-  or pressing Enter also records hands-free. Escape cancels; a release before
-  the minimum length discards the take with a hint, and an optional limit
-  stops for review. The recorder shows a pulsing indicator, the elapsed time
-  and a scrolling level waveform, and offers pause, resume, stop, discard and
-  send. `voice::VoiceMessage` plays a take back in a bubble with a seekable
+  F. `voice::VoiceRecorder` records while the microphone is held. Gesture
+  progress shows how far to slide left to cancel or up to lock. Enter or an
+  optional hands-free button starts a locked recording. Escape cancels, a
+  short hold is discarded with a hint, and an optional limit stops for review.
+  During capture the composer shows elapsed time and live levels alongside
+  pause, resume, review, discard and send actions. `voice::VoiceMessage` plays
+  a take back in a bubble with a seekable
   waveform that fills as it plays, the time left, a 1×, 1.5× and 2× speed chip
   and an unheard dot. `media::CameraCapture` wraps `CameraPreview` with a
   source picker, mirror, an off, 3 s or 10 s timer, a shutter flash and a
@@ -469,15 +494,23 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Data-table headers and cells share column widths and alignment. Column filters
   keep validated applied conditions separate from the draft and group identical
   values by stable keys. Numeric duration input accepts seconds, M:SS and H:MM:SS.
+  `NumericField<T>` holds a text draft through incomplete edits. It applies a
+  valid integer or decimal on Enter or focus loss and discards the draft on
+  Escape. Hosts can require a value, set bounds or allowed values, and supply
+  a verifier and localized errors.
   Calendar range selection stores ordered endpoints and draws one band per week
-  within valid days. Hosts supply date labels and the current date. Clock wheels
+  within valid days. `CalendarMonthPair` keeps two month pages ordered and
+  supports adjacent linked pages or independent navigation. Hosts supply
+  date labels and the current date. The gallery includes an agenda, whole-month
+  presets and an alarm that runs while the gallery is open. Clock wheels
   support keyboard arrows, scrolling and vertical dragging. The popup publishes
   the typed time when confirmed, and repeating intervals carry their own unit.
 
   Color pickers can render inline, from a swatch, or as a compact editable
   input. The square and standalone triangle select saturation and value with
   a separate hue slider. The HSV wheel selects hue on the ring and saturation
-  and value in its rotating triangle. Other options include alpha, text formats,
+  and value in a fixed triangle. The ring and triangle use anti-aliased edges.
+  Other options include alpha, text formats,
   recent and favorite swatches, and live or staged application. Hosts can
   serialize `PaletteHistory` between runs. The gallery saves swatch history in
   its per-user application state. The eyedropper samples a desktop pixel using
@@ -827,6 +860,14 @@ public `orange_editor_ui::controls` module supplies its localized labels and
 icon defaults. Applications embedding the editor can reuse the controls with
 their own egui theme.
 
+The searchable multi-select uses stable choice values so reordering or
+localizing options preserves the selection. Its popup and inline checklist
+share checkbox rendering. The host supplies the trigger, filter and remove
+labels. Applied filter chips and selected values use the same remove action.
+With the icons feature, `icons::ControlIcon` supplies shared search, clear,
+delete and folder icons. Hosts install the bundled assets with
+`icons::install` and can override individual roles per egui context.
+
 The command toolbar, tab strips, and browsing trees each contribute one Tab
 stop. Arrow keys move within the group. Tab or Shift+Tab leaves it. Delete
 closes a focused closable tab. When Save and Save As are adjacent in the
@@ -855,6 +896,15 @@ shared 6 point radius. Settings uses compact controls for shortcut editing and
 standard controls for forms. Its content uses the dialog layer. Its sidebar and
 padded sidebar action area use the panel layer. Light and Dark provide the same
 semantic roles.
+
+Set `ControlSize` once in the enclosing UI scope when a form or toolbar needs a
+specific size. Single-line text and numeric fields use the same interaction
+height as neighboring buttons and dropdown triggers. `action_row` inherits
+the scope's height and moves the trailing field below the actions when it
+cannot keep its minimum width. Let the form or toolbar decide field width.
+Field borders and focus indicators draw inside the field so the text and
+neighboring controls stay in place. Validation messages can extend the row
+vertically beneath the field.
 
 The shared `orange_ui_controls::color_picker` popup uses a saturation and
 brightness square, vertical hue and alpha bars, and editable 8-bit RGB or

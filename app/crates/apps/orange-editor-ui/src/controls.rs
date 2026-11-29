@@ -1,5 +1,6 @@
 //! Editor defaults for the reusable egui controls.
-use crate::{i18n::t, icons};
+use crate::i18n::t;
+use orange_ui_controls::icons::ControlIcon;
 
 pub use orange_ui_controls::{
     Action, ButtonGeometry, ButtonSpec, ButtonStyle, ButtonTone, ControlState, Dropdown, Surface,
@@ -23,7 +24,7 @@ pub fn search(ui: &mut egui::Ui, salt: &str, query: &mut String, hint: &str) -> 
         salt,
         query,
         hint,
-        icons::centered(icons::SEARCH),
+        ControlIcon::Search.atom(),
         t("clear-search"),
         None,
     )
