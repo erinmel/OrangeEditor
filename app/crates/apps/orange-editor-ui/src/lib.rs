@@ -2518,110 +2518,107 @@ impl Editor {
         ui.ctx().accesskit_node_builder(field.id, |node| {
             node.set_label(t("search-hint"));
         });
-        egui::ScrollArea::vertical()
-            .id_salt("node-catalogue")
-            .show(ui, |ui| {
-                let searching = self.catalogue.is_searching();
-                let show_comment =
-                    self.document.is_some() && comments::matches(self.catalogue.query());
-                let language = if self.language.is_empty() {
-                    i18n::DEFAULT_LOCALE
-                } else {
-                    self.language.as_str()
-                };
-                let channels = self.dispatch_channels();
-                let results = self
-                    .palette
-                    .get(host, self.catalogue.query(), language, &channels);
-                // The catalogue appends converter groups after ordinary node categories.
-                let (nodes, conversions) =
-                    results
-                        .groups
-                        .split_at(results.groups.partition_point(|(_, items)| {
-                            items
-                                .first()
-                                .is_none_or(|item| !item.id.starts_with(palette::CONVERSION))
-                        }));
-                let found_count = results
+        controls::scroll_list(ui, "node-catalogue", |ui| {
+            let searching = self.catalogue.is_searching();
+            let show_comment = self.document.is_some() && comments::matches(self.catalogue.query());
+            let language = if self.language.is_empty() {
+                i18n::DEFAULT_LOCALE
+            } else {
+                self.language.as_str()
+            };
+            let channels = self.dispatch_channels();
+            let results = self
+                .palette
+                .get(host, self.catalogue.query(), language, &channels);
+            // The catalogue appends converter groups after ordinary node categories.
+            let (nodes, conversions) =
+                results
                     .groups
-                    .iter()
-                    .map(|(_, items)| items.len())
-                    .sum::<usize>();
-                if found_count == 0 && searching && !show_comment {
-                    ui.weak(t("no-node-matches"));
-                }
-                let navigation =
-                    self.catalogue
-                        .update(input, &field, found_count + usize::from(show_comment));
-                let nodes = catalogue_nodes(nodes, conversions, show_comment, searching, language);
-                let flat: Vec<&PaletteItem> =
-                    results.groups.iter().flat_map(|(_, items)| items).collect();
-                let comment = PaletteItem {
-                    id: comments::DEFINITION.to_owned(),
-                    label: t("canvas-comment").to_owned(),
-                    package: String::new(),
-                    purpose: t("canvas-comment-help").to_owned(),
-                };
-                let draft = self.document.as_ref().map(|document| &document.draft);
-                let previews = &mut self.previews;
-                let show_previews = self.node_search_previews;
-                let response = tree::TreeView {
-                    surface: Surface::Panel,
-                    style: self.tree_style,
-                    default_open: false,
-                    prefiltered: true,
-                    ..tree::TreeView::new("node-catalogue")
-                }
-                .show_with(
-                    ui,
-                    &nodes,
-                    None,
-                    self.catalogue.query(),
-                    &navigation,
-                    |ui, row| {
-                        let item = match row.node.key {
-                            CatalogueKey::Item(index) => flat[index],
-                            _ => &comment,
-                        };
-                        let preview = if item.id == comments::DEFINITION {
-                            if show_previews {
-                                palette::ResultPreview::Comment
-                            } else {
-                                palette::ResultPreview::None
-                            }
+                    .split_at(results.groups.partition_point(|(_, items)| {
+                        items
+                            .first()
+                            .is_none_or(|item| !item.id.starts_with(palette::CONVERSION))
+                    }));
+            let found_count = results
+                .groups
+                .iter()
+                .map(|(_, items)| items.len())
+                .sum::<usize>();
+            if found_count == 0 && searching && !show_comment {
+                ui.weak(t("no-node-matches"));
+            }
+            let navigation =
+                self.catalogue
+                    .update(input, &field, found_count + usize::from(show_comment));
+            let nodes = catalogue_nodes(nodes, conversions, show_comment, searching, language);
+            let flat: Vec<&PaletteItem> =
+                results.groups.iter().flat_map(|(_, items)| items).collect();
+            let comment = PaletteItem {
+                id: comments::DEFINITION.to_owned(),
+                label: t("canvas-comment").to_owned(),
+                package: String::new(),
+                purpose: t("canvas-comment-help").to_owned(),
+            };
+            let draft = self.document.as_ref().map(|document| &document.draft);
+            let previews = &mut self.previews;
+            let show_previews = self.node_search_previews;
+            let response = tree::TreeView {
+                surface: Surface::Panel,
+                style: self.tree_style,
+                default_open: false,
+                prefiltered: true,
+                ..tree::TreeView::new("node-catalogue")
+            }
+            .show_with(
+                ui,
+                &nodes,
+                None,
+                self.catalogue.query(),
+                &navigation,
+                |ui, row| {
+                    let item = match row.node.key {
+                        CatalogueKey::Item(index) => flat[index],
+                        _ => &comment,
+                    };
+                    let preview = if item.id == comments::DEFINITION {
+                        if show_previews {
+                            palette::ResultPreview::Comment
                         } else {
-                            show_previews
-                                .then(|| previews.card(host, None, &item.id))
-                                .flatten()
-                                .map_or(palette::ResultPreview::None, palette::ResultPreview::Node)
-                        };
-                        let leaf = palette::result_row(
-                            ui,
-                            &item.label,
-                            &item.purpose,
-                            None,
-                            row.current,
-                            preview,
-                            Some(&item.id),
-                        );
-                        if leaf.drag_started() {
-                            let card = (item.id != comments::DEFINITION)
-                                .then(|| previews.card(host, draft, &item.id).cloned())
-                                .flatten();
-                            leaf.dnd_set_drag_payload(palette::PaletteDrag {
-                                item: item.clone(),
-                                card,
-                            });
+                            palette::ResultPreview::None
                         }
-                        leaf
-                    },
-                );
-                add = match response.activated {
-                    Some(CatalogueKey::Item(index)) => Some(flat[index].id.clone()),
-                    Some(CatalogueKey::Comment) => Some(comments::DEFINITION.to_owned()),
-                    _ => None,
-                };
-            });
+                    } else {
+                        show_previews
+                            .then(|| previews.card(host, None, &item.id))
+                            .flatten()
+                            .map_or(palette::ResultPreview::None, palette::ResultPreview::Node)
+                    };
+                    let leaf = palette::result_row(
+                        ui,
+                        &item.label,
+                        &item.purpose,
+                        None,
+                        row.current,
+                        preview,
+                        Some(&item.id),
+                    );
+                    if leaf.drag_started() {
+                        let card = (item.id != comments::DEFINITION)
+                            .then(|| previews.card(host, draft, &item.id).cloned())
+                            .flatten();
+                        leaf.dnd_set_drag_payload(palette::PaletteDrag {
+                            item: item.clone(),
+                            card,
+                        });
+                    }
+                    leaf
+                },
+            );
+            add = match response.activated {
+                Some(CatalogueKey::Item(index)) => Some(flat[index].id.clone()),
+                Some(CatalogueKey::Comment) => Some(comments::DEFINITION.to_owned()),
+                _ => None,
+            };
+        });
         if let Some(definition) = add {
             if definition == comments::DEFINITION {
                 self.add_canvas_comment(self.canvas.paste_place());
@@ -2701,7 +2698,7 @@ impl Editor {
         }
         ui.add_space(4.0);
         let wanted = orange_host::SearchQuery::new(&self.package_search);
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        controls::scroll_list(ui, "package-list", |ui| {
             let mut shown = 0;
             let mut access_change = None;
             let mut switch = None;

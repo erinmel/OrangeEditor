@@ -29,3 +29,28 @@ pub fn search(ui: &mut egui::Ui, salt: &str, query: &mut String, hint: &str) -> 
         None,
     )
 }
+
+/// Scrolls a dock or settings list with a fixed gutter and a thumb that reveals on hover.
+pub(crate) fn scroll_list<R>(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    use orange_ui_controls::scroll_view::{Layout, ScrollView, ScrollViewOptions, Visibility};
+
+    ScrollView {
+        layout: Layout::ReservedGutter,
+        ..Default::default()
+    }
+    .show_with_options(
+        ui,
+        orange_ui_controls::UiTokens::resolve(ui.ctx()),
+        egui::ScrollArea::vertical().id_salt(id),
+        ScrollViewOptions {
+            visibility: Visibility::OnHover,
+            middle_autoscroll: false,
+        },
+        contents,
+    )
+    .inner
+}

@@ -42,8 +42,8 @@ Check and Save have priority over less frequent commands. In Customize toolbar,
 drag a command or spacing item, or use its Move controls, to reorder it or move
 it between the left, center, and right groups. Toolbar and dock reorder share
 typed drag targets and previews. Customize toolbar shows a capped, tinted insertion
-line for the destination. Fixed spacers use a muted dash, flexible spacers use
-three dots when there is room, and dividers use a short crosswise rule. These
+line for the destination. Fixed spacers use paired ticks, flexible spacers use
+three dots when there is room, and dividers span the cross-axis with small insets. These
 marks match the toolbar, customization rows and drag previews. Flexible command gaps share the available room
 and are capped at 96 UI points per gap.
 Keyboard shortcuts has its own action and key search, collapsible groups, and
@@ -432,6 +432,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   permanent, reveal on hover, or reveal during scrolling and near the rail.
   Gutter space stays reserved as the bars fade and widen. The transitions
   follow shared motion settings, and high contrast keeps handles visible.
+  Adjacent and nested views track reveal and middle-click autoscroll independently.
+  Nodes and Packages reserve a gutter, reveal the thumb on hover or scroll, and
+  keep their search fields above the scrolling content.
   A middle click anchors browser-style autoscroll. The pointer's distance
   from the anchor controls speed and direction on enabled axes. Another
   click, wheel input or Escape stops it. Holding the middle button while
