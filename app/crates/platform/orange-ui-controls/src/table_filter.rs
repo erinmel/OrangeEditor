@@ -166,6 +166,21 @@ impl<K> Default for AppliedColumnFilter<K> {
 }
 
 impl<K: Clone + Ord> ColumnFilterDraft<K> {
+    /// Changes inclusion for only the supplied distinct values.
+    /// A host can pass the keys currently visible after a value search.
+    pub fn set_included<'a>(&mut self, keys: impl IntoIterator<Item = &'a K>, included: bool)
+    where
+        K: 'a,
+    {
+        if included {
+            for key in keys {
+                self.excluded.remove(key);
+            }
+        } else {
+            self.excluded.extend(keys.into_iter().cloned());
+        }
+    }
+
     pub fn apply(&self, kind: FilterKind) -> Result<AppliedColumnFilter<K>, FilterError> {
         if !kind.conditions().contains(&self.condition) {
             return Err(FilterError::UnsupportedCondition);
@@ -354,4 +369,16 @@ fn distinct_keys_exclude_equal_values_across_order_and_labels() {
         .filter(|(key, _)| filter.matches_number(key, f64::from(*key)))
         .collect();
     assert_eq!(retained, vec![&(72, "1:12")]);
+}
+
+#[cfg(test)]
+#[test]
+fn bulk_inclusion_leaves_hidden_distinct_values_unchanged() {
+    let mut draft = ColumnFilterDraft {
+        excluded: BTreeSet::from([42_u16, 61]),
+        ..ColumnFilterDraft::default()
+    };
+    draft.set_included(&[61], true);
+    draft.set_included(&[72, 106], false);
+    assert_eq!(draft.excluded, BTreeSet::from([42, 72, 106]));
 }

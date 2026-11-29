@@ -324,7 +324,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   derives native egui visuals and shared controls from the same palettes.
   The Islands palette resolves the
   base, raised, control and overlay roles through `SurfaceLayer`. `RadiusTokens`
-  supplies small, medium, large and pill geometry.
+  supplies small, medium, large and pill geometry. `Theme::nested_surface`
+  resolves four levels for islands nested within cards and overlays.
   `BorderPolicy::TonalIslands` uses rounded surfaces for section boundaries.
   High Contrast Light, High Contrast Dark and Midnight Contrast add 1.75-point
   container and control strokes. A container outline override can change a
@@ -376,18 +377,29 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Navigation, Date and Data, Workspace, and Media. The sticky toolbar provides
   live search across the catalogue, focused section views, and an appearance
   menu for A-Z sorting, density, outlines and theme selection. The workspace
-  view exercises toolbar overflow, drag and drop, and tree search. The
+  view exercises toolbar overflow, icon drag handles, and a command catalogue
+  with grouped, alphabetical, and searchable views. The grouped views expose
+  separate arrow and guide toggles. A query opens matching groups temporarily.
+  Arrow keys move between matches and Enter selects a command. Leaving search
+  returns to the previous disclosure state. The
   System tile previews Light and Dark together. `ResponsiveGrid` reflows these
   previews with the available width and `ScrollView` delegates wheel and drag
   scrolling to egui with reserved or overlay rails. `Scrollbar` also exposes
   a normalized offset, vector rail ticks, grip patterns and optional steppers.
+  Hosts can override the thumb radius independently with
+  `UiTokens::set_scrollbar_thumb_radius`.
 
   Owned overlays keep a viewport-local chain so a format dropdown, condition
   selector or submenu can handle pointer input without dismissing its parent.
-  Menu content accepts arbitrary widgets. Actions use `CloseSelf`, `CloseAll`
-  or `KeepOpen`.
+  Menu lists measure labels, shortcuts and icon columns. Custom menu content can
+  specify its width. Actions use `CloseSelf`, `CloseAll` or `KeepOpen`.
   Escape dismisses the deepest open overlay. Dropdowns accept an explicit
-  button style and support repeated-letter cycling and ranked search.
+  button style and support repeated-letter cycling and ranked search. Search and
+  multi-select popup fields use the shared density-aware input. Service status
+  summaries can render direct per-row commands.
+  Structured modal options include three sizes, Escape and backdrop policies,
+  optional header dismissal and a typed close reason. The gallery exercises
+  these policies with confirmation, form, settings and preview dialogs.
   Data-table headers and cells share column widths and alignment. Column filters
   keep validated applied conditions separate from the draft and group identical
   values by stable keys. Numeric duration input accepts seconds, M:SS and H:MM:SS.
@@ -397,16 +409,21 @@ Click either connector, then click the opposite endpoint to wire without draggin
   the typed time when confirmed, and repeating intervals carry their own unit.
 
   Color pickers can render inline, from a swatch, or as a compact editable
-  input. Their options include square, triangle and hue/saturation wheel geometry,
-  alpha, available formats, recent and favorite swatches, and live or staged
-  application. Hosts can serialize `PaletteHistory` between runs. The gallery
-  saves swatch history in its per-user application state. The optional
-  eyedropper samples a pixel from the current application viewport when the host
-  supports screenshot callbacks. File pickers accept host browse, path
-  classification and reveal hooks. Drop-zone dimensions are configurable and
-  prompts wrap across multiple lines. The gallery uses native dialog adapters
-  and exposes separate browse actions for file and folder additions in mixed
-  selection mode.
+  input. The square and standalone triangle select saturation and value with
+  a separate hue slider. The HSV wheel selects hue on the ring and saturation
+  and value in its rotating triangle. Other options include alpha, text formats,
+  recent and favorite swatches, and live or staged application. Hosts can
+  serialize `PaletteHistory` between runs. The gallery saves swatch history in
+  its per-user application state. The eyedropper samples a desktop pixel using
+  the Windows desktop API, macOS AppKit, or a Linux desktop portal that supports
+  color picking. The picker offers a separately labelled viewport action if
+  system sampling is unavailable. File pickers accept host browse, path
+  classification and reveal hooks. Drop-zone dimensions are configurable. The
+  drop zone centers a selection-specific icon, wrapping prompt and browse
+  actions. The gallery exposes one presentation at a time. A single selection
+  replaces the current path. Multiple selections append distinct paths and expose
+  individual removal and bulk clearing. Mixed mode offers separate file and
+  folder browse actions.
 
   The WAV preview decodes on a worker and draws bounded signed min/max peaks
   from PCM. WAV and recorded-take previews share the host-driven transport with
@@ -415,9 +432,19 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Home/End to jump to the clip boundaries. The gallery also exposes playback
   speed, volume, mute and a sample detail window. Its built-in example is
   generated percussion PCM. The gallery audio
-  recorder captures up to 30 seconds of mono audio from the default input
-  after Record is activated. The sample video and camera feeds render generated
-  calibration frames. Product hosts can supply decoded video textures and attach
+  recorder captures up to 30 seconds of mono audio from the default input.
+  Its elapsed display follows captured frames and includes tenths of a second.
+  If the microphone sends no frames within three seconds the recording stops
+  and the gallery offers a retry. The gallery plays generated calibration frames and
+  can use FFmpeg on PATH or a user-selected FFmpeg executable to preview the
+  first 30 seconds of a local video with audio. The inline controls include
+  seeking, volume, mute and an expanded view. Transport icons sit over the
+  preview and ease to a less prominent state during playback.
+  FFmpeg also discovers and opens desktop cameras through
+  DirectShow on Windows, AVFoundation on macOS and Video4Linux on Linux. The
+  camera picker also offers an off state and a generated test feed. Live
+  camera startup times out if it receives no frames.
+  Product hosts can supply decoded video textures and attach
   a platform adapter to `CameraFrameSource`, which provides nonblocking frames
   to the shared camera preview. The shared preview supports mirroring and
   snapshot extraction.
@@ -430,14 +457,20 @@ Click either connector, then click the opposite endpoint to wire without draggin
   on the UI side and uses a pausable signal. Visible signal displays target 60 Hz and the spectrum targets 30 Hz. Pausing or scrolling all live displays out of view suspends signal processing. EQ response samples are cached by band settings, sample rate and plot resolution.
   Continuous and stepped sliders share a thin rail and a thumb. `SliderStyle` sets
   how they look, for the whole application (`install`) or a group of sliders (`scope`):
-  notches are pills on the rail (the house style), ticks under it, or dots, and the
-  thumb is a capsule (the house style), a circle or an upright bar. Notches light once
+  notches can be pills, ticks, dots, squares, diamonds or triangles, and the thumb
+  can be a capsule, circle, bar, diamond or tick. By default, ticks sit below the
+  rail and other marks sit on it. `NotchPlacement::scope` places marks above, on
+  or below the rail. Notches light once
   the value has passed them. Pill stops closer than a pill's width become ticks, so a
   dense range reads as a ruler; ticks are taller where a label sits. A logarithmic
   slider marks 1, 2 and 5 of each decade, the powers of ten as major stops. Labels sit
-  below the rail and its notches. A stepped slider changes by one step with the arrow
+  below the rail and any marks beneath it. A stepped slider changes by one step with the arrow
   keys.
-  Rotary knobs offer arc, center-detent bipolar and marked stepped styles, plus a repeating encoder whose upper bound wraps to its lower bound. A dial (`orange_ui_controls::dial`) is the self-contained form: a ring of fine ticks lit up to the value, the value and unit inside, and its name in the ring's open bottom quarter, so it needs no label row.
+  Rotary knobs offer arc, center-detent bipolar, marked stepped and dot-indicator
+  styles, plus a repeating encoder whose upper bound wraps to its lower bound.
+  A dial (`orange_ui_controls::dial`) is the self-contained form: a ring of fine
+  ticks lit up to the value, the value and unit inside, and its name in the ring's
+  open bottom quarter, so it needs no label row.
   Drag up or right to increase the value; a full sweep takes 200 points, Shift is ten
   times finer and Ctrl (Command on macOS) a hundred times. Focus the knob to nudge it one
   step with the wheel or arrow keys, ten with Page Up and Page Down, or double-click the
@@ -760,6 +793,8 @@ default fonts across platforms.
 | Menu row | Use `menu_item` for context commands. Center icons and text on the same row, align labels to the leading edge, and place shortcut labels at the trailing edge. |
 | Toolbar | Use `action_row` when actions precede a search field. Search fills the remaining width or wraps below when the dock is narrow. |
 | Form | Use `form_grid` for labels and fields, with shared column and row spacing. Single-line fields center text vertically. |
+| Calendar | Use `calendar_month_styled` for bounded inline month grids and `CalendarDate::show_picker_styled` for popup dates. Hosts can set weekend colors, per-date ink and fill, localized status markers, and unavailable dates. Give adjacent months separate identities and pass the same `CalendarRange` to both. |
+| Table | Use `table_cell_styled` for reserved column widths, alignment and optional tonal fills. Apply stripe colors at the row level. Validate a `ColumnFilterDraft` against the column's kind before replacing the active filter. Key distinct values independently of row order and scope bulk inclusion changes to the visible values. |
 | Window and popup | Use `dialog_window`, `modal`, or `anchored_popup` for shared surface, radius, border and inset. Keep command routing and close rules with the caller. |
 | Keyboard navigation | Use `consume_plain_keys` after deciding which control owns focus. Bindings and conflict rules belong to the editor. |
 | Notice | Use `notice` for an inline warning or error, with text that conveys the state. |

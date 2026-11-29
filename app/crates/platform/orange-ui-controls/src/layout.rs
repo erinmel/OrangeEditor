@@ -108,6 +108,15 @@ pub fn fit_toolbar(
     visible
 }
 
+/// Frame for a workspace region with a host-selected corner radius.
+pub fn island(tokens: UiTokens, radius: u8) -> egui::Frame {
+    egui::Frame::new()
+        .fill(tokens.theme.layer(crate::SurfaceLayer::Raised))
+        .stroke(tokens.theme.container_border())
+        .corner_radius(radius)
+        .inner_margin(tokens.density.spacing().md)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,13 +134,4 @@ mod tests {
             [true, true, false, true]
         );
     }
-}
-
-/// Frame for a workspace region with a host-selected corner radius.
-pub fn island(tokens: UiTokens, radius: u8) -> egui::Frame {
-    egui::Frame::new()
-        .fill(tokens.theme.layer(crate::SurfaceLayer::Raised))
-        .stroke(tokens.theme.container_border())
-        .corner_radius(radius)
-        .inner_margin(tokens.density.spacing().md)
 }

@@ -2,7 +2,7 @@
 use crate::overlay::{self, MenuCloseBehavior};
 use egui::{
     Color32, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
-    ecolor::{Hsva, HsvaGamma, linear_u8_from_linear_f32},
+    ecolor::{hsv_from_rgb, linear_u8_from_linear_f32, rgb_from_hsv},
     epaint::{Mesh, Vertex, WHITE_UV},
     pos2, vec2,
 };
@@ -23,7 +23,7 @@ pub struct Labels<'a> {
 #[derive(Clone)]
 struct Draft {
     color: [u8; 4],
-    hsv: HsvaGamma,
+    hsv: Hsv,
     format: Format,
     text: String,
     invalid: bool,
@@ -43,13 +43,19 @@ impl Draft {
     }
 
     fn sample_rgb(&mut self) {
-        let [r, g, b, _] = Hsva::from(self.hsv).to_srgba_unmultiplied();
-        self.color[..3].copy_from_slice(&[r, g, b]);
+        self.color[..3].copy_from_slice(&self.hsv.rgb());
     }
 
     fn set_color(&mut self, color: [u8; 4]) {
         self.color = color;
-        self.hsv = opaque_hsv(color);
+        let mut hsv = opaque_hsv(color);
+        if hsv.s == 0.0 {
+            hsv.h = self.hsv.h;
+        }
+        if hsv.v == 0.0 {
+            hsv.s = self.hsv.s;
+        }
+        self.hsv = hsv;
     }
 
     fn refresh_text(&mut self, show_alpha: bool) {
@@ -58,8 +64,22 @@ impl Draft {
     }
 }
 
-fn opaque_hsv([r, g, b, _]: [u8; 4]) -> HsvaGamma {
-    Hsva::from_srgba_unmultiplied([r, g, b, 255]).into()
+#[derive(Clone, Copy)]
+struct Hsv {
+    h: f32,
+    s: f32,
+    v: f32,
+}
+
+impl Hsv {
+    fn rgb(self) -> [u8; 3] {
+        rgb_from_hsv((self.h, self.s, self.v)).map(linear_u8_from_linear_f32)
+    }
+}
+
+fn opaque_hsv([r, g, b, _]: [u8; 4]) -> Hsv {
+    let (h, s, v) = hsv_from_rgb([r, g, b].map(|channel| f32::from(channel) / 255.0));
+    Hsv { h, s, v }
 }
 
 /// Draw the swatch using the same transparency pattern as the picker.
@@ -159,6 +179,8 @@ pub struct EyedropperLabels<'a> {
     pub trigger: &'a str,
     pub loading: &'a str,
     pub select_pixel: &'a str,
+    pub desktop_unavailable: &'a str,
+    pub viewport_fallback: &'a str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -306,6 +328,9 @@ fn picker_popup(
     config: ColorPickerConfig<'_>,
 ) -> Option<[u8; 4]> {
     if !anchor.clicked() && !overlay::is_open(&anchor.ctx, id) {
+        anchor.ctx.data_mut(|data| {
+            data.remove::<crate::screen_picker::Session>(id.with("desktop-sample"))
+        });
         return None;
     }
     let mut current = current;
@@ -375,7 +400,14 @@ fn picker_body(
     let mut applied = None;
     let mut draft = ui
         .data_mut(|data| data.get_temp_mut_or_default::<Option<Draft>>(id).take())
-        .unwrap_or_else(|| Draft::new(current, show_alpha));
+        .unwrap_or_else(|| {
+            let mut draft = Draft::new(current, show_alpha);
+            if let Some(format) = ui.data(|data| data.get_temp(id.with("selected-format"))) {
+                draft.format = format;
+                draft.refresh_text(show_alpha);
+            }
+            draft
+        });
     let wanted = if formats.is_empty() {
         &[Format::Hex][..]
     } else {
@@ -404,69 +436,106 @@ fn picker_body(
     } else {
         ui.ctx().content_rect().width() - 28.0
     };
-    let width = available.clamp(136.0, 280.0);
+    let width = available.clamp(1.0, 280.0);
     let track = 18.0;
     let gap = super::SPACE_MEDIUM;
-    let bars = if show_alpha { 2.0 } else { 1.0 };
+    let wheel = config.shape == PickerShape::Wheel;
+    let bars = f32::from(u8::from(show_alpha) + u8::from(!wheel));
+    let diameter = (width - bars * (track + gap)).clamp(1.0, 180.0);
     ui.set_width(width);
     ui.spacing_mut().item_spacing.x = gap;
     let old = draft.color;
-    let sizes = vec2(width - bars * (track + gap), 150.0);
     ui.add_space(super::SPACE_SMALL);
     ui.horizontal(|ui| {
-        let area = target(ui, sizes, labels.saturation_value);
-        let wheel = config.shape == PickerShape::Wheel;
-        let tone = target(
-            ui,
-            vec2(track, sizes.y),
-            if wheel {
-                labels.saturation_value
-            } else {
-                labels.hue
-            },
-        );
-        let alpha = show_alpha.then(|| target(ui, vec2(track, sizes.y), labels.channels[3]));
-        let field = if config.shape != PickerShape::Triangle {
-            Rect::from_center_size(
-                area.rect.center(),
-                Vec2::splat(area.rect.width().min(area.rect.height())),
-            )
+        ui.add_space((width - diameter - bars * (track + gap)) * 0.5);
+        let help = if wheel {
+            format!("{} · {}", labels.hue, labels.saturation_value)
         } else {
-            area.rect
+            labels.saturation_value.to_owned()
+        };
+        let area = target(ui, Vec2::splat(diameter), &help);
+        let tone = (!wheel).then(|| target(ui, vec2(track, diameter), labels.hue));
+        let alpha = show_alpha.then(|| target(ui, vec2(track, diameter), labels.channels[3]));
+        let field = area.rect;
+        let triangle = match config.shape {
+            PickerShape::Wheel => Some(SvTriangle::wheel(field, draft.hsv.h)),
+            PickerShape::Triangle => Some(SvTriangle::standalone(field)),
+            PickerShape::Square => None,
         };
         if let Some(pos) = area.interact_pointer_pos() {
-            let at = ((pos - field.min) / field.size()).clamp(Vec2::ZERO, Vec2::splat(1.0));
-            config.shape.update(&mut draft.hsv, at);
-            draft.sample_rgb();
-        }
-        if let Some(at) = pointer(&tone) {
-            if wheel {
-                draft.hsv.v = 1.0 - at.y;
+            if let Some(triangle) = triangle {
+                let drag_id = area.id.with("hsv-drag");
+                let hit = |pos| {
+                    let distance = field.center().distance(pos);
+                    let radius = field.width() * 0.5;
+                    if wheel && (radius * WHEEL_INNER..=radius).contains(&distance) {
+                        HsvDrag::Hue
+                    } else if triangle.contains(pos) {
+                        HsvDrag::SaturationValue
+                    } else {
+                        HsvDrag::Outside
+                    }
+                };
+                let drag = if area.is_pointer_button_down_on() {
+                    let origin = ui
+                        .input(|input| input.pointer.press_origin())
+                        .unwrap_or(pos);
+                    let drag = hit(origin);
+                    ui.data_mut(|data| data.insert_temp(drag_id, drag));
+                    drag
+                } else {
+                    ui.data_mut(|data| data.remove_temp(drag_id))
+                        .unwrap_or_else(|| hit(pos))
+                };
+                match drag {
+                    HsvDrag::Hue => {
+                        let delta = pos - field.center();
+                        if delta.length_sq() > 0.0 {
+                            draft.hsv.h =
+                                (-delta.y.atan2(delta.x) / std::f32::consts::TAU).rem_euclid(1.0);
+                            draft.sample_rgb();
+                        }
+                    }
+                    HsvDrag::SaturationValue => {
+                        triangle.select(&mut draft.hsv, pos);
+                        draft.sample_rgb();
+                    }
+                    HsvDrag::Outside => {}
+                }
             } else {
-                draft.hsv.h = at.y;
+                let at = ((pos - field.min) / field.size()).clamp(Vec2::ZERO, Vec2::splat(1.0));
+                draft.hsv.s = at.x;
+                draft.hsv.v = 1.0 - at.y;
+                draft.sample_rgb();
             }
+        }
+        if let Some(at) = tone.as_ref().and_then(pointer) {
+            draft.hsv.h = at.y;
             draft.sample_rgb();
         }
         if let Some(at) = alpha.as_ref().and_then(pointer) {
             draft.color[3] = linear_u8_from_linear_f32(1.0 - at.y);
         }
         let hsv = draft.hsv;
-        config.shape.paint(ui, field, hsv);
-        gradient(ui, tone.rect, 24, |_, y| {
-            let (h, s, v) = if wheel {
-                (hsv.h, hsv.s, 1.0 - y)
-            } else {
-                (y, 1.0, 1.0)
-            };
-            picker_color(h, s, v)
-        });
-        let mark = config.shape.marker(hsv);
-        let marker = field.shrink(4.5).clamp(field.lerp_inside(mark));
-        ui.painter()
-            .circle_stroke(marker, 4.5, Stroke::new(2.5, Color32::BLACK));
-        ui.painter()
-            .circle_stroke(marker, 4.5, Stroke::new(1.0, Color32::WHITE));
-        bar_mark(ui, tone.rect, if wheel { 1.0 - hsv.v } else { hsv.h });
+        let marker = if wheel {
+            let triangle = SvTriangle::wheel(field, hsv.h);
+            hue_ring(ui, field, hsv.h);
+            triangle.paint(ui, hsv.h);
+            triangle.marker(hsv)
+        } else if let Some(triangle) = triangle {
+            triangle.paint(ui, hsv.h);
+            triangle.marker(hsv)
+        } else {
+            gradient(ui, field, 8, |x, y| picker_color(hsv.h, x, 1.0 - y));
+            field
+                .shrink(4.5)
+                .clamp(field.lerp_inside(vec2(hsv.s, 1.0 - hsv.v)))
+        };
+        color_marker(ui, marker);
+        if let Some(tone) = tone {
+            gradient(ui, tone.rect, 24, |_, y| picker_color(y, 1.0, 1.0));
+            bar_mark(ui, tone.rect, hsv.h);
+        }
         if let Some(alpha) = alpha {
             checkers(ui, alpha.rect, theme);
             let [r, g, b, _] = draft.color;
@@ -476,51 +545,116 @@ fn picker_body(
             bar_mark(ui, alpha.rect, 1.0 - f32::from(draft.color[3]) / 255.0);
         }
     });
-    if let Some(tool) = config.eyedropper
-        && let Some(mut color) = eyedropper(ui, id, tool)
-    {
-        if !show_alpha {
-            color[3] = 255;
-        }
-        draft.set_color(color);
-    }
     if draft.color != old {
         draft.refresh_text(show_alpha);
     }
     ui.add_space(super::SPACE_SMALL);
     let format = draft.format;
-    let format_picker = ui
-        .push_id(id.with("format"), |ui| {
+    let radius = super::control_radius(ui.ctx());
+    let format_button = |ui: &mut Ui| {
+        ui.push_id(id.with("format"), |ui| {
             let chevron = egui::Atom::paint(Vec2::splat(12.0), |ui, args| {
                 super::paint_chevron(ui, args.rect.center(), 0.0, args.fallback_text_color);
             });
             super::outline_button(
                 ui,
                 super::Surface::Dialog,
-                true,
-                egui::Button::new((format.label(show_alpha), chevron)),
+                choices.len() > 1,
+                egui::Button::new((format.label(show_alpha), chevron))
+                    .min_size(vec2(70.0, super::CONTROL_HEIGHT)),
             )
-            .accessible_name(labels.value)
         })
-        .inner;
-    overlay::show(
-        ui,
-        &format_picker,
-        id.with("format-popup"),
-        Some(96.0),
-        |ui| {
-            for (mode, name) in choices {
-                if ui.selectable_label(draft.format == mode, name).clicked() {
-                    draft.format = mode;
-                    overlay::close(ui, MenuCloseBehavior::CloseSelf);
-                }
+        .inner
+    };
+    let value_field = |ui: &mut Ui, draft: &mut Draft, width: f32| {
+        let response = ui
+            .add(
+                egui::TextEdit::singleline(&mut draft.text)
+                    .id(id.with("value"))
+                    .frame(super::input_frame(ui, super::Surface::Dialog, radius))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .min_size(vec2(0.0, super::CONTROL_HEIGHT))
+                    .desired_width((width - 12.0).max(1.0))
+                    .font(egui::TextStyle::Monospace),
+            )
+            .accessible_name(format!(
+                "{} ({})",
+                labels.value,
+                draft.format.label(show_alpha)
+            ));
+        super::paint_input_focus(ui, &response, radius);
+        response
+    };
+    let sample_button = |ui: &mut Ui| config.eyedropper.and_then(|tool| eyedropper(ui, id, tool));
+    let (format_picker, response, sample) = if width < 182.0 {
+        let (format_picker, sample) = ui
+            .horizontal_wrapped(|ui| (format_button(ui), sample_button(ui)))
+            .inner;
+        let response = value_field(ui, &mut draft, width);
+        (format_picker, response, sample)
+    } else {
+        ui.horizontal(|ui| {
+            let format_picker = format_button(ui);
+            let reserve = if config.eyedropper.is_some() {
+                super::CONTROL_HEIGHT + gap
+            } else {
+                0.0
+            };
+            let value_width = width - format_picker.rect.width() - gap - reserve;
+            let response = value_field(ui, &mut draft, value_width);
+            (format_picker, response, sample_button(ui))
+        })
+        .inner
+    };
+    if response.changed() {
+        let color = parse(&draft.text);
+        draft.invalid = color.is_none();
+        if let Some(mut color) = color {
+            if !show_alpha {
+                color[3] = 255;
             }
-        },
-    );
+            draft.set_color(color);
+        }
+    }
+    if response.lost_focus() && !draft.invalid {
+        draft.refresh_text(show_alpha);
+    }
+    if let Some(mut color) = sample {
+        if !show_alpha {
+            color[3] = 255;
+        }
+        draft.set_color(color);
+        draft.refresh_text(show_alpha);
+    }
+    if let Some(tool) = config.eyedropper
+        && ui.data(|data| {
+            data.get_temp::<crate::screen_picker::Session>(id.with("desktop-sample"))
+                .is_some()
+        })
+    {
+        ui.weak(tool.select_pixel);
+    }
+    if choices.len() > 1 {
+        overlay::show(
+            ui,
+            &format_picker,
+            id.with("format-popup"),
+            Some(96.0),
+            |ui| {
+                for (mode, name) in choices {
+                    if ui.selectable_label(draft.format == mode, name).clicked() {
+                        draft.format = mode;
+                        overlay::close(ui, MenuCloseBehavior::CloseSelf);
+                    }
+                }
+            },
+        );
+    }
     if draft.format != format {
         draft.refresh_text(show_alpha);
     }
     if draft.format == Format::Rgb {
+        let before_channels = draft.color;
         ui.horizontal_top(|ui| {
             let mut edited = false;
             let count = if show_alpha { 4 } else { 3 };
@@ -550,44 +684,12 @@ fn picker_body(
                     .inner;
             }
             if edited {
-                draft.hsv = opaque_hsv(draft.color);
+                draft.set_color(draft.color);
             }
         });
-        if draft.color != old {
+        if draft.color != before_channels {
             draft.refresh_text(show_alpha);
         }
-    }
-    let radius = super::control_radius(ui.ctx());
-    let field = super::input_frame(ui, super::Surface::Dialog, radius);
-    let response = ui
-        .add(
-            egui::TextEdit::singleline(&mut draft.text)
-                .id(id.with("value"))
-                .frame(field)
-                .align(egui::Align2::LEFT_CENTER)
-                .min_size(vec2(0.0, super::CONTROL_HEIGHT))
-                .desired_width(f32::INFINITY)
-                .font(egui::TextStyle::Monospace),
-        )
-        .labelled_by(format_picker.id)
-        .accessible_name(format!(
-            "{} ({})",
-            labels.value,
-            draft.format.label(show_alpha)
-        ));
-    super::paint_input_focus(ui, &response, radius);
-    if response.changed() {
-        let color = parse(&draft.text);
-        draft.invalid = color.is_none();
-        if let Some(mut color) = color {
-            if !show_alpha {
-                color[3] = 255;
-            }
-            draft.set_color(color);
-        }
-    }
-    if response.lost_focus() && !draft.invalid {
-        draft.refresh_text(show_alpha);
     }
     if draft.invalid {
         ui.colored_label(theme.danger, labels.invalid_value);
@@ -597,22 +699,30 @@ fn picker_body(
         let mut colors = ui
             .data(|data| data.get_temp::<Vec<[u8; 4]>>(favorites_id))
             .unwrap_or_default();
-        let current_favorite = colors.contains(&draft.color);
+        let matches_draft = |color: &[u8; 4]| {
+            if show_alpha {
+                *color == draft.color
+            } else {
+                color[..3] == draft.color[..3]
+            }
+        };
+        let current_favorite = colors.iter().any(matches_draft);
         ui.horizontal_wrapped(|ui| {
             ui.strong(favorites.heading);
-            if ui
-                .add_enabled(
-                    !draft.invalid,
-                    egui::Button::new(if current_favorite {
-                        favorites.remove
-                    } else {
-                        favorites.add
-                    }),
-                )
-                .clicked()
+            if super::outline_button(
+                ui,
+                super::Surface::Dialog,
+                !draft.invalid,
+                egui::Button::new(if current_favorite {
+                    favorites.remove
+                } else {
+                    favorites.add
+                }),
+            )
+            .clicked()
             {
                 if current_favorite {
-                    colors.retain(|color| *color != draft.color);
+                    colors.retain(|color| !matches_draft(color));
                 } else {
                     colors.insert(0, draft.color);
                     colors.truncate(16);
@@ -688,15 +798,28 @@ fn picker_body(
 
 fn color_history(ui: &mut Ui, colors: &[[u8; 4]], draft: &mut Draft, alpha: bool) {
     ui.horizontal_wrapped(|ui| {
+        let theme = super::Theme::of(ui);
         for &color in colors {
             let [r, g, b, a] = color;
             let color = [r, g, b, if alpha { a } else { 255 }];
             let label = hex(color, alpha);
             let response = ui
-                .add(egui::Button::new("").min_size(vec2(18.0, 18.0)))
+                .add(
+                    egui::Button::new("")
+                        .min_size(vec2(22.0, 22.0))
+                        .selected(color == draft.color),
+                )
                 .accessible_name(&label)
                 .on_hover_text(label);
-            swatch(ui, response.rect.shrink(2.0), color);
+            swatch(ui, response.rect.shrink(3.0), color);
+            if color == draft.color {
+                ui.painter().rect_stroke(
+                    response.rect,
+                    3.0,
+                    Stroke::new(1.0, theme.text),
+                    StrokeKind::Inside,
+                );
+            }
             if response.clicked() {
                 draft.set_color(color);
                 draft.refresh_text(alpha);
@@ -911,98 +1034,278 @@ fn parse_rgb(body: &str) -> Option<[u8; 4]> {
 }
 
 fn picker_color(h: f32, s: f32, v: f32) -> Color32 {
-    HsvaGamma { h, s, v, a: 1.0 }.into()
+    let [r, g, b] = Hsv { h, s, v }.rgb();
+    Color32::from_rgb(r, g, b)
 }
 
-impl PickerShape {
-    fn update(self, hsv: &mut HsvaGamma, at: Vec2) {
-        match self {
-            Self::Square => {
-                hsv.s = at.x;
-                hsv.v = 1.0 - at.y;
-            }
-            Self::Triangle => {
-                hsv.v = 1.0 - at.y;
-                if hsv.v > 0.0 {
-                    hsv.s = ((at.x - at.y * 0.5) / hsv.v).clamp(0.0, 1.0);
-                }
-            }
-            Self::Wheel => {
-                let delta = (at - Vec2::splat(0.5)) * 2.0;
-                hsv.s = delta.length().min(1.0);
-                if hsv.s > 0.0 {
-                    hsv.h = (delta.y.atan2(delta.x) / std::f32::consts::TAU).rem_euclid(1.0);
-                }
-            }
-        }
-    }
-
-    fn marker(self, hsv: HsvaGamma) -> Vec2 {
-        match self {
-            Self::Square => vec2(hsv.s, 1.0 - hsv.v),
-            Self::Triangle => vec2(0.5 * (1.0 - hsv.v) + hsv.s * hsv.v, 1.0 - hsv.v),
-            Self::Wheel => {
-                Vec2::splat(0.5) + Vec2::angled(hsv.h * std::f32::consts::TAU) * (hsv.s * 0.5)
-            }
-        }
-    }
-
-    fn paint(self, ui: &Ui, rect: Rect, hsv: HsvaGamma) {
-        match self {
-            Self::Square => gradient(ui, rect, 8, |x, y| picker_color(hsv.h, x, 1.0 - y)),
-            Self::Triangle => {
-                // Barycentric weights correspond to white, fully saturated hue, and black.
-                let mut mesh = Mesh::default();
-                for (pos, color) in [
-                    (rect.left_top(), Color32::WHITE),
-                    (rect.right_top(), picker_color(hsv.h, 1.0, 1.0)),
-                    (rect.center_bottom(), Color32::BLACK),
-                ] {
-                    mesh.vertices.push(Vertex {
-                        pos,
-                        uv: WHITE_UV,
-                        color,
-                    });
-                }
-                mesh.add_triangle(0, 1, 2);
-                ui.painter().add(mesh);
-            }
-            Self::Wheel => {
-                const SEGMENTS: u16 = 72;
-                let mut mesh = Mesh::default();
-                mesh.vertices.push(Vertex {
-                    pos: rect.center(),
-                    uv: WHITE_UV,
-                    color: picker_color(0.0, 0.0, hsv.v),
-                });
-                for index in 0..=SEGMENTS {
-                    let h = f32::from(index) / f32::from(SEGMENTS);
-                    let delta = Vec2::angled(h * std::f32::consts::TAU) * (rect.width() * 0.5);
-                    mesh.vertices.push(Vertex {
-                        pos: rect.center() + delta,
-                        uv: WHITE_UV,
-                        color: picker_color(h, 1.0, hsv.v),
-                    });
-                    if index > 0 {
-                        mesh.add_triangle(0, u32::from(index), u32::from(index + 1));
-                    }
-                }
-                ui.painter().add(mesh);
-            }
-        }
-    }
+#[derive(Clone, Copy, Default)]
+enum HsvDrag {
+    Hue,
+    SaturationValue,
+    #[default]
+    Outside,
 }
 
+const WHEEL_INNER: f32 = 0.80;
+
+fn hue_direction(hue: f32) -> Vec2 {
+    Vec2::angled(-hue * std::f32::consts::TAU)
+}
+
+fn hue_ring(ui: &Ui, rect: Rect, hue: f32) {
+    const SEGMENTS: u16 = 96;
+    let mut mesh = Mesh::default();
+    let center = rect.center();
+    let radius = rect.width() * 0.5;
+    for index in 0..=SEGMENTS {
+        let hue = f32::from(index) / f32::from(SEGMENTS);
+        let delta = hue_direction(hue) * radius;
+        let color = picker_color(hue, 1.0, 1.0);
+        for pos in [center + delta, center + delta * WHEEL_INNER] {
+            mesh.vertices.push(Vertex {
+                pos,
+                uv: WHITE_UV,
+                color,
+            });
+        }
+        if index > 0 {
+            let first = u32::from(index - 1) * 2;
+            mesh.add_triangle(first, first + 1, first + 2);
+            mesh.add_triangle(first + 1, first + 3, first + 2);
+        }
+    }
+    ui.painter().add(mesh);
+    let pos = center + hue_direction(hue) * radius * ((1.0 + WHEEL_INNER) * 0.5);
+    color_marker(ui, pos);
+}
+
+fn color_marker(ui: &Ui, pos: Pos2) {
+    ui.painter()
+        .circle_stroke(pos, 4.5, Stroke::new(2.5, Color32::BLACK));
+    ui.painter()
+        .circle_stroke(pos, 4.5, Stroke::new(1.0, Color32::WHITE));
+}
+
+#[derive(Clone, Copy)]
+struct SvTriangle {
+    white: Pos2,
+    hue: Pos2,
+    black: Pos2,
+}
+
+impl SvTriangle {
+    fn standalone(rect: Rect) -> Self {
+        let width = (rect.width() - 11.0).max(1.0);
+        let height = width * 3.0_f32.sqrt() * 0.5;
+        let center = rect.center();
+        let top = center.y - height * 0.5;
+        Self {
+            white: pos2(center.x - width * 0.5, top),
+            hue: pos2(center.x + width * 0.5, top),
+            black: pos2(center.x, top + height),
+        }
+    }
+
+    fn wheel(rect: Rect, hue: f32) -> Self {
+        let radius = (rect.width() * 0.5 * WHEEL_INNER - 6.0).max(1.0);
+        let corner = |angle| rect.center() + hue_direction(hue + angle) * radius;
+        Self {
+            hue: corner(0.0),
+            white: corner(1.0 / 3.0),
+            black: corner(2.0 / 3.0),
+        }
+    }
+
+    fn weights(self, point: Pos2) -> [f32; 3] {
+        let white = self.white - self.black;
+        let hue = self.hue - self.black;
+        let point = point - self.black;
+        let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+        let divisor = cross(white, hue);
+        let white_weight = cross(point, hue) / divisor;
+        let hue_weight = cross(white, point) / divisor;
+        [white_weight, hue_weight, 1.0 - white_weight - hue_weight]
+    }
+
+    fn contains(self, point: Pos2) -> bool {
+        self.weights(point).iter().all(|weight| *weight >= -1e-6)
+    }
+
+    fn select(self, hsv: &mut Hsv, pos: Pos2) {
+        let pos = if self.contains(pos) {
+            pos
+        } else {
+            // A drag that leaves the triangle stays on the nearest edge.
+            [
+                (self.white, self.hue),
+                (self.hue, self.black),
+                (self.black, self.white),
+            ]
+            .map(|(start, end)| {
+                let edge = end - start;
+                start + edge * ((pos - start).dot(edge) / edge.length_sq()).clamp(0.0, 1.0)
+            })
+            .into_iter()
+            .min_by(|a, b| pos.distance_sq(*a).total_cmp(&pos.distance_sq(*b)))
+            .unwrap_or(pos)
+        };
+        let [white, hue, _] = self.weights(pos).map(|weight| weight.clamp(0.0, 1.0));
+        hsv.v = (white + hue).min(1.0);
+        if hsv.v > 1e-6 {
+            hsv.s = hue / (white + hue);
+        }
+    }
+
+    fn marker(self, hsv: Hsv) -> Pos2 {
+        self.black
+            + (self.white - self.black) * (hsv.v * (1.0 - hsv.s))
+            + (self.hue - self.black) * (hsv.v * hsv.s)
+    }
+
+    fn paint(self, ui: &Ui, hue: f32) {
+        let mut mesh = Mesh::default();
+        for (pos, color) in [
+            (self.white, Color32::WHITE),
+            (self.hue, picker_color(hue, 1.0, 1.0)),
+            (self.black, Color32::BLACK),
+        ] {
+            mesh.vertices.push(Vertex {
+                pos,
+                uv: WHITE_UV,
+                color,
+            });
+        }
+        mesh.add_triangle(0, 1, 2);
+        ui.painter().add(mesh);
+    }
+}
 #[derive(Clone)]
 struct PixelCapture {
     image: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<egui::ColorImage>>>,
     texture: Option<egui::TextureHandle>,
 }
 
+fn eyedropper_trigger(ui: &mut Ui, label: &str, active: bool) -> Response {
+    let icon = egui::Atom::paint(Vec2::splat(16.0), |ui, args| {
+        let p = args.rect.min;
+        let point = |x, y| p + vec2(x, y);
+        let stroke = Stroke::new(1.4, args.fallback_text_color);
+        let painter = ui.painter();
+        painter.add(egui::Shape::line(
+            vec![
+                point(2.0, 14.0),
+                point(3.4, 10.5),
+                point(9.0, 4.9),
+                point(11.1, 7.0),
+                point(5.5, 12.6),
+                point(2.0, 14.0),
+            ],
+            stroke,
+        ));
+        painter.line_segment([point(7.6, 3.6), point(12.4, 8.4)], stroke);
+        painter.add(egui::Shape::line(
+            vec![
+                point(9.1, 4.0),
+                point(11.0, 2.1),
+                point(12.6, 1.8),
+                point(14.2, 3.4),
+                point(13.9, 5.0),
+                point(12.0, 6.9),
+            ],
+            stroke,
+        ));
+    });
+    super::outline_button(
+        ui,
+        super::Surface::Dialog,
+        true,
+        egui::Button::new(icon)
+            .min_size(Vec2::splat(super::CONTROL_HEIGHT))
+            .selected(active),
+    )
+    .accessible_name(label)
+    .on_hover_text(label)
+}
+
 fn eyedropper(ui: &mut Ui, id: Id, labels: EyedropperLabels<'_>) -> Option<[u8; 4]> {
+    use crate::screen_picker::Outcome;
+    use std::sync::mpsc::TryRecvError;
+    let session_id = id.with("desktop-sample");
+    let unavailable_id = id.with("desktop-sample-unavailable");
+    let session = ui.data(|data| data.get_temp::<crate::screen_picker::Session>(session_id));
+    let trigger = eyedropper_trigger(ui, labels.trigger, session.is_some());
+    if let Some(session) = session {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        return match session.try_recv() {
+            Err(TryRecvError::Empty) => {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+                None
+            }
+            result => {
+                ui.data_mut(|data| data.remove::<crate::screen_picker::Session>(session_id));
+                match result {
+                    Ok(Outcome::Sample(color)) => Some(color),
+                    Ok(Outcome::Cancelled) => None,
+                    Ok(Outcome::Unavailable) | Err(_) => {
+                        ui.data_mut(|data| data.insert_temp(unavailable_id, true));
+                        None
+                    }
+                }
+            }
+        };
+    }
+    if trigger.clicked() {
+        if let Some(session) = crate::screen_picker::start() {
+            ui.data_mut(|data| {
+                data.insert_temp(session_id, session);
+                data.remove::<bool>(unavailable_id);
+            });
+            ui.ctx().request_repaint();
+            return None;
+        }
+        ui.data_mut(|data| data.insert_temp(unavailable_id, true));
+    }
+    if ui
+        .data(|data| data.get_temp::<bool>(unavailable_id))
+        .unwrap_or(false)
+    {
+        let viewport = ui
+            .button(labels.viewport_fallback)
+            .on_hover_text(labels.desktop_unavailable);
+        return show_viewport_eyedropper(
+            ui,
+            id,
+            EyedropperLabels {
+                select_pixel: labels.viewport_fallback,
+                ..labels
+            },
+            &viewport,
+            viewport.clicked(),
+        );
+    }
+    None
+}
+
+#[cfg(test)]
+fn viewport_eyedropper(
+    ui: &mut Ui,
+    id: Id,
+    labels: EyedropperLabels<'_>,
+    trigger: &Response,
+) -> Option<[u8; 4]> {
+    show_viewport_eyedropper(ui, id, labels, trigger, trigger.clicked())
+}
+
+fn show_viewport_eyedropper(
+    ui: &mut Ui,
+    id: Id,
+    labels: EyedropperLabels<'_>,
+    trigger: &Response,
+    toggled: bool,
+) -> Option<[u8; 4]> {
     let id = id.with("eyedropper");
-    let trigger = ui.button(labels.trigger);
-    if trigger.clicked() && !overlay::is_open(ui.ctx(), id) {
+    if toggled && !overlay::is_open(ui.ctx(), id) {
         let image = std::sync::Arc::new(std::sync::OnceLock::new());
         let reply = image.clone();
         let ctx = ui.ctx().clone();
@@ -1020,7 +1323,7 @@ fn eyedropper(ui: &mut Ui, id: Id, labels: EyedropperLabels<'_>) -> Option<[u8; 
             )
         });
     }
-    let result = overlay::show(ui, &trigger, id, None, |ui| {
+    let result = overlay::show_toggled(ui, trigger, id, None, toggled, |ui| {
         let mut capture = ui.data(|data| data.get_temp::<PixelCapture>(id))?;
         let Some(image) = capture.image.get() else {
             ui.label(labels.loading);
@@ -1080,6 +1383,7 @@ fn eyedropper(ui: &mut Ui, id: Id, labels: EyedropperLabels<'_>) -> Option<[u8; 
 fn target(ui: &mut Ui, size: Vec2, help: &str) -> Response {
     ui.allocate_exact_size(size, Sense::click_and_drag())
         .1
+        .accessible_name(help)
         .on_hover_text(help)
 }
 
@@ -1173,6 +1477,94 @@ mod tests {
             draft.sample_rgb();
             assert_eq!(draft.color, [rgb[0], rgb[1], rgb[2], alpha]);
         }
+    }
+
+    #[test]
+    fn wheel_drag_stays_on_hue_and_favorites_follow_the_selected_color() {
+        use orange_testkit::ui::{click, text_center};
+        let ctx = egui::Context::default();
+        let color = std::cell::Cell::new([255, 0, 0, 255]);
+        let frame = |events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut draft = color.get();
+                    ColorPickerConfig {
+                        mode: Mode::Inline,
+                        shape: PickerShape::Wheel,
+                        allow_alpha: false,
+                        show_actions: false,
+                        show_recents: false,
+                        favorites: Some(FavoriteLabels {
+                            heading: "Favorites",
+                            add: "Add favorite",
+                            remove: "Remove favorite",
+                        }),
+                        ..Default::default()
+                    }
+                    .show(
+                        ui,
+                        ui.scope_id(),
+                        &mut draft,
+                        Labels {
+                            channels: ["R", "G", "B", "A"],
+                            hue: "Hue",
+                            saturation_value: "Saturation and value",
+                            recent: "Recent",
+                            value: "Color value",
+                            invalid_value: "Invalid color",
+                            apply: "Apply",
+                            cancel: "Cancel",
+                        },
+                    );
+                    color.set(draft);
+                },
+            );
+            let shapes = output.shapes.clone();
+            output.drop_without_applying_deltas();
+            shapes
+        };
+
+        let shapes = frame(vec![]);
+        let ring = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.vertices.len() == 194 => Some(mesh),
+                _ => None,
+            })
+            .unwrap();
+        let right = ring.vertices[0].pos;
+        let left = ring.vertices[96].pos;
+        let center = left + (right - left) * 0.5;
+        let radius = center.distance(right);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let start = center + hue_direction(0.0) * radius * 0.9;
+        let end = center + hue_direction(1.0 / 3.0) * radius * 0.35;
+        frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+        frame(vec![egui::Event::PointerMoved(end)]);
+        frame(vec![button(end, false)]);
+        assert_eq!(color.get(), [0, 255, 0, 255]);
+
+        let shapes = frame(vec![]);
+        let add = text_center(&shapes, "Add favorite").unwrap();
+        click(add, egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+        assert_eq!(PaletteHistory::read(&ctx).favorites, [color.get()]);
+        let shapes = frame(vec![]);
+        let remove = text_center(&shapes, "Remove favorite").unwrap();
+        click(remove, egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+        assert!(PaletteHistory::read(&ctx).favorites.is_empty());
     }
 
     #[test]
@@ -1312,33 +1704,42 @@ mod tests {
 
 #[cfg(test)]
 #[test]
-fn picker_markers_round_trip_each_shape() {
-    for shape in [
-        PickerShape::Square,
-        PickerShape::Triangle,
-        PickerShape::Wheel,
-    ] {
-        let original = HsvaGamma {
-            h: 0.72,
-            s: 0.62,
-            v: 0.44,
-            a: 1.0,
-        };
-        let mut selected = HsvaGamma { s: 0.0, ..original };
-        shape.update(&mut selected, shape.marker(original));
-        assert!((selected.h - original.h).abs() < 1e-6);
-        assert!((selected.s - original.s).abs() < 1e-6);
-        assert!((selected.v - original.v).abs() < 1e-6);
+fn hsv_triangle_markers_round_trip_and_drags_project_to_edges() {
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(180.0));
+    for hue in [0.0, 0.25, 0.72] {
+        for triangle in [SvTriangle::standalone(rect), SvTriangle::wheel(rect, hue)] {
+            let original = Hsv {
+                h: hue,
+                s: 0.62,
+                v: 0.44,
+            };
+            let mut selected = Hsv {
+                s: 0.0,
+                v: 1.0,
+                ..original
+            };
+            triangle.select(&mut selected, triangle.marker(original));
+            assert!((selected.h - original.h).abs() < 1e-6);
+            assert!((selected.s - original.s).abs() < 1e-6);
+            assert!((selected.v - original.v).abs() < 1e-6);
+            let beyond_hue = triangle.hue + (triangle.hue - triangle.black);
+            triangle.select(&mut selected, beyond_hue);
+            assert!((selected.s - 1.0).abs() < 1e-6);
+            assert!((selected.v - 1.0).abs() < 1e-6);
+            triangle.select(&mut selected, triangle.black);
+            assert!(selected.v < 1e-6);
+            assert!((selected.s - 1.0).abs() < 1e-6);
+        }
     }
 }
-
 #[cfg(test)]
 #[test]
 fn eyedropper_samples_a_captured_viewport_pixel() {
-    use orange_testkit::ui::{click, text_center};
+    use orange_testkit::ui::click;
     let ctx = egui::Context::default();
     let id = Id::unique("pixel-capture-test");
     let expected = [41, 131, 229, 255];
+    let trigger = std::cell::Cell::new(Pos2::ZERO);
     let frame = |events| {
         let mut picked = None;
         let output = ctx.run_ui(
@@ -1347,14 +1748,19 @@ fn eyedropper_samples_a_captured_viewport_pixel() {
                 ..Default::default()
             },
             |ui| {
-                picked = eyedropper(
+                let button = eyedropper_trigger(ui, "Sample viewport", false);
+                trigger.set(button.rect.center());
+                picked = viewport_eyedropper(
                     ui,
                     id,
                     EyedropperLabels {
                         trigger: "Sample viewport",
                         loading: "Capturing",
                         select_pixel: "Choose pixel",
+                        desktop_unavailable: "Desktop sampling unavailable",
+                        viewport_fallback: "Sample viewport",
                     },
+                    &button,
                 );
             },
         );
@@ -1378,8 +1784,8 @@ fn eyedropper_samples_a_captured_viewport_pixel() {
         output.drop_without_applying_deltas();
         (shapes, picked)
     };
-    let trigger = text_center(&frame(vec![]).0, "Sample viewport").unwrap();
-    click(trigger, egui::PointerButton::Primary, |events| {
+    frame(vec![]);
+    click(trigger.get(), egui::PointerButton::Primary, |events| {
         frame(events);
     });
     frame(vec![]);

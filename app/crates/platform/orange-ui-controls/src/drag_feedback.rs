@@ -16,7 +16,12 @@ impl Marker {
             .ctx()
             .layer_painter(LayerId::new(Order::Foreground, id))
             .with_clip_rect(clip);
-        let color = ui.visuals().selection.stroke.color;
+        let theme = crate::Theme::of(ui);
+        let color = crate::theme::ensure_contrast(
+            theme.primary,
+            theme.background(crate::Surface::Card),
+            crate::theme::UI_CONTRAST,
+        );
         let stroke = Stroke::new(1.0, color);
         if self == Self::Outline {
             painter.rect_stroke(target, 4, stroke, StrokeKind::Inside);

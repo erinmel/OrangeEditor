@@ -299,6 +299,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "serde",
+ "serde_repr",
  "zbus 5.19.0",
 ]
 
@@ -3697,6 +3698,8 @@ dependencies = [
 name = "orange-ui-controls"
 version = "0.1.1-preview"
 dependencies = [
+ "ashpd",
+ "block2 0.6.2",
  "cpal",
  "eframe",
  "egui 0.37.0",
@@ -3704,11 +3707,15 @@ dependencies = [
  "egui-phosphor",
  "egui_extras",
  "egui_material_icons",
+ "futures-lite",
  "hound",
  "jiff",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "orange-audio",
  "orange-testkit",
  "rfd",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

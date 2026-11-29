@@ -4,9 +4,10 @@ use egui::{Button, Response, Ui};
 use orange_ui_controls::{
     Action, Divider, Surface, UiTokens, button, components,
     navigation::{
-        self, CalendarDate, CalendarPickerConfig, CalendarRange, ClockPickerConfig,
-        DayPeriodLabels, IntervalUnit, MultiSelect, RepeatInterval, SearchDropdown,
-        TableColumnWidths, TableSort, TimeOfDay,
+        self, CalendarDate, CalendarDayMarker, CalendarDayStyle, CalendarMonthStyle,
+        CalendarPickerConfig, CalendarRange, ClockPickerConfig, DayPeriodLabels, IntervalUnit,
+        MultiSelect, RepeatInterval, SearchDropdown, TableCellStyle, TableColumnWidths, TableSort,
+        TimeOfDay,
     },
     overlay,
     patterns::{self, CheckState, OptionRow, OptionStyle, Tone},
@@ -290,7 +291,6 @@ pub(super) enum Demo {
     SortableTable,
     Selection,
     Navigation,
-    Tabs,
 }
 
 impl Catalog {
@@ -463,14 +463,17 @@ impl Catalog {
                 ui.set_min_width(ui.available_width());
                 match demo {
                     Demo::Menus => self.menus(ui, tokens),
-                    Demo::Tabs => self.tabs(ui, tokens),
                     Demo::Services => self.service_status(ui),
                     Demo::Dialogs => self.dialogs(ui, tokens),
                     Demo::DateTime => self.pickers(ui, tokens),
                     Demo::Calendar => self.calendars(ui),
                     Demo::Feedback => self.feedback(ui, tokens),
                     Demo::SortableTable => self.table(ui, tokens),
-                    Demo::Selection => self.selections(ui, tokens),
+                    Demo::Selection => {
+                        self.selections(ui, tokens);
+                        Divider::Section.show(ui, tokens);
+                        self.tabs(ui, tokens);
+                    }
                     Demo::Navigation => {
                         ui.heading("Pagination and steps");
                         let first_item = self.page.saturating_mul(self.page_size);
@@ -585,8 +588,8 @@ impl Catalog {
             &style,
             &mut self.table_variant,
             &[
-                (TableVariant::Tonal, "Tonal"),
-                (TableVariant::Striped, "Striped"),
+                (TableVariant::Tonal, "Tonal columns"),
+                (TableVariant::Striped, "Striped rows"),
                 (TableVariant::Scrolling, "Scroll"),
                 (TableVariant::Actions, "Actions"),
             ],
@@ -618,6 +621,7 @@ impl Catalog {
         let durations = TRACKS.map(|(_, seconds)| format!("{}:{:02}", seconds / 60, seconds % 60));
         let actions = self.table_variant == TableVariant::Actions;
         let tonal = self.table_variant == TableVariant::Tonal;
+        let striped = self.table_variant == TableVariant::Striped;
         let theme = UiTokens::resolve(ui.ctx()).theme;
         let widths = TableColumnWidths::new(
             ui.available_width(),
@@ -628,7 +632,16 @@ impl Catalog {
         let width = widths.flexible();
         let height = ui.spacing().interact_size.y;
         let visible_count = egui::Grid::new(("gallery-track-table", self.table_variant))
-            .striped(self.table_variant == TableVariant::Striped)
+            .num_columns(if actions { 3 } else { 2 })
+            .with_row_color(move |row, _| {
+                if row == 0 && !tonal {
+                    Some(theme.nested_surface(2))
+                } else if striped && row % 2 == 0 {
+                    Some(theme.nested_surface(1))
+                } else {
+                    None
+                }
+            })
             .min_col_width(0.0)
             .min_row_height(height)
             .show(ui, |ui| {
@@ -651,41 +664,31 @@ impl Catalog {
                         })
                         .collect::<std::collections::BTreeMap<_, _>>();
                     ui.push_id(column, |ui| {
-                        let backdrop = ui.painter().add(egui::Shape::Noop);
-                        let header = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(width, height),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    let button_width = height.min(width / 2.0);
-                                    let title_width =
-                                        (width - button_width - ui.spacing().item_spacing.x)
-                                            .max(1.0);
-                                    ui.allocate_ui(egui::vec2(title_width, height), |ui| {
-                                        ui.set_width(title_width);
-                                        self.sort.header(ui, column, name);
-                                    });
-                                    self.track_filter_popup(
-                                        ui,
-                                        column,
-                                        name,
-                                        kind,
-                                        values,
-                                        button_width,
-                                    );
-                                },
-                            )
-                            .response;
-                        if tonal {
-                            ui.painter().set(
-                                backdrop,
-                                egui::Shape::rect_filled(
-                                    header.rect,
-                                    theme.radii().radius_md,
-                                    theme.bg_elevated(),
-                                ),
-                            );
-                        }
+                        navigation::table_cell_styled(
+                            ui,
+                            egui::vec2(width, height),
+                            TableCellStyle {
+                                alignment: egui::Align::Min,
+                                fill: tonal.then(|| theme.nested_surface(column + 2)),
+                            },
+                            |ui| {
+                                let button_width = height.min(width / 2.0);
+                                let title_width =
+                                    (width - button_width - ui.spacing().item_spacing.x).max(1.0);
+                                ui.allocate_ui(egui::vec2(title_width, height), |ui| {
+                                    ui.set_width(title_width);
+                                    self.sort.header(ui, column, name);
+                                });
+                                self.track_filter_popup(
+                                    ui,
+                                    column,
+                                    name,
+                                    kind,
+                                    values,
+                                    button_width,
+                                );
+                            },
+                        );
                     });
                 }
                 if let Some(width) = widths.trailing() {
@@ -725,19 +728,35 @@ impl Catalog {
                             self.active_track = Some(index);
                         }
                     } else {
-                        navigation::table_cell(
+                        navigation::table_cell_styled(
                             ui,
                             egui::vec2(width, height),
-                            egui::Align::Min,
-                            egui::Label::new(name).truncate(),
+                            TableCellStyle {
+                                alignment: egui::Align::Min,
+                                fill: tonal.then(|| theme.nested_surface(1)),
+                            },
+                            |ui| {
+                                ui.add_space(6.0);
+                                ui.add(egui::Label::new(name).truncate());
+                            },
                         );
                     }
-                    navigation::table_cell(
+                    navigation::table_cell_styled(
                         ui,
                         egui::vec2(width, height),
-                        egui::Align::Max,
-                        egui::Label::new(egui::RichText::new(&durations[index]).monospace())
-                            .truncate(),
+                        TableCellStyle {
+                            alignment: egui::Align::Max,
+                            fill: tonal.then(|| theme.nested_surface(2)),
+                        },
+                        |ui| {
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&durations[index]).monospace(),
+                                )
+                                .truncate(),
+                            );
+                        },
                     );
                     if let Some(width) = widths.trailing()
                         && ui
@@ -767,6 +786,9 @@ impl Catalog {
                     self.track_filters = Default::default();
                 }
             });
+        }
+        if visible_count == 0 {
+            ui.weak("No tracks match the filters.");
         }
     }
 
@@ -842,6 +864,7 @@ impl Catalog {
             ui.separator();
             filter_conditions(ui, draft, kind);
             ui.separator();
+            ui.label("Values");
             search_field(ui, "column-values", query, "Find values", width);
             let search = query.to_lowercase();
             let visible = || {
@@ -855,21 +878,24 @@ impl Catalog {
                     for (&key, &label) in visible() {
                         let mut checked = !draft.excluded.contains(&key);
                         if ui.checkbox(&mut checked, label).changed() {
-                            if checked {
-                                draft.excluded.remove(&key);
-                            } else {
-                                draft.excluded.insert(key);
-                            }
+                            draft.set_included([&key], checked);
                         }
                     }
                 });
+            let shown = visible().count();
+            let has_values = shown > 0;
+            if !has_values {
+                ui.weak("No matching values");
+            } else {
+                let selected = visible()
+                    .filter(|(key, _)| !draft.excluded.contains(key))
+                    .count();
+                ui.weak(format!("{selected} of {shown} shown values selected"));
+            }
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(visible().next().is_some(), Button::new("Select shown"))
-                    .clicked()
-                {
-                    for (key, _) in visible() {
-                        draft.excluded.remove(key);
+                for (button, included) in [("Select shown", true), ("Deselect shown", false)] {
+                    if ui.add_enabled(has_values, Button::new(button)).clicked() {
+                        draft.set_included(visible().map(|(key, _)| key), included);
                     }
                 }
                 if ui.button("Reset draft").clicked() {
@@ -882,15 +908,28 @@ impl Catalog {
                 let message = match error {
                     FilterError::UnsupportedCondition => "Choose a condition for this column.",
                     FilterError::MissingFirst => "Enter a value.",
-                    FilterError::InvalidFirst => "Enter valid seconds or M:SS.",
+                    FilterError::InvalidFirst => match kind {
+                        FilterKind::Duration => "Enter seconds, M:SS or H:MM:SS.",
+                        _ => "Enter a valid number.",
+                    },
                     FilterError::MissingLast => "Enter the end value.",
-                    FilterError::InvalidLast => "Enter valid end seconds or M:SS.",
+                    FilterError::InvalidLast => match kind {
+                        FilterKind::Duration => "Enter end seconds, M:SS or H:MM:SS.",
+                        _ => "Enter a valid end number.",
+                    },
                     FilterError::ReversedBounds => "The end must be at or after the start.",
                 };
                 ui.colored_label(UiTokens::resolve(ui.ctx()).theme.danger, message);
             }
-            ui.horizontal(|ui| {
-                let apply = ui.add_enabled(next.is_ok(), Button::new("Apply filter"));
+            ui.horizontal_wrapped(|ui| {
+                let (cancel, apply) = orange_ui_controls::confirm_cancel(
+                    ui,
+                    Surface::Dialog,
+                    "Apply filter",
+                    "Cancel",
+                    orange_ui_controls::ButtonTone::Primary,
+                    next.is_ok(),
+                );
                 if apply.clicked()
                     && let Ok(next) = next
                 {
@@ -898,7 +937,7 @@ impl Catalog {
                     toggle.request_focus();
                     overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
                 }
-                if ui.button("Cancel").clicked() {
+                if cancel.clicked() {
                     toggle.request_focus();
                     overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
                 }
@@ -948,27 +987,39 @@ impl Catalog {
                 Status::Idle => "Idle",
             },
         });
-        service_status::dropdown(
+        service_status::dropdown_with_actions(
             ui,
             ui.scope_id(),
             &format!("Connected ({connected}/4)"),
             summary,
             &rows,
-            "Service actions",
             |ui, index| {
-                for (label, next) in [
-                    ("Reconnect", Some(Status::Connected)),
-                    ("Disconnect", Some(Status::Disconnected)),
-                    ("Logs", None),
-                ] {
-                    if ui.button(label).clicked() {
-                        if let Some(status) = next {
-                            self.services[index] = status;
-                        } else {
-                            self.push_toast(ui, Tone::Info, NAMES[index]);
-                        }
-                        overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
-                    }
+                let (label, next) = match snapshots[index] {
+                    Status::Connected => ("Disconnect", Status::Disconnected),
+                    Status::Degraded => ("Reconnect", Status::Connected),
+                    Status::Disconnected | Status::Idle => ("Connect", Status::Connected),
+                };
+                if button(
+                    ui,
+                    Surface::Dialog,
+                    Action::Secondary,
+                    true,
+                    Button::new(label),
+                )
+                .clicked()
+                {
+                    self.services[index] = next;
+                }
+                if button(
+                    ui,
+                    Surface::Dialog,
+                    Action::Tertiary,
+                    true,
+                    Button::new("Logs"),
+                )
+                .clicked()
+                {
+                    self.push_toast(ui, Tone::Info, NAMES[index]);
                 }
             },
         );
@@ -986,7 +1037,7 @@ impl Catalog {
             });
         });
 
-        let options = ["WAV", "Presets", "Projects", "Sessions"];
+        let options = ["WAV", "FLAC", "MP3", "Ogg"];
         let format = ui.label("File format");
         self.format_picker
             .show(
@@ -1056,7 +1107,7 @@ impl Catalog {
     }
 
     fn menu_rows(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        ui.set_width(205.0);
+        ui.set_width((ui.ctx().content_rect().width() - 24.0).clamp(1.0, 170.0));
         if components::menu_row_with_icon(
             ui,
             tokens,
@@ -1092,8 +1143,8 @@ impl Catalog {
             overlay::close(ui, overlay::MenuCloseBehavior::KeepOpen);
         }
         let submenu = components::menu_row(ui, tokens, "Export", None, None, true);
-        overlay::show(ui, &submenu, submenu.id.with("export"), Some(175.0), |ui| {
-            ui.set_width(160.0);
+        overlay::show(ui, &submenu, submenu.id.with("export"), Some(132.0), |ui| {
+            ui.set_width((ui.ctx().content_rect().width() - 24.0).clamp(1.0, 132.0));
             if components::menu_row(ui, tokens, "Copy metadata", None, None, false).clicked() {
                 ui.ctx().copy_text(format!("{} · 48 kHz", self.project));
                 overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
@@ -1188,12 +1239,24 @@ impl Catalog {
             Dialog::Settings => "Session settings",
             Dialog::Media => "Image preview",
         };
-        let response = patterns::dialog_with_close(
+        let response = patterns::dialog_with_options(
             ui.ctx(),
             ui.scope_id().with("patterns-dialog"),
             tokens,
-            title,
-            (!matches!(kind, Dialog::Confirm)).then_some("Close dialog"),
+            patterns::DialogOptions {
+                close_label: (!matches!(kind, Dialog::Confirm)).then_some("Close dialog"),
+                size: match kind {
+                    Dialog::Confirm | Dialog::Form => patterns::DialogSize::Compact,
+                    Dialog::Settings => patterns::DialogSize::Standard,
+                    Dialog::Media => patterns::DialogSize::Wide,
+                },
+                dismissal: match kind {
+                    Dialog::Confirm => patterns::DialogDismissal::Explicit,
+                    Dialog::Form => patterns::DialogDismissal::Escape,
+                    _ => patterns::DialogDismissal::EscapeOrBackdrop,
+                },
+                ..patterns::DialogOptions::new(title)
+            },
             |ui| {
                 match kind {
                     Dialog::Confirm => {
@@ -1249,7 +1312,7 @@ impl Catalog {
                 .inner
             },
         );
-        let ((accept, cancel), closed) = response.inner;
+        let (accept, cancel) = response.action;
         if accept {
             match kind {
                 Dialog::Confirm => {
@@ -1260,16 +1323,53 @@ impl Catalog {
                 Dialog::Settings | Dialog::Media => {}
             }
         }
-        if accept || cancel || closed || response.should_close() {
+        if accept || cancel || response.close.is_some() {
             self.modal = None;
         }
     }
 
     fn calendars(&mut self, ui: &mut Ui) {
         ui.heading("Calendar and date ranges");
+        let theme = UiTokens::resolve(ui.ctx()).theme;
+        let decorate = |date: CalendarDate| match date.parts().2 {
+            8 => CalendarDayStyle {
+                marker: Some(CalendarDayMarker {
+                    color: theme.primary,
+                    label: "Recording session",
+                }),
+                ..Default::default()
+            },
+            17 => CalendarDayStyle {
+                marker: Some(CalendarDayMarker {
+                    color: theme.success(),
+                    label: "Mix approved",
+                }),
+                ..Default::default()
+            },
+            23 => CalendarDayStyle {
+                marker: Some(CalendarDayMarker {
+                    color: theme.warning,
+                    label: "Delivery due",
+                }),
+                ..Default::default()
+            },
+            _ => CalendarDayStyle::default(),
+        };
+        let month_style = |level| CalendarMonthStyle {
+            max_width: 280.0,
+            island_level: Some(level),
+            weekend_ink: Some(theme.text_muted),
+            weekend_fill: Some(
+                theme
+                    .nested_surface(level)
+                    .lerp_to_gamma(theme.primary, 0.08),
+            ),
+            day: Some(&decorate),
+            ..Default::default()
+        };
         let date_label = ui.label("Session date");
         self.date
-            .show_picker(
+            .show_picker_styled(
                 ui,
                 CalendarPickerConfig {
                     weekdays: WEEKDAYS,
@@ -1278,6 +1378,7 @@ impl Catalog {
                     next: "Next month",
                     today: Some((local_day(), "Today")),
                 },
+                month_style(1),
             )
             .0
             .labelled_by(date_label.id);
@@ -1292,7 +1393,7 @@ impl Catalog {
             self.inline_date = local_day();
             self.inline_month = self.inline_date;
         }
-        if let Some(date) = navigation::calendar_month(
+        if let Some(date) = navigation::calendar_month_styled(
             ui,
             ui.scope_id().with("single"),
             self.inline_month,
@@ -1301,57 +1402,76 @@ impl Catalog {
                 start: Some(self.inline_date),
                 end: None,
             },
+            month_style(2),
         ) {
             self.inline_date = date;
         }
         ui.separator();
         ui.strong("Date range");
-        month_header(ui, &mut self.range_month);
-        if ui.button("Today").clicked() {
-            self.range_month = local_day();
-        }
-        ui.horizontal_wrapped(|ui| {
-            match (self.range.start, self.range.end) {
-                (Some(start), Some(end)) => {
-                    ui.monospace(format!("{start} to {end}"));
+        let draw_months = |ui: &mut Ui, gallery: &mut Self| {
+            let selected = gallery.range;
+            let mut choose = |ui: &mut Ui, index: i32| {
+                let month = gallery.range_month.shift_month(index);
+                let (year, number, _) = month.parts();
+                ui.label(
+                    egui::RichText::new(format!("{} {year}", MONTHS[usize::from(number - 1)]))
+                        .strong(),
+                );
+                if let Some(date) = navigation::calendar_month_styled(
+                    ui,
+                    ui.scope_id().with(index),
+                    month,
+                    WEEKDAYS,
+                    selected,
+                    month_style(2),
+                ) {
+                    gallery.range.select(date);
                 }
-                (Some(start), None) => {
-                    ui.monospace(start.to_string());
-                    ui.weak("Choose an end date");
-                }
-                _ => {
-                    ui.weak("Choose a start date");
-                }
-            }
-            if self.range.start.is_some() && ui.button("Clear").clicked() {
-                self.range = CalendarRange::default();
-            }
-        });
-        let mut choose = |ui: &mut Ui, index| {
-            let month = self.range_month.shift_month(index);
-            let (year, number, _) = month.parts();
-            ui.label(
-                egui::RichText::new(format!("{} {year}", MONTHS[usize::from(number - 1)])).strong(),
-            );
-            if let Some(date) = navigation::calendar_month(
-                ui,
-                ui.scope_id().with(index),
-                month,
-                WEEKDAYS,
-                self.range,
-            ) {
-                self.range.select(date);
+            };
+            let gap = ui.spacing().item_spacing.x.max(8.0);
+            if ui.available_width() >= 2.0 * 220.0 + gap {
+                let width = ((ui.available_width() - gap) / 2.0).min(280.0);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for index in 0..2 {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(width);
+                                choose(ui, index);
+                            },
+                        );
+                    }
+                });
+            } else {
+                choose(ui, 0);
+                choose(ui, 1);
             }
         };
-        if ui.available_width() >= 420.0 {
-            ui.columns(2, |columns| {
-                choose(&mut columns[0], 0);
-                choose(&mut columns[1], 1);
+        egui::Frame::new()
+            .fill(theme.nested_surface(1))
+            .stroke(theme.container_border())
+            .corner_radius(theme.radii().radius_lg)
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, value) in [("Start", self.range.start), ("End", self.range.end)] {
+                        let value =
+                            value.map_or_else(|| "Choose date".to_owned(), |date| date.to_string());
+                        ui.label(format!("{label}  {value}"));
+                    }
+                    if self.range.start.is_some() && ui.button("Clear").clicked() {
+                        self.range = CalendarRange::default();
+                    }
+                });
+                ui.separator();
+                month_header(ui, &mut self.range_month);
+                if ui.button("Today").clicked() {
+                    self.range_month = local_day();
+                }
+                draw_months(ui, self);
             });
-        } else {
-            choose(ui, 0);
-            choose(ui, 1);
-        }
     }
 
     fn pickers(&mut self, ui: &mut Ui, tokens: UiTokens) {
@@ -1532,6 +1652,10 @@ impl Catalog {
 
     fn push_toast(&mut self, ui: &Ui, tone: Tone, label: &'static str) {
         let now = ui.input(|input| input.time);
+        if let Some(existing) = self.toasts.iter_mut().find(|toast| toast.label == label) {
+            existing.started = now;
+            return;
+        }
         if self.toasts.len() >= 4 {
             if let Some(index) = self
                 .toasts
@@ -1650,7 +1774,14 @@ fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, ki
         Condition::LessThan => "Less than",
         Condition::Between => "Between",
     };
-    let trigger = ui.button(condition_label(filter.condition));
+    let kind_label = ui.label(match kind {
+        FilterKind::Text => "Text condition",
+        FilterKind::Number => "Number condition",
+        FilterKind::Duration => "Duration condition",
+    });
+    let trigger = ui
+        .button(condition_label(filter.condition))
+        .labelled_by(kind_label.id);
     overlay::show(
         ui,
         &trigger,
@@ -1667,23 +1798,33 @@ fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, ki
             }
         },
     );
+    let value_hint = match kind {
+        FilterKind::Text => "Text",
+        FilterKind::Number => "Number",
+        FilterKind::Duration => "Seconds, M:SS or H:MM:SS",
+    };
     if filter.condition != Condition::Any {
+        let label = if filter.condition == Condition::Between {
+            "Start value"
+        } else {
+            "Condition value"
+        };
         ui.add(
             egui::TextEdit::singleline(&mut filter.first)
-                .hint_text(if kind == FilterKind::Duration {
-                    "Seconds or M:SS"
-                } else {
-                    "Text value"
-                })
+                .hint_text(value_hint)
+                .desired_width(ui.available_width())
                 .char_limit(128),
-        );
+        )
+        .accessible_name(label);
     }
     if filter.condition == Condition::Between {
         ui.add(
             egui::TextEdit::singleline(&mut filter.last)
-                .hint_text("End in seconds or M:SS")
+                .hint_text(value_hint)
+                .desired_width(ui.available_width())
                 .char_limit(32),
-        );
+        )
+        .accessible_name("End value");
     }
 }
 

@@ -5,19 +5,12 @@ use egui::{
     StrokeKind, Ui, WidgetInfo, vec2,
 };
 
-pub(crate) fn action(ui: &mut Ui, tokens: UiTokens, label: &str) -> Response {
-    let theme = tokens.theme;
-    let response = ui.add(
-        Button::new(RichText::new(label).color(theme.text))
-            .truncate()
-            .corner_radius(theme.radii().radius_lg)
-            .min_size(vec2(0.0, tokens.density.row_height())),
-    );
-    theme.focus(ui, &response);
-    truncated_tooltip(ui, response, label, 2.0 * tokens.density.spacing().md)
-}
-
-fn truncated_tooltip(ui: &Ui, response: Response, text: &str, reserved: f32) -> Response {
+pub(crate) fn truncated_tooltip(
+    ui: &Ui,
+    response: Response,
+    text: &str,
+    reserved: f32,
+) -> Response {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let width = ui
         .painter()
@@ -77,7 +70,7 @@ pub fn switch_styled(
         SwitchLabel::Inside { off, on } => Some((off, on)),
         _ => None,
     };
-    let mut track_width = height + s.sm;
+    let mut track_width = height * 1.55;
     if let Some((off, on)) = inside {
         let measure = |text: &str| {
             ui.painter()
@@ -128,15 +121,21 @@ pub fn switch_styled(
         f32::from(*value),
         crate::Motion::Selection,
     );
-    let fill = theme
-        .surface_elevated
-        .lerp_to_gamma(theme.primary, progress);
+    let rail = theme.nested_surface(1);
+    let fill = rail.lerp_to_gamma(theme.primary, progress);
     let thumb = crate::theme::ensure_contrast(
         theme.text.lerp_to_gamma(theme.on_primary, progress),
         fill,
         3.0,
     );
-    let border = theme.control_outline();
+    let border = if theme.control_outline().is_empty() {
+        Stroke::new(
+            1.0,
+            theme.border_subtle().color.lerp_to_gamma(fill, progress),
+        )
+    } else {
+        theme.control_outline()
+    };
     painter.rect(
         track,
         theme.radii().radius_pill,
@@ -589,15 +588,23 @@ pub fn menu<T: Copy + std::hash::Hash + std::fmt::Debug>(
     layout: MenuLayout,
     items: &[MenuItem<'_, T>],
 ) -> Option<T> {
+    let has_icons = items.iter().any(|item| item.icon.is_some());
     menu_layout(
         ui,
         tokens,
         trigger,
-        kind,
-        layout,
+        (kind, layout, has_icons),
         items,
         |ui, tokens, item| match layout {
-            MenuLayout::List => menu_row(ui, tokens, item.label, item.icon, item.shortcut, false),
+            MenuLayout::List => menu_text_row(
+                ui,
+                tokens,
+                item.label,
+                item.icon,
+                item.shortcut,
+                false,
+                has_icons,
+            ),
             MenuLayout::Wrap => {
                 let text = [item.icon, Some(item.label), item.shortcut]
                     .into_iter()
@@ -623,8 +630,7 @@ pub fn menu_with_icons<T: Copy + std::hash::Hash + std::fmt::Debug>(
         ui,
         tokens,
         trigger,
-        kind,
-        MenuLayout::List,
+        (kind, MenuLayout::List, true),
         items,
         |ui, tokens, item| {
             menu_row_with_icon(
@@ -641,10 +647,9 @@ pub fn menu_with_icons<T: Copy + std::hash::Hash + std::fmt::Debug>(
 
 fn menu_layout<T: Copy + std::hash::Hash + std::fmt::Debug>(
     ui: &Ui,
-    _tokens: UiTokens,
+    tokens: UiTokens,
     trigger: &Response,
-    kind: MenuTrigger,
-    layout: MenuLayout,
+    (kind, layout, has_icons): (MenuTrigger, MenuLayout, bool),
     items: &[MenuItem<'_, T>],
     render: impl Fn(&mut Ui, UiTokens, &MenuItem<'_, T>) -> Response,
 ) -> Option<T> {
@@ -655,10 +660,10 @@ fn menu_layout<T: Copy + std::hash::Hash + std::fmt::Debug>(
                     || (input.modifiers.shift && input.key_pressed(egui::Key::F10))
             }));
     let popup_id = egui::Popup::default_response_id(trigger);
-    let open = menu_content(ui, trigger, kind, popup_id, |ui| {
+    let width = menu_width(ui, tokens, items, has_icons, layout);
+    let open = menu_content_with_width(ui, trigger, kind, popup_id, Some(width), |ui| {
         let tokens = UiTokens::for_surface(ui, crate::Surface::Dialog);
-        let width = ui.clip_rect().width().clamp(48.0, 230.0);
-        ui.set_min_width(width.min(172.0));
+        ui.set_width(width);
         let mut choices = Vec::with_capacity(items.len());
         let mut selected = None;
         let rows = |ui: &mut Ui| {
@@ -727,6 +732,64 @@ fn menu_layout<T: Copy + std::hash::Hash + std::fmt::Debug>(
     open.and_then(|response| response.inner)
 }
 
+fn menu_width<T>(
+    ui: &Ui,
+    tokens: UiTokens,
+    items: &[MenuItem<'_, T>],
+    has_icons: bool,
+    layout: MenuLayout,
+) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let measure = |label: &str| {
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), tokens.theme.text_primary())
+            .size()
+            .x
+    };
+    let labels = items
+        .iter()
+        .map(|item| measure(item.label))
+        .fold(0.0, f32::max);
+    let shortcuts = items
+        .iter()
+        .filter_map(|item| item.shortcut)
+        .map(measure)
+        .fold(0.0, f32::max);
+    let padding = 2.0 * tokens.density.spacing().sm;
+    let icon = if has_icons { 22.0 } else { 0.0 };
+    let shortcut_gap = if shortcuts > 0.0 { padding } else { 0.0 };
+    let preferred = match layout {
+        MenuLayout::List => (labels + shortcuts + shortcut_gap + icon + padding).clamp(92.0, 280.0),
+        MenuLayout::Wrap => 216.0,
+    };
+    preferred.min((ui.ctx().content_rect().width() - 24.0).max(1.0))
+}
+
+#[cfg(test)]
+#[test]
+fn narrow_context_menus_grow_only_for_content() {
+    egui::Context::default()
+        .run_ui(egui::RawInput::default(), |ui| {
+            let tokens = UiTokens::resolve(ui.ctx());
+            let short = MenuItem {
+                id: 0,
+                label: "Copy",
+                icon: None,
+                shortcut: None,
+                enabled: true,
+            };
+            let wide = MenuItem {
+                label: "Copy project name",
+                shortcut: Some("Ctrl+Shift+C"),
+                ..short
+            };
+            let compact = menu_width(ui, tokens, &[short], false, MenuLayout::List);
+            assert!(compact < 140.0);
+            assert!(menu_width(ui, tokens, &[wide], true, MenuLayout::List) > compact);
+        })
+        .drop_without_applying_deltas();
+}
+
 /// Opens an owned menu with caller-provided widgets and explicit action semantics.
 pub fn menu_content<R>(
     ui: &Ui,
@@ -735,9 +798,23 @@ pub fn menu_content<R>(
     id: egui::Id,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<egui::InnerResponse<R>> {
+    menu_content_with_width(ui, trigger, kind, id, None, contents)
+}
+
+/// Opens an owned menu with a caller-selected preferred width.
+pub fn menu_content_with_width<R>(
+    ui: &Ui,
+    trigger: &Response,
+    kind: MenuTrigger,
+    id: egui::Id,
+    width: Option<f32>,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<egui::InnerResponse<R>> {
     match kind {
-        MenuTrigger::Button => crate::overlay::show(ui, trigger, id, None, contents),
-        MenuTrigger::Context => crate::overlay::context_menu(ui, trigger, id, contents),
+        MenuTrigger::Button => crate::overlay::show(ui, trigger, id, width, contents),
+        MenuTrigger::Context => {
+            crate::overlay::context_menu_with_width(ui, trigger, id, width, contents)
+        }
     }
 }
 
@@ -750,17 +827,36 @@ pub fn menu_row(
     shortcut: Option<&str>,
     submenu: bool,
 ) -> Response {
-    menu_row_with_icon(ui, tokens, label, shortcut, submenu, |ui, rect, ink| {
-        if let Some(icon) = icon {
-            ui.painter_at(rect).text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                icon,
-                egui::TextStyle::Body.resolve(ui.style()),
-                ink,
-            );
-        }
-    })
+    menu_text_row(ui, tokens, label, icon, shortcut, submenu, icon.is_some())
+}
+
+fn menu_text_row(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    label: &str,
+    icon: Option<&str>,
+    shortcut: Option<&str>,
+    submenu: bool,
+    has_icons: bool,
+) -> Response {
+    menu_row_inner(
+        ui,
+        tokens,
+        label,
+        shortcut,
+        (submenu, has_icons),
+        |ui, rect, ink| {
+            if let Some(icon) = icon {
+                ui.painter_at(rect).text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ink,
+                );
+            }
+        },
+    )
 }
 
 /// Borderless menu row with a fixed icon slot for a centered vector or glyph.
@@ -772,7 +868,18 @@ pub fn menu_row_with_icon(
     submenu: bool,
     draw: impl FnOnce(&Ui, Rect, Color32),
 ) -> Response {
-    use egui::{Align2, pos2};
+    menu_row_inner(ui, tokens, label, shortcut, (submenu, true), draw)
+}
+
+fn menu_row_inner(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    label: &str,
+    shortcut: Option<&str>,
+    (submenu, has_icons): (bool, bool),
+    draw: impl FnOnce(&Ui, Rect, Color32),
+) -> Response {
+    use egui::pos2;
     let theme = tokens.theme;
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width().max(1.0), tokens.density.row_height()),
@@ -782,7 +889,7 @@ pub fn menu_row_with_icon(
     if response.hovered() || response.has_focus() {
         painter.rect_filled(
             rect.shrink(1.0),
-            4,
+            theme.radii().radius_sm,
             theme
                 .bg_elevated()
                 .lerp_to_gamma(theme.accent_primary(), 0.15),
@@ -793,18 +900,21 @@ pub fn menu_row_with_icon(
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut right = rect.right() - pad;
     if submenu {
-        painter.text(
-            pos2(right, rect.center().y),
-            Align2::RIGHT_CENTER,
-            "▸",
-            font.clone(),
-            theme.text_muted,
-        );
-        right -= 14.0;
+        let y = rect.center().y;
+        painter.add(egui::Shape::line(
+            vec![
+                pos2(right - 5.0, y - 4.0),
+                pos2(right - 1.0, y),
+                pos2(right - 5.0, y + 4.0),
+            ],
+            Stroke::new(1.25, theme.text_muted),
+        ));
+        right -= 12.0;
     }
     if let Some(shortcut) = shortcut {
         let galley = painter.layout_no_wrap(shortcut.to_owned(), font.clone(), theme.text_muted);
-        if galley.size().x < rect.width() * 0.44 {
+        let label_room = right - rect.left() - pad * 2.0 - if has_icons { 22.0 } else { 0.0 };
+        if galley.size().x + 20.0 <= label_room {
             let size = galley.size();
             painter.galley(
                 pos2(right - size.x, rect.center().y - size.y * 0.5),
@@ -814,12 +924,14 @@ pub fn menu_row_with_icon(
             right -= size.x + pad;
         }
     }
-    let left = rect.left() + pad + 22.0;
-    let icon_rect = Rect::from_center_size(
-        pos2(rect.left() + pad + 9.0, rect.center().y),
-        vec2(18.0, rect.height()),
-    );
-    draw(ui, icon_rect.intersect(rect), theme.text_muted);
+    let left = rect.left() + pad + if has_icons { 22.0 } else { 0.0 };
+    if has_icons {
+        let icon_rect = Rect::from_center_size(
+            pos2(rect.left() + pad + 9.0, rect.center().y),
+            vec2(18.0, rect.height()),
+        );
+        draw(ui, icon_rect.intersect(rect), theme.text_muted);
+    }
     let mut job =
         egui::text::LayoutJob::simple_singleline(label.to_owned(), font, theme.text_primary());
     job.wrap.max_width = (right - left).max(1.0);

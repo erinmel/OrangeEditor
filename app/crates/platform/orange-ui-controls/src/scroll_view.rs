@@ -19,6 +19,15 @@ pub enum ThumbShape {
     GripPattern,
 }
 
+impl ThumbShape {
+    fn corner_radius(self, ui: &Ui, tokens: UiTokens) -> u8 {
+        match self {
+            Self::Square | Self::ThinLine => 0,
+            Self::RoundedPill | Self::GripPattern => tokens.scrollbar_thumb_radius(ui.ctx()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RailStyle {
     #[default]
@@ -48,8 +57,13 @@ impl ScrollView {
             let original = ui.style().clone();
             let theme = tokens.theme;
             let overlay = self.layout == Layout::Overlay;
+            let radius = self.thumb.corner_radius(ui, tokens);
             let scroll = &mut ui.spacing_mut().scroll;
-            let width = tokens.density.spacing().md;
+            let width = if self.thumb == ThumbShape::ThinLine {
+                3.0
+            } else {
+                tokens.density.spacing().sm + 1.0
+            };
             *scroll = if overlay {
                 egui::style::ScrollStyle::floating()
             } else {
@@ -59,7 +73,7 @@ impl ScrollView {
             scroll.floating_width = if self.thumb == ThumbShape::ThinLine {
                 2.0
             } else {
-                width * 0.5
+                width * 0.7
             };
             scroll.bar_inner_margin = tokens.density.spacing().xs;
             scroll.foreground_color = true;
@@ -84,12 +98,7 @@ impl ScrollView {
                 &mut widgets.hovered,
                 &mut widgets.active,
             ] {
-                state.corner_radius = match self.thumb {
-                    ThumbShape::Square | ThumbShape::ThinLine => 0.into(),
-                    ThumbShape::RoundedPill | ThumbShape::GripPattern => {
-                        theme.radii().radius_pill.into()
-                    }
-                };
+                state.corner_radius = radius.into();
                 state.fg_stroke.color = theme.text_muted;
                 state.bg_stroke = if self.rail == RailStyle::BorderedTrack {
                     theme.control_border()
@@ -252,7 +261,7 @@ impl Scrollbar<'_> {
                     let mut at = rail.center();
                     at[axis] = egui::lerp(rail.min[axis]..=rail.max[axis], f32::from(index) / 10.0);
                     let mut delta = egui::Vec2::ZERO;
-                    delta[cross] = 3.0;
+                    delta[cross] = rail.size()[cross] * 0.23;
                     painter.line_segment(
                         [at - delta, at + delta],
                         egui::Stroke::new(1.0, theme.border_strong.color),
@@ -263,7 +272,12 @@ impl Scrollbar<'_> {
         let mut thumb = rail;
         thumb.min[axis] += *offset * travel;
         thumb.max[axis] = thumb.min[axis] + handle_len;
-        if self.thumb == ThumbShape::ThinLine {
+        let width = if self.thumb == ThumbShape::GripPattern {
+            (rail.size()[cross] - 4.0).max(0.0)
+        } else {
+            tokens.density.spacing().sm + 1.0
+        };
+        let width = if self.thumb == ThumbShape::ThinLine {
             let target =
                 f32::from(response.hovered() || response.dragged() || response.has_focus());
             let open = crate::AnimationConfig::from_ui(ui).animate(
@@ -272,34 +286,27 @@ impl Scrollbar<'_> {
                 target,
                 crate::Motion::Micro,
             );
-            let inset =
-                (thumb.size()[cross] - egui::lerp(2.0..=dimensions[cross], open)).max(0.0) * 0.5;
-            thumb.min[cross] += inset;
-            thumb.max[cross] -= inset;
-        }
-        painter.rect_filled(
-            thumb,
-            if self.thumb == ThumbShape::Square {
-                0
-            } else {
-                theme.radii().radius_pill
-            },
-            if response.hovered() || response.dragged() {
-                theme.primary
-            } else {
-                theme.text_muted
-            },
-        );
+            egui::lerp(2.0..=3.0, open)
+        } else {
+            width
+        };
+        let inset = (thumb.size()[cross] - width).max(0.0) * 0.5;
+        thumb.min[cross] += inset;
+        thumb.max[cross] -= inset;
+        let thumb_fill = if response.hovered() || response.dragged() {
+            theme.primary
+        } else {
+            theme.text_muted
+        };
+        painter.rect_filled(thumb, self.thumb.corner_radius(ui, tokens), thumb_fill);
         if self.thumb == ThumbShape::GripPattern && handle_len >= 12.0 {
+            let ink = crate::theme::ensure_contrast(theme.bg_canvas(), thumb_fill, 3.0);
             for shift in [-3.0, 0.0, 3.0] {
                 let mut point = thumb.center();
                 point[axis] += shift;
                 let mut delta = egui::Vec2::ZERO;
-                delta[cross] = 2.0;
-                painter.line_segment(
-                    [point - delta, point + delta],
-                    egui::Stroke::new(1.3, theme.bg_canvas()),
-                );
+                delta[cross] = (thumb.size()[cross] * 0.24).min(3.0);
+                painter.line_segment([point - delta, point + delta], egui::Stroke::new(1.3, ink));
             }
         }
         theme.focus(ui, &response);
@@ -316,6 +323,30 @@ fn zero_if_invalid(value: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+#[cfg(test)]
+#[test]
+fn scrollbar_thumb_radius_can_be_overridden_and_reset() {
+    let ctx = egui::Context::default();
+    ctx.run_ui(Default::default(), |ui| {
+        let tokens = UiTokens::resolve(&ctx);
+        let rounded = ThumbShape::RoundedPill;
+        assert_eq!(
+            rounded.corner_radius(ui, tokens),
+            tokens.theme.radii().radius_pill
+        );
+        UiTokens::set_scrollbar_thumb_radius(&ctx, Some(2));
+        assert_eq!(rounded.corner_radius(ui, tokens), 2);
+        assert_eq!(ThumbShape::Square.corner_radius(ui, tokens), 0);
+        assert_eq!(ThumbShape::ThinLine.corner_radius(ui, tokens), 0);
+        UiTokens::set_scrollbar_thumb_radius(&ctx, None);
+        assert_eq!(
+            rounded.corner_radius(ui, tokens),
+            tokens.theme.radii().radius_pill
+        );
+    })
+    .drop_without_applying_deltas();
 }
 
 #[cfg(test)]

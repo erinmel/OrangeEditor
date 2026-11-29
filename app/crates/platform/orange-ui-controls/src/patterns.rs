@@ -388,32 +388,174 @@ pub fn toast_with_body(
     spec: Toast<'_>,
     body: Option<&str>,
 ) -> ToastAction {
-    components::card(ui, tokens, |ui| {
-        badge(ui, tokens, spec.tone, spec.message);
-        if let Some(body) = body {
-            ui.add(Label::new(body).wrap());
+    let theme = tokens.theme;
+    let accent = spec.tone.ink(tokens);
+    let fill = theme.nested_surface(3).lerp_to_gamma(accent, 0.12);
+    let ink =
+        crate::theme::ensure_contrast(theme.text_primary(), fill, crate::theme::TEXT_CONTRAST);
+    let indicator = crate::theme::ensure_contrast(accent, fill, 3.0);
+    let border = theme.container_border();
+    Frame::new()
+        .fill(fill)
+        .stroke(if border.is_empty() {
+            Stroke::new(1.0, fill.lerp_to_gamma(indicator, 0.34))
+        } else {
+            border
+        })
+        .shadow(theme.elevation)
+        .corner_radius(theme.radii().radius_lg)
+        .inner_margin(tokens.density.spacing().md)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) =
+                    ui.allocate_exact_size(vec2(9.0, tokens.density.row_height()), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.5, indicator);
+                ui.add(Label::new(RichText::new(spec.message).strong().color(ink)).wrap());
+            });
+            if let Some(body) = body {
+                ui.add(Label::new(RichText::new(body).color(ink)).wrap());
+            }
+            let action = ui
+                .horizontal_wrapped(|ui| {
+                    let undo = spec
+                        .undo_label
+                        .is_some_and(|label| ui.button(label).clicked());
+                    let dismiss = crate::button_with(
+                        ui,
+                        crate::Surface::Dialog,
+                        crate::ButtonSpec::new(
+                            crate::ButtonStyle::Solid,
+                            match spec.tone {
+                                Tone::Info => crate::ButtonTone::Info,
+                                Tone::Success => crate::ButtonTone::Success,
+                                Tone::Warning => crate::ButtonTone::Warning,
+                                Tone::Danger => crate::ButtonTone::Danger,
+                            },
+                        )
+                        .geometry(crate::ButtonGeometry::PILL),
+                        egui::Button::new(spec.dismiss_label),
+                    )
+                    .clicked();
+                    if undo {
+                        ToastAction::Undo
+                    } else if dismiss {
+                        ToastAction::Dismiss
+                    } else {
+                        ToastAction::None
+                    }
+                })
+                .inner;
+            if let Some((remaining, time_label)) = spec.remaining {
+                let (track, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 2.0), Sense::hover());
+                response.accessible_name(time_label);
+                let progress = egui::Rect::from_min_size(
+                    track.min,
+                    vec2(track.width() * remaining.clamp(0.0, 1.0), track.height()),
+                );
+                ui.painter()
+                    .rect_filled(track, 1, fill.lerp_to_gamma(ink, 0.20));
+                ui.painter().rect_filled(progress, 1, indicator);
+            }
+            action
+        })
+        .inner
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DialogSize {
+    Compact,
+    #[default]
+    Standard,
+    Wide,
+}
+
+impl DialogSize {
+    fn width(self) -> f32 {
+        match self {
+            Self::Compact => 340.0,
+            Self::Standard => 480.0,
+            Self::Wide => 720.0,
         }
-        let action = ui
-            .horizontal_wrapped(|ui| {
-                let undo = spec
-                    .undo_label
-                    .is_some_and(|label| ui.button(label).clicked());
-                let dismiss = ui.button(spec.dismiss_label).clicked();
-                if undo {
-                    ToastAction::Undo
-                } else if dismiss {
-                    ToastAction::Dismiss
-                } else {
-                    ToastAction::None
-                }
-            })
-            .inner;
-        if let Some((remaining, time_label)) = spec.remaining {
-            progress_track(ui, tokens, Some(remaining), time_label, 2.0);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DialogDismissal {
+    #[default]
+    EscapeOrBackdrop,
+    Escape,
+    Explicit,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DialogOptions<'a> {
+    pub title: &'a str,
+    pub close_label: Option<&'a str>,
+    pub size: DialogSize,
+    pub dismissal: DialogDismissal,
+}
+
+impl<'a> DialogOptions<'a> {
+    pub const fn new(title: &'a str) -> Self {
+        Self {
+            title,
+            close_label: None,
+            size: DialogSize::Standard,
+            dismissal: DialogDismissal::EscapeOrBackdrop,
         }
-        action
-    })
-    .inner
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DialogClose {
+    Header,
+    Content,
+    Backdrop,
+    Escape,
+}
+
+#[derive(Debug)]
+pub struct DialogResponse<A> {
+    pub action: A,
+    pub close: Option<DialogClose>,
+    pub response: Response,
+}
+
+/// Shows a modal with independent body and footer slots. The host owns open state and focus restoration.
+pub fn dialog_with_options<R, A>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    tokens: UiTokens,
+    options: DialogOptions<'_>,
+    body: impl FnOnce(&mut Ui) -> R,
+    footer: impl FnOnce(&mut Ui, &R) -> A,
+) -> DialogResponse<A> {
+    let result = render_dialog(ctx, id, tokens, options, body, footer);
+    let (action, header) = result.inner;
+    let close = if header {
+        Some(DialogClose::Header)
+    } else if result.response.should_close() {
+        Some(DialogClose::Content)
+    } else if result.is_top_modal
+        && options.dismissal == DialogDismissal::EscapeOrBackdrop
+        && result.backdrop_response.clicked()
+    {
+        Some(DialogClose::Backdrop)
+    } else if result.is_top_modal
+        && !result.any_popup_open
+        && options.dismissal != DialogDismissal::Explicit
+        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        Some(DialogClose::Escape)
+    } else {
+        None
+    };
+    DialogResponse {
+        action,
+        close,
+        response: result.response,
+    }
 }
 
 /// Structured dialog over a viewport-wide backdrop. The caller owns open state
@@ -440,21 +582,43 @@ pub fn dialog_with_close<R, A>(
     body: impl FnOnce(&mut Ui) -> R,
     footer: impl FnOnce(&mut Ui, &R) -> A,
 ) -> egui::ModalResponse<(A, bool)> {
+    render_dialog(
+        ctx,
+        id,
+        tokens,
+        DialogOptions {
+            close_label,
+            ..DialogOptions::new(title)
+        },
+        body,
+        footer,
+    )
+}
+
+fn render_dialog<R, A>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    tokens: UiTokens,
+    options: DialogOptions<'_>,
+    body: impl FnOnce(&mut Ui) -> R,
+    footer: impl FnOnce(&mut Ui, &R) -> A,
+) -> egui::ModalResponse<(A, bool)> {
     egui::Modal::new(id)
         .backdrop_color(egui::Color32::from_black_alpha(160))
         .frame(
             components::surface_frame(tokens)
+                .fill(tokens.theme.nested_surface(3))
                 .inner_margin(egui::Margin::same(tokens.density.spacing().xl as i8)),
         )
         .show(ctx, |ui| {
             tokens.scope(ui, None, |ui, tokens| {
-                ui.set_width((ctx.content_rect().width() - 48.0).clamp(120.0, 480.0));
+                ui.set_width((ctx.content_rect().width() - 48.0).clamp(1.0, options.size.width()));
                 let close = ui
                     .allocate_ui_with_layout(
                         vec2(ui.available_width(), tokens.density.row_height()),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            let close = close_label.is_some_and(|label| {
+                            let close = options.close_label.is_some_and(|label| {
                                 let side = tokens.density.row_height();
                                 let response = ui
                                     .add_sized([side, side], egui::Button::new("×"))
@@ -468,7 +632,9 @@ pub fn dialog_with_close<R, A>(
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.add(Label::new(RichText::new(title).heading()).wrap());
+                                    ui.add(
+                                        Label::new(RichText::new(options.title).heading()).wrap(),
+                                    );
                                 },
                             );
                             close
@@ -505,6 +671,51 @@ fn toast_duration_clamps_and_persistent_notices_never_expire() {
     assert_eq!(
         ToastLifetime::timed(D::MAX).remaining(D::from_secs(120)),
         Some(0.0)
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn dialog_dismissal_keeps_explicit_confirmations_open_on_escape() {
+    let ctx = egui::Context::default();
+    let render = |dismissal, events| {
+        let close = std::cell::Cell::new(None);
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let result = dialog_with_options(
+                    ui.ctx(),
+                    egui::Id::unique("dismissal-policy"),
+                    UiTokens::resolve(ui.ctx()),
+                    DialogOptions {
+                        dismissal,
+                        ..DialogOptions::new("Confirm changes")
+                    },
+                    |_| (),
+                    |_, _| (),
+                );
+                close.set(result.close);
+            },
+        )
+        .drop_without_applying_deltas();
+        close.get()
+    };
+    let escape = |pressed| egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(DialogDismissal::Explicit, vec![]);
+    assert_eq!(render(DialogDismissal::Explicit, vec![escape(true)]), None);
+    render(DialogDismissal::Escape, vec![escape(false)]);
+    assert_eq!(
+        render(DialogDismissal::Escape, vec![escape(true)]),
+        Some(DialogClose::Escape)
     );
 }
 

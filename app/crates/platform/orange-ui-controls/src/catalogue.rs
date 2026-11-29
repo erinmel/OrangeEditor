@@ -19,7 +19,7 @@ pub struct SearchInput {
 }
 
 /// The current result and its requested action for this frame.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SearchNavigation {
     current: Option<usize>,
     activate: bool,
@@ -41,6 +41,13 @@ impl CatalogueState {
 
     pub fn reset_current(&mut self) {
         self.current = 0;
+    }
+
+    /// Returns to browsing when an optional search field is dismissed.
+    pub fn clear_search(&mut self) {
+        self.query.clear();
+        self.reset_current();
+        self.composing = false;
     }
 
     /// Call before drawing the search field so its caret and focus survive navigation.
@@ -181,6 +188,19 @@ pub fn result_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dismissing_search_clears_session_state() {
+        let mut state = CatalogueState {
+            query: "gain".into(),
+            current: 2,
+            composing: true,
+        };
+        state.clear_search();
+        assert!(!state.is_searching());
+        assert_eq!(state.current, 0);
+        assert!(!state.composing);
+    }
 
     #[test]
     fn search_opens_matching_branches_without_changing_browse_disclosure() {

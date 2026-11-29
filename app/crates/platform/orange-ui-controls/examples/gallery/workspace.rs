@@ -1,5 +1,5 @@
 use egui::{Button, Direction, Rect, Sense, Ui, pos2, vec2};
-use orange_ui_controls::{UiTokens, drag_feedback, layout};
+use orange_ui_controls::{Surface, UiTokens, continuous_slider, drag_feedback, layout};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Item {
@@ -71,7 +71,14 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     let mut workspace = ui
         .data(|data| data.get_temp::<Workspace>(id))
         .unwrap_or_default();
-    ui.add(egui::Slider::new(&mut workspace.toolbar_width, 112.0..=400.0).text("Toolbar width"));
+    let label = ui.label(format!("Toolbar width · {:.0} px", workspace.toolbar_width));
+    continuous_slider(
+        ui,
+        Surface::Card,
+        &mut workspace.toolbar_width,
+        112.0..=400.0,
+    )
+    .labelled_by(label.id);
     ui.scope(|ui| {
         ui.set_width(workspace.toolbar_width.min(ui.available_width()));
         layout::toolbar(ui, tokens, |ui| toolbar(ui, &mut workspace));
@@ -95,7 +102,18 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
                     for &item in &workspace.areas[area] {
                         let row = ui.push_id(item, |ui| {
                             ui.horizontal(|ui| {
-                                let grip = ui.add(Button::new("Drag").sense(Sense::drag()));
+                                let grip = ui
+                                    .add(
+                                        Button::new(egui::Atom::paint(
+                                            vec2(12.0, 12.0),
+                                            |ui, args| {
+                                                grip_dots(ui, args.rect, args.fallback_text_color)
+                                            },
+                                        ))
+                                        .sense(Sense::drag()),
+                                    )
+                                    .accessible_name(format!("Drag {}", item.label()))
+                                    .on_hover_cursor(egui::CursorIcon::Grab);
                                 reorder.source(&grip, item);
                                 let move_button = ui.button(item.label());
                                 egui::Popup::menu(&move_button).show(|ui| {
@@ -125,7 +143,7 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
             pointer,
             tokens.theme.radius,
             item.label(),
-            |_, _, _| {},
+            grip_dots,
         );
         if let Some((area, bounds)) = zones
             .iter()
@@ -155,6 +173,15 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
         workspace.move_item(item, area, None);
     }
     ui.data_mut(|data| data.insert_temp(id, workspace));
+}
+
+fn grip_dots(ui: &Ui, rect: Rect, ink: egui::Color32) {
+    for x in [-2.0, 2.0] {
+        for y in [-4.0, 0.0, 4.0] {
+            ui.painter()
+                .circle_filled(rect.center() + vec2(x, y), 1.0, ink);
+        }
+    }
 }
 
 fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {

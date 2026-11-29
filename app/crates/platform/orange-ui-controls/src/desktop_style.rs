@@ -28,6 +28,23 @@ pub fn apply_desktop_theme(ctx: &egui::Context, mode: ThemeMode, high_contrast: 
         let mut style = (*ctx.style_of(appearance)).clone();
         tokens.apply_style(&mut style);
         style.spacing.interact_size.x = 32.0;
+        let scroll = &mut style.spacing.scroll;
+        scroll.bar_width = tokens.density.spacing().sm + 1.0;
+        scroll.floating_width = scroll.bar_width * 0.7;
+        scroll.foreground_color = true;
+        scroll.dormant_background_opacity = 0.0;
+        scroll.active_background_opacity = 0.0;
+        scroll.interact_background_opacity = 0.0;
+        if tokens.theme.border_policy == crate::BorderPolicy::HighContrast {
+            scroll.dormant_handle_opacity = 1.0;
+            scroll.active_handle_opacity = 1.0;
+            scroll.interact_handle_opacity = 1.0;
+        } else {
+            let native = egui::style::ScrollStyle::floating();
+            scroll.dormant_handle_opacity = native.dormant_handle_opacity;
+            scroll.active_handle_opacity = native.active_handle_opacity;
+            scroll.interact_handle_opacity = native.interact_handle_opacity;
+        }
         ctx.set_style_of(appearance, style);
     }
 }

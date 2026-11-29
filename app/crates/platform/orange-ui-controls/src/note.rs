@@ -1,4 +1,4 @@
-use egui::{Label, RichText, Ui};
+use egui::{Button, Label, RichText, Stroke, Ui};
 
 use crate::{UiTokens, theme::Theme};
 
@@ -75,6 +75,98 @@ pub struct Note<'a> {
     pub dismiss_label: Option<&'a str>,
 }
 
+#[derive(Clone, Copy)]
+enum NoteAction {
+    Expand,
+    Collapse,
+    Dismiss,
+}
+
+impl NoteAction {
+    fn show(
+        self,
+        ui: &mut Ui,
+        tokens: UiTokens,
+        label: &str,
+        fill: egui::Color32,
+        semantic: egui::Color32,
+        show_label: bool,
+    ) -> egui::Response {
+        let hover = fill.lerp_to_gamma(semantic, 0.15);
+        let active = fill.lerp_to_gamma(semantic, 0.20);
+        let ink = crate::theme::ensure_contrast(semantic, active, crate::theme::TEXT_CONTRAST);
+        let glyph = egui::Atom::paint(egui::vec2(12.0, 12.0), move |ui, args| {
+            let center = args.rect.center();
+            let point = |x, y| center + egui::vec2(x, y);
+            let stroke = Stroke::new(1.4, ink);
+            match self {
+                Self::Expand | Self::Collapse => {
+                    let dir = if matches!(self, Self::Expand) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    ui.painter().add(egui::Shape::line(
+                        vec![
+                            point(-3.5, -2.0 * dir),
+                            point(0.0, 1.5 * dir),
+                            point(3.5, -2.0 * dir),
+                        ],
+                        stroke,
+                    ));
+                }
+                Self::Dismiss => {
+                    for sign in [-1.0, 1.0] {
+                        ui.painter().line_segment(
+                            [point(-3.0, -3.0 * sign), point(3.0, 3.0 * sign)],
+                            stroke,
+                        );
+                    }
+                }
+            }
+        });
+        let response = ui
+            .scope(|ui| {
+                let widgets = &mut ui.visuals_mut().widgets;
+                let idle = if matches!(self, Self::Dismiss) {
+                    fill
+                } else {
+                    fill.lerp_to_gamma(semantic, 0.09)
+                };
+                for (style, background) in [
+                    (&mut widgets.inactive, idle),
+                    (&mut widgets.hovered, hover),
+                    (&mut widgets.active, active),
+                ] {
+                    style.weak_bg_fill = background;
+                    style.bg_stroke = Stroke::NONE;
+                }
+                let height = tokens.density.row_height();
+                let button = if show_label {
+                    Button::new((glyph, RichText::new(label).color(ink)))
+                        .min_size(egui::vec2(0.0, height))
+                        .truncate()
+                } else {
+                    Button::new(glyph).min_size(egui::Vec2::splat(height))
+                };
+                ui.add(button.corner_radius(tokens.theme.radii().radius_lg))
+                    .accessible_name(label)
+            })
+            .inner;
+        tokens.theme.focus(ui, &response);
+        if show_label {
+            crate::components::truncated_tooltip(
+                ui,
+                response,
+                label,
+                12.0 + ui.spacing().icon_spacing + 2.0 * ui.spacing().button_padding.x,
+            )
+        } else {
+            response.on_hover_text(label)
+        }
+    }
+}
+
 impl Note<'_> {
     pub fn show(
         &self,
@@ -91,8 +183,14 @@ impl Note<'_> {
         let accent = crate::theme::ensure_contrast(semantic, fill, crate::theme::UI_CONTRAST);
         let text = crate::theme::ensure_contrast(theme.text, fill, crate::theme::TEXT_CONTRAST);
         let body = ui.next_auto_id().with("note-body");
+        let border = theme.container_border();
         let frame = crate::components::surface_frame(tokens)
             .fill(fill)
+            .stroke(if border.is_empty() {
+                Stroke::new(1.0, fill.lerp_to_gamma(accent, 0.28))
+            } else {
+                border
+            })
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width().max(0.0));
                 ui.horizontal_top(|ui| {
@@ -115,10 +213,16 @@ impl Note<'_> {
                 });
 
                 if self.collapse_labels.is_some() || self.dismiss_label.is_some() {
+                    let show_labels = ui.available_width() >= 170.0;
                     ui.horizontal_wrapped(|ui| {
                         if let Some([collapse, expand]) = self.collapse_labels {
-                            let label = if state.collapsed { expand } else { collapse };
-                            let response = crate::components::action(ui, tokens, label);
+                            let (action, label) = if state.collapsed {
+                                (NoteAction::Expand, expand)
+                            } else {
+                                (NoteAction::Collapse, collapse)
+                            };
+                            let response =
+                                action.show(ui, tokens, label, fill, semantic, show_labels);
                             if response.clicked() {
                                 state.collapsed = !state.collapsed;
                             }
@@ -127,35 +231,22 @@ impl Note<'_> {
                             });
                         }
                         if let Some(label) = self.dismiss_label
-                            && crate::components::action(ui, tokens, label).clicked()
+                            && NoteAction::Dismiss
+                                .show(ui, tokens, label, fill, semantic, show_labels)
+                                .clicked()
                         {
                             state.dismissed = true;
                         }
                     });
                 }
             });
-        let rect = frame.response.rect;
-        if ui.is_rect_visible(rect) {
-            let radius = f32::from(theme.radii().radius_lg)
-                .min(rect.height() / 2.0)
-                .min(rect.width() / 2.0);
-            let dx = (radius - 1.0).max(0.0);
-            let inset = (radius - (radius * radius - dx * dx).sqrt())
-                .max(5.0)
-                .min(rect.height() / 2.0);
-            let accent_bar = egui::Rect::from_min_max(
-                rect.left_top() + egui::vec2(1.0, inset),
-                egui::pos2(rect.left() + 4.0, rect.bottom() - inset),
-            );
-            ui.painter().rect_filled(accent_bar, 2, accent);
-        }
         Some(frame.response)
     }
 }
 
 #[cfg(test)]
 #[test]
-fn accent_is_inset_in_both_densities() {
+fn tone_tints_the_frame_in_both_densities() {
     let ctx = egui::Context::default();
     for density in [crate::Density::Compact, crate::Density::Comfy] {
         UiTokens::install(&ctx, crate::ThemeMode::Custom(Theme::BUBBLEGUM), density);
@@ -172,10 +263,14 @@ fn accent_is_inset_in_both_densities() {
             .unwrap()
             .rect;
         });
+        let fill = Theme::BUBBLEGUM
+            .bg_surface()
+            .lerp_to_gamma(Theme::BUBBLEGUM.warning, 0.09);
         let matches = output.shapes.iter().any(|s| {
             matches!(&s.shape,
-            egui::Shape::Rect(r) if r.rect.width() == 3.0 && bounds.contains_rect(r.rect) &&
-            r.fill == Theme::BUBBLEGUM.warning)
+            egui::Shape::Rect(r) if r.rect.width() > bounds.width() - 3.0 &&
+            bounds.contains_rect(r.rect) && r.fill == fill &&
+            r.stroke.color != Theme::BUBBLEGUM.container_border().color)
         });
         output.drop_without_applying_deltas();
         assert!(matches);

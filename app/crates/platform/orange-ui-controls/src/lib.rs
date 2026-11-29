@@ -15,6 +15,7 @@ pub mod file_picker;
 pub mod frequency;
 #[cfg(feature = "icons")]
 pub mod icons;
+mod screen_picker;
 pub mod shortcut_capture;
 pub use desktop_style::{apply_desktop_contrast, apply_desktop_style, apply_desktop_theme};
 pub mod layout;
@@ -37,12 +38,12 @@ pub use theme_preview::paint_theme_preview;
 pub mod visualizations;
 pub mod waveform;
 pub use selection::{
-    BinaryChoice, ChoiceRow, DialFace, DialStyle, KnobStyle, NotchStyle, NotebookOrientation,
-    NotebookPadding, NotebookWidth, SliderBehavior, SliderGuide, SliderMarks, SliderStyle,
-    StepLabels, ThumbStyle, TrackStyle, continuous_marked_slider, continuous_slider, dial,
-    dial_preview, guided_slider, knob, logarithmic_slider, marked_slider, marked_slider_preview,
-    notebook, notebook_flex, notebook_styled, pill_segmented, rotary, rotary_preview, segmented,
-    step_buttons, stepped_slider, styled_dial, styled_dial_preview,
+    BinaryChoice, ChoiceRow, DialFace, DialStyle, KnobStyle, NotchPlacement, NotchStyle,
+    NotebookOrientation, NotebookPadding, NotebookWidth, SliderBehavior, SliderGuide, SliderMarks,
+    SliderStyle, StepLabels, ThumbStyle, TrackStyle, continuous_marked_slider, continuous_slider,
+    dial, dial_preview, guided_slider, knob, logarithmic_slider, marked_slider,
+    marked_slider_preview, notebook, notebook_flex, notebook_styled, pill_segmented, rotary,
+    rotary_preview, segmented, step_buttons, stepped_slider, styled_dial, styled_dial_preview,
 };
 pub use visualizations::{
     ChartOrientation, ChartRepresentation, LevelMeter, MeterColors, MeterOrientation,
@@ -681,12 +682,38 @@ pub fn button_with(
         (_, ButtonStyle::Ghost | ButtonStyle::Link) => Action::Tertiary,
     };
     let theme = Theme::of(ui);
-    let (mut base, border, mut ink) = role_colors(theme, surface, role);
+    let (mut base, mut border, mut ink) = role_colors(theme, surface, role);
     if style == ButtonStyle::Outline && !active {
         base = theme.background(surface);
         ink = theme.text;
     }
     let palette = UiTokens::for_surface(ui, surface).theme;
+    if !active {
+        let parent = theme.background(surface);
+        match tone {
+            ButtonTone::Secondary => {
+                if matches!(style, ButtonStyle::Solid | ButtonStyle::Tonal) {
+                    base = parent.lerp_to_gamma(theme.text, 0.18);
+                }
+            }
+            ButtonTone::Tertiary => {
+                base = parent.lerp_to_gamma(theme.text, 0.06);
+                ink = theme.muted_text;
+            }
+            ButtonTone::Cancel => {
+                base = parent.lerp_to_gamma(theme.text, 0.10);
+                border = theme.muted_text;
+                ink = theme.text;
+            }
+            ButtonTone::Menu => {
+                base = palette.bg_input();
+                border = palette.border_subtle().color;
+                ink = theme.text;
+            }
+            _ => {}
+        }
+        ink = theme::ensure_contrast(ink, base, theme::TEXT_CONTRAST);
+    }
     let accent = match tone {
         ButtonTone::Neutral
         | ButtonTone::Secondary
@@ -814,7 +841,7 @@ pub fn confirm_cancel(
         let cancel = button_with(
             ui,
             surface,
-            ButtonSpec::new(ButtonStyle::Outline, ButtonTone::Neutral),
+            ButtonSpec::new(ButtonStyle::Outline, ButtonTone::Cancel),
             Button::new(cancel),
         );
         let confirm = button_with(
@@ -1611,6 +1638,10 @@ pub fn text_area_with_options(
     }
     frame = frame.inner_margin(padding);
     let before = options.max_words.map(|_| text.clone());
+    let before_cursor = before
+        .as_ref()
+        .and_then(|_| egui::TextEdit::load_state(ui.ctx(), id))
+        .and_then(|state| state.cursor.char_range());
     let response = frame
         .show(&mut child, |ui| {
             let mut inner = ui.available_size();
@@ -1618,7 +1649,7 @@ pub fn text_area_with_options(
                 let counter_height = ui.text_style_height(&egui::TextStyle::Body);
                 inner.y = (inner.y - counter_height - ui.spacing().item_spacing.y).max(1.0);
             }
-            let response = egui::ScrollArea::new([!options.wrap, true])
+            let mut response = egui::ScrollArea::new([!options.wrap, true])
                 .id_salt(id.with("scroll"))
                 .auto_shrink([false, false])
                 .max_height(inner.y)
@@ -1652,6 +1683,11 @@ pub fn text_area_with_options(
                 && text.split_whitespace().count() > limit.max(before.split_whitespace().count())
             {
                 *text = before;
+                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                    state.cursor.set_char_range(before_cursor);
+                    state.store(ui.ctx(), id);
+                }
+                response.flags.remove(egui::response::Flags::CHANGED);
             }
             if let Some(counter) = options.counter {
                 let (count, label) = match counter {
@@ -1774,7 +1810,14 @@ pub fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
 
 /// The shared frame for menus, popups and anchored editors.
 pub fn popup_frame(ui: &Ui) -> egui::Frame {
-    surface_frame(ui.ctx(), egui::Frame::popup(ui.style()), Theme::of(ui))
+    surface_frame(ui.ctx(), egui::Frame::popup(ui.style()), Theme::of(ui)).shadow(
+        egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 16,
+            spread: 1,
+            color: egui::Color32::from_black_alpha(85),
+        },
+    )
 }
 
 /// Draws a foreground popup with the shared screen inset and preferred content width.
@@ -2258,6 +2301,41 @@ mod tests {
             assert!(response.rect.height() > 0.0);
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn filled_button_roles_remain_distinct_in_light_and_dark_palettes() {
+        use ButtonTone::{Cancel, Menu, Primary, Secondary, Tertiary};
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let ctx = egui::Context::default();
+            UiTokens::install(&ctx, mode, Density::Compact);
+            let mut bounds = Vec::new();
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for tone in [Primary, Secondary, Tertiary, Cancel, Menu] {
+                    let response = button_with(
+                        ui,
+                        Surface::Card,
+                        ButtonSpec::new(ButtonStyle::Solid, tone),
+                        Button::new(format!("{tone:?}")),
+                    );
+                    bounds.push(response.rect);
+                }
+            });
+            let fills: std::collections::HashSet<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill.is_opaque() && bounds.contains(&rect.rect) =>
+                    {
+                        Some(rect.fill)
+                    }
+                    _ => None,
+                })
+                .collect();
+            output.drop_without_applying_deltas();
+            assert_eq!(fills.len(), bounds.len(), "{mode:?}");
+        }
     }
 
     #[test]

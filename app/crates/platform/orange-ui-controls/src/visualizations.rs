@@ -54,8 +54,7 @@ impl LevelMeter {
     }
 
     pub fn paint(self, ui: &mut Ui, surface: Surface, rect: Rect, colors: MeterColors) -> Response {
-        let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-        let rect = rect.intersect(response_rect);
+        let response = ui.allocate_rect(rect, Sense::hover());
         if ui.is_rect_visible(rect) {
             let theme = Theme::of(ui);
             let idle = theme.background(surface).lerp_to_gamma(theme.text, 0.10);
@@ -174,8 +173,7 @@ pub fn chart(
     representation: ChartRepresentation,
     values: &[f32],
 ) -> Response {
-    let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    let rect = rect.intersect(response_rect);
+    let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
         let theme = Theme::of(ui);
         let painter = ui.painter();
@@ -264,8 +262,7 @@ pub fn chart(
 
 /// Paints a line chart over an existing plot without replacing its frame or background.
 pub fn line_overlay(ui: &mut Ui, rect: Rect, values: &[f32], stroke: Stroke) -> Response {
-    let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    let rect = rect.intersect(response_rect);
+    let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && values.len() > 1 {
         let points: Vec<_> = values
             .iter()
@@ -380,8 +377,7 @@ pub fn frequency_chart(
     values: &[f32],
     orientation: ChartOrientation,
 ) -> Response {
-    let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    let rect = rect.intersect(response_rect);
+    let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
         let theme = Theme::of(ui);
         let painter = ui.painter();
@@ -429,6 +425,55 @@ pub fn frequency_chart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charts_and_meter_use_positioned_rectangles() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 60.0));
+            let values = [0.25, 0.75];
+            let next = |rect: Rect| rect.translate(egui::vec2(0.0, 100.0));
+            let meter = LevelMeter::vertical(0.5, 0.75);
+            assert_eq!(
+                meter
+                    .paint(ui, Surface::Panel, rect, MeterColors::standard())
+                    .rect,
+                rect
+            );
+            let rect = next(rect);
+            assert_eq!(
+                chart(
+                    ui,
+                    Surface::Panel,
+                    rect,
+                    ChartOrientation::Horizontal,
+                    ChartRepresentation::Line,
+                    &values
+                )
+                .rect,
+                rect,
+            );
+            let rect = next(rect);
+            assert_eq!(
+                line_overlay(ui, rect, &values, Stroke::new(1.0, Color32::WHITE)).rect,
+                rect
+            );
+            let rect = next(rect);
+            assert_eq!(
+                frequency_chart(
+                    ui,
+                    Surface::Panel,
+                    rect,
+                    &values,
+                    ChartOrientation::Horizontal
+                )
+                .rect,
+                rect
+            );
+        });
+        assert!(!output.shapes.is_empty());
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn direct_line_keeps_the_plot_clip_and_two_endpoints() {

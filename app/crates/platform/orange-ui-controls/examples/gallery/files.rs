@@ -171,7 +171,7 @@ pub(super) struct Files {
     error: Option<String>,
     position: f32,
     sample_detail: bool,
-    detail_ms: u32,
+    detail_ms: f32,
     playback_rate: f32,
     muted: bool,
     playback: Option<Playback>,
@@ -179,6 +179,7 @@ pub(super) struct Files {
     checked: [bool; 3],
     folder: PathBuf,
     picker_kind: orange_ui_controls::file_picker::SelectionKind,
+    picker_presentation: orange_ui_controls::file_picker::Presentation,
     selected_paths: Vec<PathBuf>,
     browsed_folder: bool,
     folders: HashMap<PathBuf, Option<Arc<[FolderEntry]>>>,
@@ -201,13 +202,14 @@ impl Default for Files {
             error: None,
             position: 0.0,
             sample_detail: true,
-            detail_ms: 12,
+            detail_ms: 12.0,
             playback_rate: 1.0,
             muted: false,
             playback: None,
             volume: -2.0,
             checked: [true, false, false],
-            picker_kind: orange_ui_controls::file_picker::SelectionKind::MixedFilesAndFolders,
+            picker_kind: orange_ui_controls::file_picker::SelectionKind::MultiFile,
+            picker_presentation: orange_ui_controls::file_picker::Presentation::DropZone,
             selected_paths: Vec::new(),
             folder: PathBuf::from("Projects/Audio/Session 01"),
             browsed_folder: false,
@@ -401,7 +403,13 @@ impl Files {
                 ui.ctx().request_repaint_after(Duration::from_millis(16));
             }
             if self.sample_detail {
-                let (samples, start) = clip.detail_at(self.position, self.detail_ms);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "the slider bounds the detail window to 2 through 200 milliseconds"
+                )]
+                let detail_ms = self.detail_ms.round() as u32;
+                let (samples, start) = clip.detail_at(self.position, detail_ms);
                 let millis = start as f32 * 1000.0 / clip.rate as f32;
                 ui.weak(format!(
                     "Sample detail · {millis:.1} ms · {} samples",
@@ -419,14 +427,6 @@ impl Files {
                     }
                 }
                 ui.checkbox(&mut self.sample_detail, "Sample detail");
-                if self.sample_detail {
-                    ui.add(
-                        egui::Slider::new(&mut self.detail_ms, 2..=200)
-                            .logarithmic(true)
-                            .suffix(" ms")
-                            .text("Detail window"),
-                    );
-                }
                 let before = self.playback_rate;
                 egui::ComboBox::from_id_salt("playback-rate")
                     .selected_text(format!("{:.2}x", self.playback_rate))
@@ -447,20 +447,57 @@ impl Files {
             });
             ui.vertical(|ui| {
                 ui.set_max_width(ui.available_width().min(280.0));
-                let label = ui.label(if self.volume <= -60.0 {
-                    "Volume · muted".to_owned()
-                } else {
-                    format!("Volume · {:.1} dB", self.volume)
-                });
-                let mute_changed = ui.checkbox(&mut self.muted, "Mute").changed();
-                let volume_changed = orange_ui_controls::continuous_slider(
-                    ui,
-                    orange_ui_controls::Surface::Card,
-                    &mut self.volume,
-                    -60.0..=0.0,
-                )
-                .labelled_by(label.id)
-                .changed();
+                if self.sample_detail {
+                    let label = ui.label(format!("Detail window · {:.0} ms", self.detail_ms));
+                    orange_ui_controls::logarithmic_slider(
+                        ui,
+                        orange_ui_controls::Surface::Card,
+                        &mut self.detail_ms,
+                        2.0..=200.0,
+                    )
+                    .labelled_by(label.id);
+                }
+                let (mute_changed, volume_changed) = ui
+                    .horizontal_wrapped(|ui| {
+                        let mute_text = if self.muted { "Unmute" } else { "Mute" };
+                        let mute_changed = orange_ui_controls::button(
+                            ui,
+                            orange_ui_controls::Surface::Card,
+                            orange_ui_controls::Action::Secondary,
+                            true,
+                            egui::Button::new(mute_text),
+                        )
+                        .clicked();
+                        if mute_changed {
+                            self.muted = !self.muted;
+                        }
+                        let value = if self.volume <= -60.0 || self.muted {
+                            "Muted".to_owned()
+                        } else {
+                            format!("{:.1} dB", self.volume)
+                        };
+                        let label = ui.monospace(value);
+                        let width = ui.available_width().clamp(1.0, 144.0);
+                        let volume_changed = ui
+                            .allocate_ui_with_layout(
+                                egui::vec2(width, ui.spacing().interact_size.y),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    orange_ui_controls::continuous_slider(
+                                        ui,
+                                        orange_ui_controls::Surface::Card,
+                                        &mut self.volume,
+                                        -60.0..=0.0,
+                                    )
+                                    .accessible_name("Playback volume")
+                                    .labelled_by(label.id)
+                                    .changed()
+                                },
+                            )
+                            .inner;
+                        (mute_changed, volume_changed)
+                    })
+                    .inner;
                 if (mute_changed || volume_changed)
                     && let Some(playback) = &self.playback
                 {
@@ -496,66 +533,93 @@ impl Files {
             (SelectionKind::MultiFolder, "Multiple folders"),
             (SelectionKind::MixedFilesAndFolders, "Files and folders"),
         ];
+        const PRESENTATIONS: [(Presentation, &str); 3] = [
+            (Presentation::DropZone, "Drop zone"),
+            (Presentation::PathBar, "Path bar"),
+            (Presentation::CompactButton, "Compact button"),
+        ];
         let kind = KINDS
             .iter()
             .find(|(kind, _)| *kind == self.picker_kind)
             .map_or("", |(_, label)| *label);
-        egui::ComboBox::from_id_salt("selection-kind")
-            .selected_text(kind)
-            .show_ui(ui, |ui| {
-                for (kind, label) in KINDS {
-                    if ui
-                        .selectable_value(&mut self.picker_kind, kind, label)
-                        .changed()
-                    {
-                        self.selected_paths.clear();
-                    }
-                }
-            });
+        let presentation = PRESENTATIONS
+            .iter()
+            .find(|(presentation, _)| *presentation == self.picker_presentation)
+            .map_or("", |(_, label)| *label);
+        let selection_label = ui.label("Accept");
+        if orange_ui_controls::select(
+            ui,
+            orange_ui_controls::Surface::Card,
+            ui.scope_id().with("selection-kind"),
+            &mut self.picker_kind,
+            kind,
+            &KINDS,
+        )
+        .labelled_by(selection_label.id)
+        .changed()
+        {
+            self.selected_paths.clear();
+        }
+        let presentation_label = ui.label("Presentation");
+        orange_ui_controls::select(
+            ui,
+            orange_ui_controls::Surface::Card,
+            ui.scope_id().with("picker-presentation"),
+            &mut self.picker_presentation,
+            presentation,
+            &PRESENTATIONS,
+        )
+        .labelled_by(presentation_label.id);
+        let (browse, drop_prompt) = match self.picker_kind {
+            SelectionKind::SingleFile => ("Choose file", "Drop one file here"),
+            SelectionKind::SingleFolder => ("Choose folder", "Drop one folder here"),
+            SelectionKind::MultiFile => ("Add files", "Drop files here"),
+            SelectionKind::MultiFolder => ("Add folders", "Drop folders here"),
+            SelectionKind::MixedFilesAndFolders => ("Add files", "Drop files or folders here"),
+        };
         let labels = FilePickerLabels {
             empty: "No selection",
-            browse: "Browse",
+            browse,
             copy: "Copy path",
             reveal: "Reveal folder",
-            drop_prompt: "Drop files or folders here",
+            drop_prompt,
             clear: "Clear all",
             remove: "Remove",
         };
-        for presentation in [
-            Presentation::CompactButton,
-            Presentation::PathBar,
-            Presentation::DropZone,
-        ] {
-            ui.push_id(presentation as u8, |ui| {
-                FilePicker {
-                    selection_kind: self.picker_kind,
-                    presentation,
-                    ..Default::default()
-                }
-                .show(
-                    ui,
-                    tokens,
-                    &mut self.selected_paths,
-                    labels,
-                    |kind| {
-                        let dialog = rfd::FileDialog::new();
-                        match kind {
-                            SelectionKind::SingleFile => dialog.pick_file().map(|path| vec![path]),
-                            SelectionKind::SingleFolder => {
-                                dialog.pick_folder().map(|path| vec![path])
-                            }
-                            SelectionKind::MultiFile => dialog.pick_files(),
-                            SelectionKind::MultiFolder => dialog.pick_folders(),
-                            SelectionKind::MixedFilesAndFolders => dialog.pick_files(),
-                        }
-                    },
-                    |path| std::fs::metadata(path).ok().map(|entry| entry.is_dir()),
-                    reveal_folder,
-                );
-            });
-        }
+        ui.push_id(self.picker_presentation as u8, |ui| {
+            FilePicker {
+                selection_kind: self.picker_kind,
+                presentation: self.picker_presentation,
+                ..Default::default()
+            }
+            .show(
+                ui,
+                tokens,
+                &mut self.selected_paths,
+                labels,
+                |kind| {
+                    let dialog = rfd::FileDialog::new();
+                    match kind {
+                        SelectionKind::SingleFile => dialog.pick_file().map(|path| vec![path]),
+                        SelectionKind::SingleFolder => dialog.pick_folder().map(|path| vec![path]),
+                        SelectionKind::MultiFile => dialog.pick_files(),
+                        SelectionKind::MultiFolder => dialog.pick_folders(),
+                        SelectionKind::MixedFilesAndFolders => dialog.pick_files(),
+                    }
+                },
+                |path| std::fs::metadata(path).ok().map(|entry| entry.is_dir()),
+                reveal_folder,
+            );
+        });
         if self.picker_kind == SelectionKind::MixedFilesAndFolders
-            && ui.button("Add folders").clicked()
+            && orange_ui_controls::button(
+                ui,
+                orange_ui_controls::Surface::Card,
+                orange_ui_controls::Action::Secondary,
+                true,
+                egui::Button::new((Glyph::Browse.atom(), "Add folders")),
+            )
+            .clicked()
             && let Some(folders) = rfd::FileDialog::new().pick_folders()
         {
             for path in folders {

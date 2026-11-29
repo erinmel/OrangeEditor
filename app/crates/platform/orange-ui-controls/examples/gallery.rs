@@ -103,14 +103,8 @@ impl Section {
         self == match entry.widget {
             Widget::Card => Self::Appearance,
             Widget::Buttons | Widget::Menu(_) => Self::Actions,
-            Widget::Text
-            | Widget::Color
-            | Widget::Note(_)
-            | Widget::Password
-            | Widget::File
-            | Widget::Files
-            | Widget::Folder => Self::Inputs,
-            Widget::Sliders | Widget::Choices | Widget::Pill | Widget::Switch => Self::Selection,
+            Widget::Text | Widget::Color | Widget::Note(_) | Widget::Password => Self::Inputs,
+            Widget::Sliders | Widget::Choices | Widget::Pill => Self::Selection,
             Widget::Modal => Self::Data,
         }
     }
@@ -127,12 +121,11 @@ impl Section {
                 ("Service connections status Twitch YouTube", Demo::Services),
             ],
             Self::Selection => &[
-                ("Selection checks radio switch", Demo::Selection),
-                ("Pagination and steps", Demo::Navigation),
                 (
-                    "Tonal pill bordered underline enclosed closable tabs",
-                    Demo::Tabs,
+                    "Selection controls checkboxes radio switches tabs tonal pill bordered underline enclosed",
+                    Demo::Selection,
                 ),
+                ("Pagination and steps", Demo::Navigation),
             ],
             Self::Data => &[
                 ("Time clock timer interval", Demo::DateTime),
@@ -155,6 +148,9 @@ struct Gallery {
     media: media::Media,
     demo_heights: [PreviewHeight; Section::ALL.len()],
     catalogue: orange_ui_controls::catalogue::CatalogueState,
+    catalogue_mode: u8,
+    catalogue_arrows: bool,
+    catalogue_guides: bool,
     selected_command: Option<&'static str>,
     palette: usize,
     density: Density,
@@ -245,9 +241,12 @@ impl Default for Gallery {
             folder_height: PreviewHeight::default(),
             player_height: PreviewHeight::default(),
             media_heights: Default::default(),
-            media: media::Media::default(),
+            media: media::Media::new(),
             demo_heights: [PreviewHeight::default(); Section::ALL.len()],
             catalogue: Default::default(),
+            catalogue_mode: 2,
+            catalogue_arrows: true,
+            catalogue_guides: true,
             selected_command: None,
             palette: 0,
             density: Density::Compact,
@@ -302,6 +301,7 @@ impl Gallery {
                         .inner_margin(tokens.density.spacing().md),
                 )
                 .show(ui, |ui| self.toolbar(ui, tokens));
+            self.media.update(ui.ctx());
             egui::ScrollArea::vertical()
                 .id_salt(("gallery-content", self.section, self.filter.is_empty()))
                 .auto_shrink([false, false])
@@ -320,7 +320,6 @@ impl Gallery {
                 self.section = Some(Section::Media);
                 ui.ctx().request_repaint();
             }
-            self.media.update(ui.ctx());
             self.media.fullscreen_video(ui);
             self.patterns.show_modal(ui, tokens);
             self.patterns.toasts(ui, tokens);
@@ -516,7 +515,10 @@ impl Gallery {
             }
             let palettes = section == Section::Appearance
                 && (whole || matches("Theme palettes density scrollbars responsive grid"));
-            let folders = section == Section::Inputs
+            let file_picker = section == Section::Inputs
+                && (whole
+                    || matches("File and folder selection multiple browse drop zone path picker"));
+            let folder_tree = section == Section::Inputs
                 && (whole || matches("Project folder tree file browser"));
             let audio = section == Section::Media
                 && (whole || matches("Parametric EQ FFT analyzer stereo peak RMS meters"));
@@ -536,7 +538,13 @@ impl Gallery {
             }
             if entries.is_empty()
                 && demos.is_empty()
-                && !(palettes || folders || audio || player || workspace || media.contains(&true))
+                && !(palettes
+                    || file_picker
+                    || folder_tree
+                    || audio
+                    || player
+                    || workspace
+                    || media.contains(&true))
             {
                 continue;
             }
@@ -564,11 +572,12 @@ impl Gallery {
                     workspace::show(ui, tokens);
                     components::card(ui, tokens, |ui| self.catalogue_example(ui, tokens));
                 }
-                if folders {
+                if file_picker || folder_tree {
                     self.folder_height.show(ui, tokens, |ui| {
-                        card_grid(ui, 2, 295.0, 2, |ui, index| {
+                        let count = usize::from(file_picker) + usize::from(folder_tree);
+                        card_grid(ui, count, 295.0, 2, |ui, index| {
                             components::card(ui, tokens, |ui| {
-                                if index == 0 {
+                                if file_picker && index == 0 {
                                     self.files.picker(ui, tokens);
                                 } else {
                                     self.files.folder(ui, tokens);
@@ -614,96 +623,159 @@ impl Gallery {
     }
 
     fn catalogue_example(&mut self, ui: &mut Ui, tokens: UiTokens) {
-        use orange_ui_controls::{Surface, TreeStyle, catalogue};
+        use orange_ui_controls::{CheckStyle, Surface, TreeStyle, catalogue, checkbox, layout};
 
         const SEARCH: &str = "workspace-catalogue";
-        const GROUPS: [(&str, &[&str]); 2] = [
-            ("Audio", &["Noise Gate", "Gain", "Audio Output"]),
-            (
-                "Workspace",
-                &["Show Properties", "Show Problems", "Fit canvas"],
-            ),
+        const GROUPS: [(&str, &str, &[&str]); 4] = [
+            ("Audio", "Effects", &["Noise Gate", "Gain"]),
+            ("Audio", "Devices", &["Audio Output"]),
+            ("Workspace", "Panels", &["Show Properties", "Show Problems"]),
+            ("Workspace", "Canvas", &["Fit canvas"]),
         ];
 
-        ui.heading("Searchable catalogue");
-        let input = self
-            .catalogue
-            .search_input(ui, ui.make_persistent_id(SEARCH));
-        let field = advanced::search_field(
+        let heading = ui.heading("Command catalogue");
+        let mode = orange_ui_controls::pill_segmented(
             ui,
-            SEARCH,
-            self.catalogue.query_mut(),
-            "Find a command",
-            ui.available_width(),
+            tokens,
+            &heading,
+            &mut self.catalogue_mode,
+            &[(0, "Tree"), (1, "A–Z"), (2, "Search")],
         );
+        if self.catalogue_mode != 1 {
+            ui.horizontal_wrapped(|ui| {
+                for (value, label) in [
+                    (&mut self.catalogue_arrows, "Disclosure arrows"),
+                    (&mut self.catalogue_guides, "Vertical guides"),
+                ] {
+                    checkbox(ui, Surface::Card, CheckStyle::Simple, value, label);
+                }
+            });
+        }
+        let field = (self.catalogue_mode == 2).then(|| {
+            let search_id = ui.make_persistent_id(SEARCH);
+            if mode.changed() {
+                ui.memory_mut(|memory| memory.request_focus(search_id));
+            }
+            let input = self.catalogue.search_input(ui, search_id);
+            let field = advanced::search_field(
+                ui,
+                SEARCH,
+                self.catalogue.query_mut(),
+                "Find a command",
+                ui.available_width(),
+            );
+            (input, field)
+        });
+        if field.is_none() {
+            self.catalogue.clear_search();
+        }
         let query = self.catalogue.query().trim().to_lowercase();
         let searching = !query.is_empty();
         let matches = |title: &str| title.to_lowercase().contains(&query);
-        let visible_count = GROUPS
+        let rows: Vec<_> = GROUPS
             .iter()
-            .flat_map(|(group, titles)| {
-                titles
+            .filter_map(|&(group, subgroup, titles)| {
+                let titles: Vec<_> = titles
                     .iter()
-                    .filter(|title| matches(group) || matches(title))
+                    .copied()
+                    .filter(|title| matches(group) || matches(subgroup) || matches(title))
+                    .collect();
+                (!titles.is_empty()).then_some((group, subgroup, titles))
             })
-            .count();
-        let navigation = self.catalogue.update(input, &field, visible_count);
+            .collect();
+        let visible_count = rows.iter().map(|(_, _, titles)| titles.len()).sum();
+        let navigation = field
+            .map_or_else(catalogue::SearchNavigation::default, |(input, field)| {
+                self.catalogue.update(input, &field, visible_count)
+            });
         if visible_count == 0 {
             ui.weak("No matching commands");
         }
         let mut index = 0;
-        for (group, titles) in GROUPS {
-            let rows = titles
-                .iter()
-                .copied()
-                .filter(|title| matches(group) || matches(title));
-            if rows.clone().next().is_none() {
-                continue;
-            }
-            catalogue::branch(
+        let mut draw_row = |ui: &mut Ui, title: &'static str, glyph: advanced::Glyph| {
+            let current = navigation.is_current(index) || self.selected_command == Some(title);
+            let row = catalogue::result_row(
                 ui,
                 Surface::Card,
-                group,
-                group,
-                true,
-                searching,
-                TreeStyle {
-                    arrows: true,
-                    ..TreeStyle::default()
-                },
-                |ui| {
-                    for title in rows {
-                        let current = navigation.is_current(index);
-                        let row = catalogue::result_row(
-                            ui,
-                            Surface::Card,
-                            tokens.density.row_height(),
-                            title,
-                            current,
-                            egui::Sense::click(),
-                        );
-                        let candidate = if current {
-                            tokens.theme.text
-                        } else {
-                            tokens.theme.text_muted
-                        };
-                        ui.painter_at(row.rect).text(
-                            row.rect.left_center() + egui::vec2(tokens.density.spacing().md, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            title,
-                            egui::TextStyle::Body.resolve(ui.style()),
-                            candidate,
-                        );
-                        if navigation.reveal(index) {
-                            row.scroll_to_me(None);
-                        }
-                        if row.clicked() || navigation.activate(index) {
-                            self.selected_command = Some(title);
-                        }
-                        index += 1;
-                    }
-                },
+                tokens.density.row_height(),
+                title,
+                current,
+                egui::Sense::click(),
             );
+            let start = row.rect.left_center() + egui::vec2(tokens.density.spacing().md, 0.0);
+            glyph.draw(
+                ui,
+                egui::Rect::from_center_size(start + egui::vec2(8.0, 0.0), egui::Vec2::splat(16.0)),
+                tokens.theme.text_muted,
+            );
+            ui.painter_at(row.rect).text(
+                start + egui::vec2(24.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                title,
+                egui::TextStyle::Body.resolve(ui.style()),
+                tokens.theme.text,
+            );
+            if navigation.reveal(index) {
+                row.scroll_to_me(None);
+            }
+            if row.clicked() || navigation.activate(index) {
+                self.selected_command = Some(title);
+            }
+            index += 1;
+        };
+        if self.catalogue_mode == 1 {
+            let mut commands: Vec<_> = rows
+                .iter()
+                .flat_map(|(group, _, titles)| {
+                    titles.iter().map(|&title| (title, catalogue_glyph(group)))
+                })
+                .collect();
+            commands.sort_unstable_by_key(|&(title, _)| title);
+            for (title, glyph) in commands {
+                draw_row(ui, title, glyph);
+            }
+            return;
+        }
+        let tree = TreeStyle {
+            guides: self.catalogue_guides,
+            arrows: self.catalogue_arrows,
+            branch_background: true,
+        };
+        for group_rows in rows.chunk_by(|a, b| a.0 == b.0) {
+            let group = group_rows[0].0;
+            layout::island(tokens, tokens.theme.radii().radius_lg)
+                .fill(tokens.theme.nested_surface(1))
+                .stroke(egui::Stroke::new(1.0, tokens.theme.border_subtle().color))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    catalogue::branch(
+                        ui,
+                        Surface::Card,
+                        group,
+                        group,
+                        true,
+                        searching,
+                        tree,
+                        |ui| {
+                            for &(_, subgroup, ref titles) in group_rows {
+                                catalogue::branch(
+                                    ui,
+                                    Surface::Card,
+                                    (group, subgroup),
+                                    subgroup,
+                                    true,
+                                    searching,
+                                    tree,
+                                    |ui| {
+                                        for &title in titles {
+                                            draw_row(ui, title, catalogue_glyph(group));
+                                        }
+                                    },
+                                );
+                            }
+                        },
+                    );
+                });
         }
         if let Some(command) = self.selected_command {
             ui.weak(format!("Selected: {command}"));
@@ -970,6 +1042,14 @@ fn theme_tile(
         );
     }
     response.on_hover_text("Preview of the canvas, panels, slider and buttons.")
+}
+
+fn catalogue_glyph(group: &str) -> advanced::Glyph {
+    if group == "Audio" {
+        advanced::Glyph::Wave
+    } else {
+        advanced::Glyph::Files
+    }
 }
 
 fn card_grid(

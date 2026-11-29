@@ -15,7 +15,7 @@ pub enum MenuCloseBehavior {
 struct OpenOverlay {
     id: Id,
     parent: Option<Id>,
-    seen: u64,
+    last_seen_frame: u64,
     layer: Option<LayerId>,
     rect: Rect,
     native_child: bool,
@@ -62,11 +62,22 @@ pub fn show<R>(
     width: Option<f32>,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<InnerResponse<R>> {
+    show_toggled(ui, anchor, id, width, anchor.clicked(), contents)
+}
+
+pub(crate) fn show_toggled<R>(
+    ui: &Ui,
+    anchor: &Response,
+    id: Id,
+    width: Option<f32>,
+    toggled: bool,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<InnerResponse<R>> {
     let mut popup = Popup::from_response(anchor).id(id);
     if let Some(width) = width {
         popup = popup.width(width);
     }
-    show_popup(ui, anchor, popup, anchor.clicked(), contents)
+    show_popup(ui, anchor, popup, toggled, contents)
 }
 
 /// Right click, the Menu key and Shift+F10 open the owned context menu.
@@ -74,6 +85,17 @@ pub fn context_menu<R>(
     ui: &Ui,
     anchor: &Response,
     id: Id,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<InnerResponse<R>> {
+    context_menu_with_width(ui, anchor, id, None, contents)
+}
+
+/// Position an owned context menu at the pointer or focused trigger, with a preferred width.
+pub fn context_menu_with_width<R>(
+    ui: &Ui,
+    anchor: &Response,
+    id: Id,
+    width: Option<f32>,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<InnerResponse<R>> {
     let keyboard_activate = anchor.clicked() && !anchor.clicked_by(egui::PointerButton::Primary);
@@ -97,7 +119,10 @@ pub fn context_menu<R>(
     if pointer || keyboard {
         ui.data_mut(|data| data.insert_temp(id, position));
     }
-    let popup = Popup::from_response(anchor).id(id).at_position(position);
+    let mut popup = Popup::from_response(anchor).id(id).at_position(position);
+    if let Some(width) = width {
+        popup = popup.width(width);
+    }
     show_popup(ui, anchor, popup, pointer || keyboard, contents)
 }
 
@@ -112,7 +137,7 @@ fn show_popup<R>(
     let ctx = ui.ctx();
     let key = stack_id(ctx);
     let parent = owner(ui);
-    let pass = ctx.cumulative_pass_nr();
+    let frame = ctx.cumulative_frame_nr();
     let click = ctx.input(|input| {
         input
             .pointer
@@ -128,7 +153,7 @@ fn show_popup<R>(
         let stack = data.get_temp_mut_or_default::<Vec<OpenOverlay>>(key);
         if let Some(stale) = stack
             .iter()
-            .position(|item| item.seen.saturating_add(1) < pass)
+            .position(|item| item.last_seen_frame.saturating_add(2) < frame)
         {
             stack.truncate(stale);
         }
@@ -141,7 +166,7 @@ fn show_popup<R>(
             stack.push(OpenOverlay {
                 id,
                 parent,
-                seen: pass,
+                last_seen_frame: frame,
                 layer: None,
                 rect: Rect::NOTHING,
                 native_child: false,
@@ -166,7 +191,7 @@ fn show_popup<R>(
             stack.truncate(index);
             return (false, false, false);
         }
-        stack[index].seen = pass;
+        stack[index].last_seen_frame = frame;
         (
             true,
             !native_descendant && index + 1 == stack.len(),
@@ -233,13 +258,13 @@ pub fn close_id(ctx: &Context, id: Id) {
 }
 
 pub fn is_open(ctx: &Context, id: Id) -> bool {
-    let pass = ctx.cumulative_pass_nr();
+    let frame = ctx.cumulative_frame_nr();
     ctx.data(|data| {
         data.get_temp::<Vec<OpenOverlay>>(stack_id(ctx))
             .is_some_and(|stack| {
                 stack
                     .iter()
-                    .take_while(|item| item.seen.saturating_add(1) >= pass)
+                    .take_while(|item| item.last_seen_frame.saturating_add(2) >= frame)
                     .any(|entry| entry.id == id)
             })
     })

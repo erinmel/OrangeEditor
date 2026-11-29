@@ -37,25 +37,42 @@ impl TabStyle {
         tabs: impl IntoIterator<Item = Tab<'a, T>>,
     ) -> Option<TabEvent<T>> {
         let theme = tokens.theme;
-        let border = match self {
-            Self::SoftBordered => theme.control_border(),
-            _ => theme.container_border(),
+        let spacing = tokens.density.spacing();
+        let radii = theme.radii();
+        let control = theme.layer(SurfaceLayer::Control);
+        let elevated = theme.layer(SurfaceLayer::Elevated);
+        let subtle = if theme.control_outline().is_empty() {
+            theme.border_subtle()
+        } else {
+            theme.control_outline()
         };
-        let fill = match self {
-            Self::UnderlineTabs => egui::Color32::TRANSPARENT,
-            _ => theme.layer(SurfaceLayer::Control),
+        let (fill, border, radius) = match self {
+            Self::TonalPill => (control, theme.control_outline(), radii.radius_pill),
+            Self::SoftBordered => (egui::Color32::TRANSPARENT, subtle, radii.radius_lg),
+            Self::UnderlineTabs => (egui::Color32::TRANSPARENT, Stroke::NONE, 0),
+            Self::EnclosedTabs => (control, subtle, radii.radius_md),
         };
         ui.push_id(id, |ui| {
             egui::Frame::new()
                 .fill(fill)
                 .stroke(border)
-                .corner_radius(theme.radii().radius_lg)
-                .inner_margin(3.0)
+                .corner_radius(radius)
+                .inner_margin(if self == Self::UnderlineTabs {
+                    0.0
+                } else {
+                    spacing.sm
+                })
                 .show(ui, |ui| {
                     egui::ScrollArea::horizontal()
                         .auto_shrink([true; 2])
                         .show(ui, |ui| {
+                            let height = tokens.density.row_height() + 2.0 * spacing.xs;
+                            ui.spacing_mut().interact_size.y = height;
                             ui.horizontal(|ui| {
+                                let origin = ui.next_widget_position().x;
+                                ui.spacing_mut().item_spacing.x = spacing.xs;
+                                ui.spacing_mut().button_padding.x = spacing.lg;
+                                let baseline = ui.painter().add(egui::Shape::Noop);
                                 let indicator = ui.painter().add(egui::Shape::Noop);
                                 let mut active = None;
                                 let mut event = None;
@@ -63,6 +80,7 @@ impl TabStyle {
                                     let group = ui
                                         .push_id(tab.id, |ui| {
                                             ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 0.0;
                                                 let text = egui::RichText::new(tab.label).color(
                                                     if tab.id == current {
                                                         theme.text
@@ -80,10 +98,10 @@ impl TabStyle {
                                                     );
                                                 }
                                                 let tab_button = ui.add(
-                                                    Button::new(atoms).frame(false).min_size(vec2(
-                                                        0.0,
-                                                        tokens.density.row_height(),
-                                                    )),
+                                                    Button::new(atoms)
+                                                        .fill(egui::Color32::TRANSPARENT)
+                                                        .stroke(Stroke::NONE)
+                                                        .min_size(vec2(0.0, height)),
                                                 );
                                                 if tab_button.gained_focus() || tab_button.clicked()
                                                 {
@@ -116,9 +134,19 @@ impl TabStyle {
                                         active = Some(group.rect);
                                     }
                                 }
+                                if self == Self::UnderlineTabs && ui.min_rect().is_positive() {
+                                    let row = ui.min_rect();
+                                    ui.painter().set(
+                                        baseline,
+                                        egui::Shape::line_segment(
+                                            [row.left_bottom(), row.right_bottom()],
+                                            subtle,
+                                        ),
+                                    );
+                                }
                                 if let Some(target) = active {
                                     let config = AnimationConfig::from_ui(ui);
-                                    let anchor = ui.min_rect().left();
+                                    let anchor = origin;
                                     let left = anchor
                                         + config.animate(
                                             ui,
@@ -146,23 +174,33 @@ impl TabStyle {
                                             2,
                                             theme.primary,
                                         ),
-                                        _ => egui::Shape::Rect(egui::epaint::RectShape::new(
-                                            rect,
-                                            if self == Self::TonalPill {
-                                                theme.radii().radius_pill
-                                            } else {
-                                                theme.radii().radius_lg
-                                            },
-                                            theme
-                                                .layer(SurfaceLayer::Elevated)
-                                                .lerp_to_gamma(theme.primary, 0.14),
-                                            if self == Self::SoftBordered {
-                                                theme.control_border()
-                                            } else {
-                                                theme.container_border()
-                                            },
-                                            StrokeKind::Inside,
-                                        )),
+                                        Self::TonalPill => {
+                                            egui::Shape::Rect(egui::epaint::RectShape::new(
+                                                rect,
+                                                radii.radius_pill,
+                                                elevated.lerp_to_gamma(theme.primary, 0.24),
+                                                theme.control_outline(),
+                                                StrokeKind::Inside,
+                                            ))
+                                        }
+                                        Self::SoftBordered => {
+                                            egui::Shape::Rect(egui::epaint::RectShape::new(
+                                                rect,
+                                                radii.radius_md,
+                                                elevated,
+                                                subtle,
+                                                StrokeKind::Inside,
+                                            ))
+                                        }
+                                        Self::EnclosedTabs => {
+                                            egui::Shape::Rect(egui::epaint::RectShape::new(
+                                                rect,
+                                                radii.radius_sm,
+                                                elevated,
+                                                theme.control_border(),
+                                                StrokeKind::Inside,
+                                            ))
+                                        }
                                     };
                                     ui.painter().set(indicator, shape);
                                 }
@@ -196,4 +234,126 @@ fn close_button(ui: &mut Ui, tokens: UiTokens, label: &str) -> Response {
     )
     .accessible_name(label)
     .on_hover_text(label)
+}
+
+#[cfg(test)]
+#[test]
+fn tab_styles_keep_their_own_active_shape() {
+    for style in [
+        TabStyle::TonalPill,
+        TabStyle::SoftBordered,
+        TabStyle::UnderlineTabs,
+        TabStyle::EnclosedTabs,
+    ] {
+        let ctx = egui::Context::default();
+        let mut active = None;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let tokens = UiTokens::for_surface(ui, crate::Surface::Panel);
+            let theme = tokens.theme;
+            let radii = theme.radii();
+            let elevated = theme.layer(SurfaceLayer::Elevated);
+            active = Some(match style {
+                TabStyle::TonalPill => (
+                    elevated.lerp_to_gamma(theme.primary, 0.24),
+                    radii.radius_pill,
+                    false,
+                ),
+                TabStyle::SoftBordered => (elevated, radii.radius_md, true),
+                TabStyle::UnderlineTabs => (theme.primary, 2, false),
+                TabStyle::EnclosedTabs => (elevated, radii.radius_sm, true),
+            });
+            style.show(
+                ui,
+                Id::unique("style"),
+                tokens,
+                0,
+                [Tab {
+                    id: 0,
+                    label: "Tracks",
+                    badge: None,
+                    icon: None,
+                    close_label: None,
+                }],
+            );
+        });
+        let (fill, radius, bordered) = active.unwrap();
+        assert!(
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.fill == fill
+                        && rect.corner_radius == egui::CornerRadius::same(radius)
+                        && rect.stroke.is_empty() != bordered)
+            }),
+            "{style:?}"
+        );
+        output.drop_without_applying_deltas();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn tab_labels_share_a_baseline_and_extra_tabs_keep_the_same_height() {
+    for style in [
+        TabStyle::TonalPill,
+        TabStyle::SoftBordered,
+        TabStyle::UnderlineTabs,
+        TabStyle::EnclosedTabs,
+    ] {
+        for density in [crate::Density::Compact, crate::Density::Comfy] {
+            let draw = |count| {
+                let ctx = egui::Context::default();
+                let mut height = 0.0;
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let tokens = UiTokens {
+                        theme: crate::theme::Theme::DARK,
+                        density,
+                    };
+                    let top = ui.next_widget_position().y;
+                    style.show(
+                        ui,
+                        Id::unique("baseline"),
+                        tokens,
+                        0,
+                        ["Mix", "Takes", "Inspector"]
+                            .into_iter()
+                            .take(count)
+                            .enumerate()
+                            .map(|(id, label)| Tab {
+                                id,
+                                label,
+                                badge: (id == 1).then_some("4"),
+                                icon: (id == 0).then(|| Atom::paint(vec2(14.0, 14.0), |_, _| {})),
+                                close_label: (id == 2).then_some("Close Inspector"),
+                            }),
+                    );
+                    height = ui.next_widget_position().y - top;
+                });
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text)
+                            if ["Mix", "Takes", "Inspector"].contains(&text.galley.text()) =>
+                        {
+                            Some(text.pos.y)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                output.drop_without_applying_deltas();
+                (height, labels)
+            };
+            let (one, _) = draw(1);
+            let (many, labels) = draw(3);
+            assert_eq!(labels.len(), 3);
+            assert!(
+                (one - many).abs() < 1.0,
+                "{style:?} {density:?}: {one} vs {many}"
+            );
+            assert!(
+                labels.iter().all(|y| (y - labels[0]).abs() < 1.0),
+                "{style:?} {density:?}: {labels:?}"
+            );
+        }
+    }
 }

@@ -123,6 +123,22 @@ const fn stroke(width: f32, color: u32) -> Stroke {
 }
 
 impl Theme {
+    /// Returns the tonal fill at a nesting depth of 0 (canvas) through 3.
+    /// Deeper containers reuse the last level.
+    pub fn nested_surface(self, level: usize) -> Color32 {
+        let level = level.min(3);
+        if self.dark || self.border_policy == BorderPolicy::HighContrast {
+            if level == 0 {
+                self.surface
+            } else {
+                self.surface_elevated
+                    .lerp_to_gamma(self.text, (level - 1) as f32 * 0.055)
+            }
+        } else {
+            self.surface.lerp_to_gamma(self.text, level as f32 * 0.055)
+        }
+    }
+
     pub fn layer(self, layer: SurfaceLayer) -> Color32 {
         match layer {
             SurfaceLayer::Canvas | SurfaceLayer::Base => self.surface,
@@ -312,7 +328,7 @@ impl Theme {
 
     pub const MIDNIGHT_CONTRAST: Self = Self {
         surface: rgb(0x061124),
-        surface_elevated: rgb(0x101B2C),
+        surface_elevated: rgb(0x152034),
         primary: rgb(0x96E8FF),
         focus_ring: stroke(2.0, 0x96E8FF),
         ..Self::high_contrast_dark()
@@ -568,6 +584,23 @@ impl UiTokens {
         ctx.request_repaint();
     }
 
+    /// Overrides the radius of the default rounded scrollbar thumb in points.
+    pub fn set_scrollbar_thumb_radius(ctx: &Context, radius: Option<u8>) {
+        let id = Self::id().with("scrollbar-thumb-radius");
+        ctx.data_mut(|data| match radius {
+            Some(radius) => {
+                data.insert_temp(id, radius);
+            }
+            None => data.remove::<u8>(id),
+        });
+        ctx.request_repaint();
+    }
+
+    pub fn scrollbar_thumb_radius(self, ctx: &Context) -> u8 {
+        ctx.data(|data| data.get_temp(Self::id().with("scrollbar-thumb-radius")))
+            .unwrap_or_else(|| self.theme.radii().radius_pill)
+    }
+
     pub(super) fn apply_style(self, style: &mut egui::Style) {
         self.density.apply_style(style);
         let theme = self.theme;
@@ -703,6 +736,42 @@ impl Divider {
             ui.painter().vline(rect.center().x, rect.y_range(), stroke);
         }
         rect
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn built_in_palettes_keep_nested_tones_distinct_and_legible() {
+    for theme in [
+        Theme::LIGHT,
+        Theme::DARK,
+        Theme::MONOKAI,
+        Theme::SPRUCE,
+        Theme::PARCHMENT,
+        Theme::BUBBLEGUM,
+        Theme::MIDNIGHT_CONTRAST,
+        Theme::high_contrast_light(),
+        Theme::high_contrast_dark(),
+    ] {
+        let fills = [0, 1, 2, 3].map(|level| theme.nested_surface(level));
+        for pair in fills.windows(2) {
+            assert!(contrast(pair[0], pair[1]) >= 1.10, "{theme:?}: {pair:?}");
+        }
+        for fill in fills {
+            for ink in [theme.text, theme.text_muted] {
+                assert!(
+                    contrast(ink, fill) >= TEXT_CONTRAST,
+                    "{theme:?}: {fill:?} / {ink:?}"
+                );
+            }
+            for ink in [theme.focus_ring.color, theme.primary] {
+                assert!(
+                    contrast(ink, fill) >= UI_CONTRAST,
+                    "{theme:?}: {fill:?} / {ink:?}"
+                );
+            }
+        }
+        assert_eq!(theme.nested_surface(4), fills[3]);
     }
 }
 

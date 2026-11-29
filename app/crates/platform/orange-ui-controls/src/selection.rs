@@ -308,9 +308,9 @@ pub fn pill_segmented<T: Copy + PartialEq>(
     options: &[(T, &str)],
 ) -> Response {
     let theme = tokens.theme;
-    let spacing = tokens.density.spacing().xs;
+    let spacing = tokens.density.spacing();
     let width = ui.available_width();
-    let height = tokens.density.row_height();
+    let height = tokens.density.row_height() + 2.0 * spacing.xs;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let natural = options.iter().fold(0.0_f32, |width, (_, text)| {
         width.max(
@@ -318,8 +318,7 @@ pub fn pill_segmented<T: Copy + PartialEq>(
                 .layout_no_wrap((*text).to_owned(), font.clone(), theme.text)
                 .size()
                 .x
-                + 2.0 * tokens.density.spacing().md
-                + 8.0,
+                + 2.0 * spacing.lg,
         )
     });
     let columns = options.len().max(1);
@@ -329,8 +328,8 @@ pub fn pill_segmented<T: Copy + PartialEq>(
     )]
     let columns = columns as f32;
     let outline = theme.control_outline();
-    let body_width = (width - 2.0 * (spacing + outline.width)).max(0.0);
-    let single_row = (natural + spacing) * columns - spacing <= body_width;
+    let body_width = (width - 2.0 * (spacing.sm + outline.width)).max(0.0);
+    let single_row = (natural + spacing.xs) * columns - spacing.xs <= body_width;
     let segment_width = natural.min(body_width);
     let mut next = None;
     let mut responses = Vec::with_capacity(options.len());
@@ -345,16 +344,18 @@ pub fn pill_segmented<T: Copy + PartialEq>(
                 } else {
                     theme.radii().radius_md
                 })
-                .inner_margin(egui::Margin::same(spacing as i8))
+                .inner_margin(egui::Margin::same(spacing.sm as i8))
                 .show(ui, |ui| {
                     highlight = Some(ui.painter().add(egui::Shape::Noop));
                     let mut show = |ui: &mut Ui| {
-                        ui.spacing_mut().item_spacing = vec2(spacing, spacing);
+                        ui.spacing_mut().item_spacing = vec2(spacing.xs, spacing.xs);
+                        ui.spacing_mut().button_padding.x = spacing.lg;
                         for (index, (_, text)) in options.iter().enumerate() {
                             let response = ui
                                 .add(
                                     Button::new(egui::RichText::new(*text).color(theme.text))
-                                        .frame(false)
+                                        .fill(egui::Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE)
                                         .truncate()
                                         .min_size(vec2(segment_width, height)),
                                 )
@@ -402,7 +403,12 @@ pub fn pill_segmented<T: Copy + PartialEq>(
     if let Some(shape) = highlight
         && let Some(index) = options.iter().position(|(option, _)| *value == *option)
     {
-        paint_selection(ui, theme, label, shape, &responses, index);
+        let radius = if single_row {
+            theme.radii().radius_pill
+        } else {
+            theme.radii().radius_sm
+        };
+        paint_selection(ui, theme, label, shape, &responses, index, radius);
     }
     for ((option, text), response) in options.iter().zip(responses) {
         response.widget_info(|| {
@@ -776,6 +782,7 @@ fn paint_selection(
     shape: egui::layers::ShapeIdx,
     segments: &[Response],
     index: usize,
+    radius: u8,
 ) {
     #[expect(
         clippy::cast_precision_loss,
@@ -805,14 +812,15 @@ fn paint_selection(
             .lerp(segments[to].rect.max, position.fract()),
     );
     let fill = theme.surface_elevated.lerp_to_gamma(theme.primary, 0.21);
+    let outline = theme.control_outline();
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
     ui.painter().set(
         shape,
         egui::epaint::RectShape::new(
             rect,
-            255,
+            radius,
             fill.gamma_multiply(fade),
-            Stroke::new(1.0, theme.focus_ring.color.gamma_multiply(fade)),
+            Stroke::new(outline.width, outline.color.gamma_multiply(fade)),
             StrokeKind::Inside,
         ),
     );
@@ -1017,6 +1025,8 @@ pub enum KnobStyle {
     Arc,
     Bipolar,
     Notched,
+    /// Shows a dot at the value instead of a needle.
+    Dot,
     /// A full-turn dial whose upper bound wraps to its lower bound.
     Loop,
 }
@@ -1403,13 +1413,17 @@ fn paint_dial(
     } else {
         theme.muted_text
     };
-    painter.line_segment(
-        [
-            point(fraction, inner - length * 0.7),
-            point(fraction, outer + 0.5),
-        ],
-        Stroke::new(width * 1.8, needle),
-    );
+    if style.knob == KnobStyle::Dot {
+        painter.circle_filled(point(fraction, (inner + outer) * 0.5), width * 1.8, needle);
+    } else {
+        painter.line_segment(
+            [
+                point(fraction, inner - length * 0.7),
+                point(fraction, outer + 0.5),
+            ],
+            Stroke::new(width * 1.8, needle),
+        );
+    }
     let precision = style.precision.unwrap_or_else(|| {
         if step.is_some_and(|step| step.fract() == 0.0) {
             0
@@ -1588,20 +1602,22 @@ fn paint_rotary(
                 ),
             );
         }
-        painter.line_segment(
-            [
-                point(fraction, radius * 0.82),
-                point(fraction, radius * 1.02),
-            ],
-            Stroke::new(
-                2.0,
-                if enabled {
-                    theme.text
-                } else {
-                    theme.muted_text
-                },
-            ),
-        );
+        let indicator = if enabled {
+            theme.text
+        } else {
+            theme.muted_text
+        };
+        if style == KnobStyle::Dot {
+            painter.circle_filled(point(fraction, radius), 3.0 * scale, indicator);
+        } else {
+            painter.line_segment(
+                [
+                    point(fraction, radius * 0.82),
+                    point(fraction, radius * 1.02),
+                ],
+                Stroke::new(2.0, indicator),
+            );
+        }
         let label = if style == KnobStyle::Bipolar {
             if value.abs() < 0.5 {
                 "C".to_owned()
@@ -1785,8 +1801,41 @@ pub enum NotchStyle {
     Pill,
     /// A thin tick under the rail, taller where labeled, for dense rulers.
     Tick,
-    /// A small dot on the rail.
+    /// A small circular mark.
     Dot,
+    Square,
+    Diamond,
+    Triangle,
+}
+
+/// Places slider marks relative to the rail. The default places ticks below the
+/// rail and centers other marks on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotchPlacement {
+    Above,
+    On,
+    Below,
+}
+
+impl NotchPlacement {
+    fn id() -> egui::Id {
+        egui::Id::unique("orange-ui-slider-notch-placement")
+    }
+
+    /// Overrides the position of marks for sliders drawn by the closure.
+    pub fn scope<R>(self, ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+        let previous = ui.data(|data| data.get_temp::<Self>(Self::id()));
+        ui.data_mut(|data| data.insert_temp(Self::id(), self));
+        let result = show(ui);
+        ui.data_mut(|data| {
+            if let Some(previous) = previous {
+                data.insert_temp(Self::id(), previous);
+            } else {
+                data.remove::<Self>(Self::id());
+            }
+        });
+        result
+    }
 }
 
 /// The shape of a slider's handle.
@@ -1884,6 +1933,7 @@ struct SliderTrack {
     travel: egui::Rangef,
     thumb: egui::Pos2,
     style: SliderStyle,
+    placement: Option<NotchPlacement>,
 }
 
 impl SliderTrack {
@@ -1902,14 +1952,37 @@ impl SliderTrack {
             travel,
             thumb,
             style: SliderStyle::of(ui),
+            placement: ui.data(|data| data.get_temp(NotchPlacement::id())),
         }
     }
 
-    /// From the rail's middle to the top of the value labels: below tick notches.
+    fn placement(&self) -> NotchPlacement {
+        self.placement.unwrap_or(match self.style.notch {
+            NotchStyle::Tick => NotchPlacement::Below,
+            _ => NotchPlacement::On,
+        })
+    }
+
+    fn notch_gap(&self) -> f32 {
+        if self.placement.is_some() {
+            3.0
+        } else {
+            NOTCH_GAP
+        }
+    }
+
+    /// From the rail's middle to the top of the value labels.
     fn label_drop(&self) -> f32 {
-        match self.style.notch {
-            NotchStyle::Tick => NOTCH_GAP + NOTCH_MAJOR + 2.0,
-            NotchStyle::Pill | NotchStyle::Dot => 7.0,
+        match self.placement() {
+            NotchPlacement::Below => {
+                let extent = match self.style.notch {
+                    NotchStyle::Tick => NOTCH_MAJOR,
+                    NotchStyle::Pill => PILL.y,
+                    _ => 8.0,
+                };
+                self.notch_gap() + extent + 2.0
+            }
+            _ => 7.0,
         }
     }
 
@@ -1930,25 +2003,72 @@ impl SliderTrack {
     /// One stop in the slider's notch style, lit once the value has passed it. A major
     /// stop, such as a labeled one, is taller as a tick.
     fn notch(&self, painter: &egui::Painter, x: f32, major: bool, color: egui::Color32) {
+        let length = if major { NOTCH_MAJOR } else { NOTCH_MINOR };
+        let direction = match self.placement() {
+            NotchPlacement::Above => -1.0,
+            NotchPlacement::On => 0.0,
+            NotchPlacement::Below => 1.0,
+        };
+        let radius = if major { 4.0 } else { 3.4 };
+        let half_height = match self.style.notch {
+            NotchStyle::Tick => length * 0.5,
+            NotchStyle::Pill => PILL.y * 0.5,
+            NotchStyle::Square => radius * 0.75,
+            _ => radius,
+        };
+        let y = self.thumb.y + direction * (self.notch_gap() + half_height);
+        let center = pos2(x, y);
         match self.style.notch {
             NotchStyle::Pill => {
                 painter.rect_filled(
-                    Rect::from_center_size(pos2(x, self.thumb.y), PILL),
+                    Rect::from_center_size(center, PILL),
                     CONTROL_RADIUS - 2,
                     color,
                 );
             }
             NotchStyle::Tick => {
-                let top = self.thumb.y + NOTCH_GAP;
-                let length = if major { NOTCH_MAJOR } else { NOTCH_MINOR };
                 painter.line_segment(
-                    [pos2(x, top), pos2(x, top + length)],
+                    [pos2(x, y - half_height), pos2(x, y + half_height)],
                     Stroke::new(1.5, color),
                 );
             }
             NotchStyle::Dot => {
-                // Wider than the rail, so a dot reads against it lit or not.
-                painter.circle_filled(pos2(x, self.thumb.y), if major { 4.0 } else { 3.4 }, color);
+                painter.circle_filled(center, radius, color);
+            }
+            NotchStyle::Square => {
+                let size = egui::Vec2::splat(radius * 1.5);
+                painter.rect_filled(Rect::from_center_size(center, size), 0, color);
+            }
+            NotchStyle::Diamond | NotchStyle::Triangle => {
+                let diamond = [
+                    vec2(0.0, -radius),
+                    vec2(radius, 0.0),
+                    vec2(0.0, radius),
+                    vec2(-radius, 0.0),
+                ];
+                let triangle = if direction > 0.0 {
+                    [
+                        vec2(0.0, -radius),
+                        vec2(radius, radius),
+                        vec2(-radius, radius),
+                    ]
+                } else {
+                    [
+                        vec2(-radius, -radius),
+                        vec2(radius, -radius),
+                        vec2(0.0, radius),
+                    ]
+                };
+                let points = if self.style.notch == NotchStyle::Diamond {
+                    &diamond[..]
+                } else {
+                    &triangle[..]
+                };
+                painter.add(egui::Shape::convex_polygon(
+                    points.iter().map(|&offset| center + offset).collect(),
+                    color,
+                    Stroke::NONE,
+                ));
             }
         }
     }
@@ -1990,16 +2110,25 @@ impl SliderTrack {
             );
             if track == TrackStyle::AudioGradient {
                 let [safe, caution, peak] = palette.meter_zone_inks();
-                let steps = [(0.0, 0.72, safe), (0.72, 0.90, caution), (0.90, 1.0, peak)];
-                for (from, to, color) in steps {
-                    let zone = Rect::from_min_max(
-                        pos2(egui::lerp(rail.x_range(), from), rail.top()),
-                        pos2(egui::lerp(rail.x_range(), to), rail.bottom()),
-                    )
-                    .intersect(active);
-                    if zone.is_positive() {
-                        painter.rect_filled(zone, 0, color);
+                let stops = [(0.0, safe), (0.60, safe), (0.86, caution), (1.0, peak)];
+                let mut mesh = egui::Mesh::default();
+                for &[(from, start), (to, end)] in stops.array_windows() {
+                    let left = egui::lerp(rail.x_range(), from);
+                    let right = egui::lerp(rail.x_range(), to);
+                    let clipped = right.min(active.right());
+                    if clipped > left {
+                        let color = start.lerp_to_gamma(end, (clipped - left) / (right - left));
+                        let i = mesh.vertices.len() as u32;
+                        mesh.colored_vertex(pos2(left, rail.top()), start);
+                        mesh.colored_vertex(pos2(clipped, rail.top()), color);
+                        mesh.colored_vertex(pos2(clipped, rail.bottom()), color);
+                        mesh.colored_vertex(pos2(left, rail.bottom()), start);
+                        mesh.add_triangle(i, i + 1, i + 2);
+                        mesh.add_triangle(i, i + 2, i + 3);
                     }
+                }
+                if !mesh.is_empty() {
+                    painter.add(egui::Shape::mesh(mesh));
                 }
             } else if active.is_positive() {
                 painter.rect_filled(
@@ -2100,6 +2229,55 @@ fn slider_input(ui: &mut Ui, slider: Slider<'_>, height: f32) -> Response {
 mod tests {
     use super::*;
 
+    #[test]
+    fn slider_notch_placement_paints_on_either_side_and_restores_scope() {
+        let context = egui::Context::default();
+        for placement in [
+            NotchPlacement::Above,
+            NotchPlacement::On,
+            NotchPlacement::Below,
+        ] {
+            let mut rail_y = 0.0;
+            let output = context.run_ui(egui::RawInput::default(), |ui| {
+                let (_, rect) = ui.allocate_space(vec2(180.0, 22.0));
+                rail_y = rect.center().y;
+                SliderStyle::scope(
+                    ui,
+                    SliderStyle {
+                        notch: NotchStyle::Dot,
+                        ..SliderStyle::default()
+                    },
+                    |ui| {
+                        placement.scope(ui, |ui| {
+                            let track = SliderTrack::new(ui, rect, 0.5);
+                            track.notch(ui.painter(), rect.center().x, true, egui::Color32::RED);
+                        });
+                        assert_eq!(
+                            SliderTrack::new(ui, rect, 0.5).placement(),
+                            NotchPlacement::On
+                        );
+                    },
+                );
+            });
+            let center = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Circle(circle) if circle.fill == egui::Color32::RED => {
+                        Some(circle.center)
+                    }
+                    _ => None,
+                })
+                .expect("the notch is painted as a dot");
+            match placement {
+                NotchPlacement::Above => assert!(center.y < rail_y),
+                NotchPlacement::On => assert_eq!(center.y, rail_y),
+                NotchPlacement::Below => assert!(center.y > rail_y),
+            }
+            output.drop_without_applying_deltas();
+        }
+    }
+
     /// The slider thumb among painted shapes: the one rectangle of its size.
     fn slider_thumb(shapes: &[egui::epaint::ClippedShape]) -> &egui::epaint::RectShape {
         shapes
@@ -2183,9 +2361,10 @@ mod tests {
         let mut selected = 0;
         let mut frame = |width, events| {
             let mut rect = Rect::NOTHING;
-            let mut focus = egui::Color32::TRANSPARENT;
+            let mut fill = egui::Color32::TRANSPARENT;
             let output = ctx.run_ui(input(width, events), |ui| {
-                focus = Theme::of(ui).focus;
+                let theme = crate::UiTokens::for_surface(ui, Surface::Panel).theme;
+                fill = theme.surface_elevated.lerp_to_gamma(theme.primary, 0.21);
                 let label = ui.label("Grid type");
                 rect = segmented(
                     ui,
@@ -2196,10 +2375,10 @@ mod tests {
                 )
                 .rect;
             });
-            let outlines = output.shapes.iter().filter(|shape| {
-                matches!(&shape.shape, egui::Shape::Rect(rect) if rect.stroke.color == focus && rect.stroke.width == 1.0)
+            let indicators = output.shapes.iter().filter(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == fill && rect.stroke.is_empty())
             }).count();
-            assert_eq!(outlines, 1);
+            assert_eq!(indicators, 1);
             output.drop_without_applying_deltas();
             (rect, selected)
         };

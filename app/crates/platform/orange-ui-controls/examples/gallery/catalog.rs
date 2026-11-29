@@ -3,9 +3,10 @@ use std::num::NonZeroU16;
 use egui::{Button, Id, Label, Response, RichText, Ui};
 use orange_ui_controls::{
     Action, ButtonGeometry, ButtonSpec, ButtonStyle, ButtonTone, CheckStyle, DialFace, KnobStyle,
-    NotchStyle, NotebookOrientation, RadioStyle, SliderBehavior, SliderGuide, SliderMarks,
-    SliderStyle, StepLabels, Surface, ThumbStyle, UiTokens, button, button_with, checkbox,
-    components::{self, MenuItem, MenuTrigger, PasswordLabels, PathPicker},
+    NotchPlacement, NotchStyle, NotebookOrientation, RadioStyle, SliderBehavior, SliderGuide,
+    SliderMarks, SliderStyle, StepLabels, Surface, ThumbStyle, UiTokens, button, button_with,
+    checkbox,
+    components::{self, MenuItem, MenuTrigger, PasswordLabels},
     dial, guided_slider, knob, logarithmic_slider,
     note::{Note, NoteState, NoteTone},
     notebook, pill_segmented, radio, rotary, stepped_slider,
@@ -28,11 +29,7 @@ pub enum Widget {
     Card,
     Note(NoteTone),
     Pill,
-    Switch,
     Password,
-    File,
-    Files,
-    Folder,
     Menu(MenuTrigger),
     Modal,
 }
@@ -47,9 +44,7 @@ pub struct Entry {
 impl Entry {
     pub fn alternate(self) -> Option<(&'static str, State)> {
         match self.widget {
-            Widget::Password | Widget::File | Widget::Files | Widget::Folder => {
-                Some(("Validation error", State::Error))
-            }
+            Widget::Password => Some(("Validation error", State::Error)),
             Widget::Pill => Some(("Disabled", State::Disabled)),
             _ => None,
         }
@@ -69,18 +64,13 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "2.2.3",
-        title: "Checkboxes, radio buttons and tabs",
+        title: "Checkboxes, radio buttons and notebook",
         widget: Widget::Choices,
     },
     Entry {
         id: "2.2.1",
         title: "Segmented control",
         widget: Widget::Pill,
-    },
-    Entry {
-        id: "2.2.2",
-        title: "Switches",
-        widget: Widget::Switch,
     },
     Entry {
         id: "3.1.2",
@@ -123,21 +113,6 @@ pub const ENTRIES: &[Entry] = &[
         widget: Widget::Note(NoteTone::Danger),
     },
     Entry {
-        id: "3.2.1",
-        title: "File",
-        widget: Widget::File,
-    },
-    Entry {
-        id: "3.2.2",
-        title: "Multiple files",
-        widget: Widget::Files,
-    },
-    Entry {
-        id: "3.2.3",
-        title: "Folder",
-        widget: Widget::Folder,
-    },
-    Entry {
         id: "4.1.1",
         title: "Trigger menu",
         widget: Widget::Menu(MenuTrigger::Button),
@@ -175,8 +150,9 @@ pub struct Fixture {
     trim: f32,
     pan: f32,
     phase: f32,
+    dot_knob: f32,
     hold: f32,
-    styled: [u16; 5],
+    styled: [u16; 6],
     reset: f32,
     tab: u8,
     text: String,
@@ -190,8 +166,6 @@ pub struct Fixture {
     color: [u8; 4],
     opaque_color: [u8; 4],
     picker_shape: orange_ui_controls::color_picker::PickerShape,
-    picked: Option<(String, String)>,
-    files: Vec<std::path::PathBuf>,
 }
 
 impl Fixture {
@@ -207,10 +181,11 @@ impl Fixture {
             knob: 35.0,
             trim: -4.0,
             phase: 350.0,
+            dot_knob: 58.0,
             stepper: 12.0,
             track_showcase: [-0.32, 0.82, 0.54],
             hold: 150.0,
-            styled: [50, 25, 75, 50, 75],
+            styled: [50, 25, 75, 50, 75, 25],
             reset: 4.0,
             color: [225, 134, 82, 255],
             opaque_color: [225, 134, 82, 255],
@@ -394,13 +369,15 @@ fn render(
                 &[
                     (PickerShape::Square, "Square"),
                     (PickerShape::Triangle, "Triangle"),
-                    (PickerShape::Wheel, "Wheel"),
+                    (PickerShape::Wheel, "HSV wheel"),
                 ],
             );
             let eyedropper = Some(EyedropperLabels {
-                trigger: "Eyedropper",
+                trigger: "Sample any screen",
                 loading: "Capturing this window…",
-                select_pixel: "Choose a pixel from this window",
+                select_pixel: "Click a pixel anywhere on your desktop · Esc to cancel",
+                desktop_unavailable: "Desktop color sampling is unavailable. You can still sample this window.",
+                viewport_fallback: "Sample this window",
             });
             let labels = Labels {
                 channels: ["Red", "Green", "Blue", "Alpha"],
@@ -532,9 +509,6 @@ fn render(
             }
             return None;
         }
-        Widget::Switch => {
-            components::switch(ui, tokens, &mut fixture.checked, "Enable background sync")
-        }
         Widget::Password => {
             let label = ui.label("Password");
             let response = components::password(
@@ -564,60 +538,6 @@ fn render(
                     },
                     None,
                 );
-            }
-            response
-        }
-        Widget::Files if !error => components::file_drop_list(
-            ui,
-            &mut fixture.files,
-            components::FileDropLabels {
-                prompt: "Drop files here or browse",
-                browse: "Browse for files",
-                remove: "Remove",
-            },
-            || rfd::FileDialog::new().pick_files(),
-            |ui, path| {
-                ui.weak(path.extension().unwrap_or_default().to_string_lossy());
-            },
-        ),
-        Widget::File | Widget::Files | Widget::Folder => {
-            let (name, initial) = match widget {
-                Widget::File => ("Browse for a file", "C:/Projects/Audio/rehearsal.wav"),
-                Widget::Files => ("Browse for files", ""),
-                _ => ("Browse for a folder", "C:/Projects/Audio/Archive"),
-            };
-            let (display, full) = fixture
-                .picked
-                .as_ref()
-                .map_or((initial, initial), |(display, full)| {
-                    (display.as_str(), full.as_str())
-                });
-            let response = PathPicker {
-                name,
-                display,
-                full_selection: full,
-                error: error.then_some("Selection unavailable"),
-            }
-            .show(ui, tokens);
-            if response.clicked() {
-                let dialog = rfd::FileDialog::new().set_title(name);
-                let path = if matches!(widget, Widget::Folder) {
-                    dialog.pick_folder()
-                } else {
-                    dialog.pick_file()
-                };
-                if let Some(path) = path {
-                    let full = path.to_string_lossy().into_owned();
-                    let display = if matches!(widget, Widget::Folder) {
-                        full.clone()
-                    } else {
-                        path.file_name()
-                            .unwrap_or(path.as_os_str())
-                            .to_string_lossy()
-                            .into_owned()
-                    };
-                    fixture.picked = Some((display, full));
-                }
             }
             response
         }
@@ -718,15 +638,6 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
             ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Primary).loading(true),
             Button::new("Loading"),
         );
-        for (label, action) in [
-            ("Primary", Action::Primary),
-            ("Secondary", Action::Secondary),
-            ("Tertiary", Action::Tertiary),
-            ("Destructive", Action::Destructive),
-            ("Menu", Action::Menu),
-        ] {
-            button(ui, Surface::Card, action, true, Button::new(label));
-        }
         if button(
             ui,
             Surface::Card,
@@ -746,35 +657,53 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
             Button::new("Disabled"),
         );
     });
-    for (label, tone) in [
-        ("Primary", ButtonTone::Primary),
-        ("Secondary", ButtonTone::Secondary),
-        ("Tertiary", ButtonTone::Tertiary),
-        ("Cancel", ButtonTone::Cancel),
-        ("Menu", ButtonTone::Menu),
-        ("Info", ButtonTone::Info),
-        ("Success", ButtonTone::Success),
-        ("Warning", ButtonTone::Warning),
-        ("Destructive", ButtonTone::Danger),
-    ] {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(label);
-            for (name, style, geometry) in [
-                ("Solid", ButtonStyle::Solid, ButtonGeometry::ROUNDED),
-                ("Outline", ButtonStyle::Outline, ButtonGeometry::PILL),
-                ("Ghost", ButtonStyle::Ghost, ButtonGeometry::SQUARE),
-                ("Tonal", ButtonStyle::Tonal, ButtonGeometry::COMPACT),
-                ("Link", ButtonStyle::Link, ButtonGeometry::NO_BORDER),
-            ] {
-                button_with(
-                    ui,
-                    Surface::Card,
-                    ButtonSpec::new(style, tone).geometry(geometry),
-                    Button::new(name),
-                );
-            }
+
+    let styles = [
+        ("Solid", ButtonStyle::Solid, ButtonGeometry::ROUNDED),
+        ("Outline", ButtonStyle::Outline, ButtonGeometry::PILL),
+        ("Ghost", ButtonStyle::Ghost, ButtonGeometry::SQUARE),
+        ("Tonal", ButtonStyle::Tonal, ButtonGeometry::COMPACT),
+        ("Link", ButtonStyle::Link, ButtonGeometry::NO_BORDER),
+    ];
+    ui.add_space(4.0);
+    egui::ScrollArea::horizontal()
+        .id_salt("button-variants-scroll")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Grid::new("button-variants")
+                .num_columns(styles.len() + 1)
+                .spacing([6.0, 5.0])
+                .show(ui, |ui| {
+                    ui.weak("Role");
+                    for (label, _, _) in styles {
+                        ui.weak(label);
+                    }
+                    ui.end_row();
+                    for (label, tone) in [
+                        ("Primary", ButtonTone::Primary),
+                        ("Secondary", ButtonTone::Secondary),
+                        ("Tertiary", ButtonTone::Tertiary),
+                        ("Cancel", ButtonTone::Cancel),
+                        ("Menu", ButtonTone::Menu),
+                        ("Info", ButtonTone::Info),
+                        ("Success", ButtonTone::Success),
+                        ("Warning", ButtonTone::Warning),
+                        ("Danger", ButtonTone::Danger),
+                    ] {
+                        ui.label(label);
+                        for (name, style, geometry) in styles {
+                            button_with(
+                                ui,
+                                Surface::Card,
+                                ButtonSpec::new(style, tone).geometry(geometry),
+                                Button::new(name).min_size(egui::vec2(52.0, 0.0)),
+                            )
+                            .accessible_name(format!("{label} {name}"));
+                        }
+                        ui.end_row();
+                    }
+                });
         });
-    }
 }
 
 fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
@@ -883,7 +812,7 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
     )
     .labelled_by(label.id);
     ui.add_space(ui.spacing().item_spacing.y);
-    super::card_grid(ui, 4, 85.0, 4, |ui, index| {
+    super::card_grid(ui, 5, 85.0, 5, |ui, index| {
         ui.with_layout(
             egui::Layout::top_down(egui::Align::Center),
             |ui| match index {
@@ -920,7 +849,7 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
                     )
                     .labelled_by(label.id);
                 }
-                _ => {
+                3 => {
                     let label = ui.label("Phase (°)");
                     rotary(
                         ui,
@@ -934,32 +863,78 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
                     .labelled_by(label.id)
                     .on_hover_text("Wraps in both directions · 5° per step");
                 }
+                _ => {
+                    let label = ui.label("Drive (%)");
+                    rotary(
+                        ui,
+                        Surface::Card,
+                        &mut fixture.dot_knob,
+                        0.0..=100.0,
+                        None,
+                        &[],
+                        KnobStyle::Dot,
+                    )
+                    .labelled_by(label.id);
+                }
             },
         );
     });
     ui.add_space(ui.spacing().item_spacing.y);
     // The same stepped slider in each notch and thumb style.
-    for (index, (name, notch, thumb)) in [
-        ("Pill · Capsule", NotchStyle::Pill, ThumbStyle::Capsule),
-        ("Tick · Bar", NotchStyle::Tick, ThumbStyle::Bar),
-        ("Dot · Round", NotchStyle::Dot, ThumbStyle::Round),
-        ("Diamond", NotchStyle::Tick, ThumbStyle::Diamond),
-        ("Tick thumb", NotchStyle::Dot, ThumbStyle::Tick),
+    for (index, (name, notch, placement, thumb)) in [
+        (
+            "Pills on rail",
+            NotchStyle::Pill,
+            NotchPlacement::On,
+            ThumbStyle::Capsule,
+        ),
+        (
+            "Ticks below rail",
+            NotchStyle::Tick,
+            NotchPlacement::Below,
+            ThumbStyle::Bar,
+        ),
+        (
+            "Dots on rail",
+            NotchStyle::Dot,
+            NotchPlacement::On,
+            ThumbStyle::Round,
+        ),
+        (
+            "Diamonds above rail",
+            NotchStyle::Diamond,
+            NotchPlacement::Above,
+            ThumbStyle::Diamond,
+        ),
+        (
+            "Squares on rail",
+            NotchStyle::Square,
+            NotchPlacement::On,
+            ThumbStyle::Tick,
+        ),
+        (
+            "Triangles below rail",
+            NotchStyle::Triangle,
+            NotchPlacement::Below,
+            ThumbStyle::Capsule,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         let label = ui.label(name);
         SliderStyle::scope(ui, SliderStyle { notch, thumb }, |ui| {
-            stepped_slider(
-                ui,
-                Surface::Card,
-                &mut fixture.styled[index],
-                0..=100,
-                NonZeroU16::new(25).unwrap(),
-                StepLabels::Values,
-            )
-            .labelled_by(label.id)
+            placement.scope(ui, |ui| {
+                stepped_slider(
+                    ui,
+                    Surface::Card,
+                    &mut fixture.styled[index],
+                    0..=100,
+                    NonZeroU16::new(25).unwrap(),
+                    StepLabels::Values,
+                )
+                .labelled_by(label.id)
+            })
         });
     }
     for (index, (label, track, range)) in [

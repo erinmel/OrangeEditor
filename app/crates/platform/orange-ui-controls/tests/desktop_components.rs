@@ -60,7 +60,9 @@ fn text_area_keeps_its_editor_accessible_with_a_word_counter_and_limit() {
 
     draw(Vec::new());
     assert_eq!(draw(vec![Event::Text("first".into())]), "first");
-    assert_eq!(draw(vec![Event::Text(" second".into())]), "first");
+    assert_eq!(draw(vec![key(Key::ArrowLeft)]), "first");
+    assert_eq!(draw(vec![Event::Text(" second ".into())]), "first");
+    assert_eq!(draw(vec![Event::Text("X".into())]), "firsXt");
 }
 
 fn luminance(color: egui::Color32) -> f32 {

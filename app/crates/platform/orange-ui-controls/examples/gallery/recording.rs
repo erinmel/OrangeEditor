@@ -2,6 +2,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use cpal::{
     FromSample, SizedSample,
@@ -20,6 +21,7 @@ pub(super) struct Recording {
     stream: Option<cpal::Stream>,
     capture: Arc<Capture>,
     rate: u32,
+    started: Instant,
 }
 
 impl Recording {
@@ -52,9 +54,14 @@ impl Recording {
             cpal::SampleFormat::F32 => open!(f32),
             cpal::SampleFormat::F64 => open!(f64),
             cpal::SampleFormat::I16 => open!(i16),
+            cpal::SampleFormat::I8 => open!(i8),
             cpal::SampleFormat::I24 => open!(cpal::I24),
             cpal::SampleFormat::I32 => open!(i32),
+            cpal::SampleFormat::I64 => open!(i64),
+            cpal::SampleFormat::U8 => open!(u8),
             cpal::SampleFormat::U16 => open!(u16),
+            cpal::SampleFormat::U32 => open!(u32),
+            cpal::SampleFormat::U64 => open!(u64),
             _ => return Err("The default input sample format is unsupported.".into()),
         }
         .map_err(|error| error.to_string())?;
@@ -63,6 +70,7 @@ impl Recording {
             stream: Some(stream),
             capture,
             rate,
+            started: Instant::now(),
         })
     }
 
@@ -70,8 +78,18 @@ impl Recording {
         self.capture.captured.load(Ordering::Acquire)
     }
 
-    pub(super) fn seconds(&self) -> usize {
-        self.len() / self.rate as usize
+    pub(super) fn elapsed(&self) -> Duration {
+        Duration::from_secs_f64(self.len() as f64 / f64::from(self.rate))
+    }
+
+    pub(super) fn waiting_for_input(&self) -> bool {
+        self.running() && self.len() == 0
+    }
+
+    pub(super) fn input_timed_out(&self) -> bool {
+        self.waiting_for_input()
+            && !self.paused()
+            && self.started.elapsed() >= Duration::from_secs(3)
     }
 
     pub(super) fn running(&self) -> bool {
@@ -82,9 +100,10 @@ impl Recording {
         self.capture.paused.load(Ordering::Relaxed)
     }
 
-    pub(super) fn toggle_pause(&self) {
+    pub(super) fn toggle_pause(&mut self) {
         self.capture.paused.fetch_xor(true, Ordering::Relaxed);
         self.capture.peak.store(0, Ordering::Relaxed);
+        self.started = Instant::now();
     }
 
     pub(super) fn peak(&self) -> f32 {
@@ -107,8 +126,10 @@ impl Recording {
     }
 
     pub(super) fn samples(&self) -> (Arc<[f32]>, u32) {
-        let samples = self.capture.samples[..self.len()].iter()
-            .map(|sample| f32::from_bits(sample.load(Ordering::Relaxed))).collect();
+        let samples = self.capture.samples[..self.len()]
+            .iter()
+            .map(|sample| f32::from_bits(sample.load(Ordering::Relaxed)))
+            .collect();
         (samples, self.rate)
     }
 
@@ -175,4 +196,23 @@ where
         },
         None,
     )
+}
+
+#[test]
+fn elapsed_uses_captured_frames_and_preserves_short_takes() {
+    let recording = Recording {
+        stream: None,
+        rate: 48_000,
+        started: Instant::now(),
+        capture: Arc::new(Capture {
+            samples: Box::new([]),
+            captured: AtomicUsize::new(0),
+            peak: AtomicU32::new(0),
+            paused: AtomicBool::new(false),
+            faulted: AtomicBool::new(false),
+        }),
+    };
+    assert_eq!(recording.elapsed(), Duration::ZERO);
+    recording.capture.captured.store(6_000, Ordering::Release);
+    assert_eq!(recording.elapsed(), Duration::from_millis(125));
 }
