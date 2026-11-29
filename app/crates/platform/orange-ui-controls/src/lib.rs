@@ -1898,30 +1898,31 @@ pub fn text_area_with_options(
         );
         ui.data_mut(|data| data.insert_temp(key, next));
     }
-    let (mark, size) = match (axes.x, axes.y) {
+    let (mark, bounds) = match (axes.x, axes.y) {
         (true, true) => (
-            navigation::Grip::Corner { lines: 3 },
-            egui::Vec2::splat(12.0),
+            navigation::Grip::Corner {
+                radius: radius.saturating_sub(3),
+            },
+            hit.shrink(3.0),
         ),
-        (true, false) => (navigation::Grip::Vertical, egui::vec2(5.0, 15.0)),
-        _ => (navigation::Grip::Horizontal, egui::vec2(15.0, 5.0)),
+        (true, false) => (
+            navigation::Grip::Vertical,
+            egui::Rect::from_center_size(center, egui::vec2(4.0, 32.0)).intersect(hit),
+        ),
+        _ => (
+            navigation::Grip::Horizontal,
+            egui::Rect::from_center_size(center, egui::vec2(32.0, 4.0)).intersect(hit),
+        ),
     };
     let (hover, press) = pointer_state(&grip);
-    let grip_ink = theme.muted_text.lerp_to_gamma(theme.text, hover);
-    let (fill, border) = interaction_face(ui, &grip, frame.fill, grip_ink);
-    if hover > 0.0 {
-        ui.painter_at(rect).rect(
-            hit.shrink(1.0),
-            radius,
-            fill,
-            border,
-            egui::StrokeKind::Inside,
-        );
-    }
+    let grip_ink = theme
+        .muted_text
+        .lerp_to_gamma(theme.text, hover)
+        .lerp_to_gamma(theme.focus, press);
     mark.paint(
-        ui.painter(),
-        egui::Rect::from_center_size(center, size),
-        Stroke::new(1.25 + press * 0.5, grip_ink),
+        &ui.painter_at(rect),
+        bounds,
+        Stroke::new(2.0 + press * 0.5, grip_ink),
     );
     response
 }
@@ -1966,12 +1967,45 @@ pub fn dialog_window(
 /// The scrim drawn behind every modal surface.
 pub(crate) const MODAL_BACKDROP: egui::Color32 = egui::Color32::from_black_alpha(160);
 
+/// A modal whose child popups get the first chance to dismiss.
+pub struct Modal(egui::Modal);
+
+impl std::fmt::Debug for Modal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Modal").field(&self.0.area.layer()).finish()
+    }
+}
+
+impl Modal {
+    pub(crate) fn frame(self, frame: egui::Frame) -> Self {
+        Self(self.0.frame(frame))
+    }
+
+    pub fn show<R>(
+        self,
+        ctx: &egui::Context,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> egui::ModalResponse<R> {
+        let child_open = overlay::has_children(ctx, self.0.area.layer());
+        let mut response = self.0.show(ctx, contents);
+        response.any_popup_open |= child_open;
+        if response.any_popup_open || !response.is_top_modal || overlay::pointer_drag_active(ctx) {
+            response.backdrop_response.flags.remove(
+                egui::response::Flags::CLICKED | egui::response::Flags::FAKE_PRIMARY_CLICKED,
+            );
+        }
+        response
+    }
+}
+
 /// Builds a modal with the shared scrim and overlay surface. Use
 /// [`patterns::dialog`] for a titled dialog with body and footer slots.
-pub fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
-    egui::Modal::new(id)
-        .backdrop_color(MODAL_BACKDROP)
-        .frame(dialog_frame(ctx))
+pub fn modal(ctx: &egui::Context, id: egui::Id) -> Modal {
+    Modal(
+        egui::Modal::new(id)
+            .backdrop_color(MODAL_BACKDROP)
+            .frame(dialog_frame(ctx)),
+    )
 }
 
 /// The shared frame for menus, popups and anchored editors.

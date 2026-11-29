@@ -1,5 +1,6 @@
 //! A viewport-local popup chain. Each nested popup shares its ancestor's click boundary.
-use egui::{Context, Id, InnerResponse, Key, LayerId, Modifiers, Popup, Rect, Response, Ui};
+use egui::{Context, Id, InnerResponse, Key, LayerId, Modifiers, Order, Popup, Rect, Response, Ui};
+use std::collections::HashMap;
 
 const OWNER: &str = "orange-overlay-owner";
 
@@ -21,14 +22,44 @@ struct OpenOverlay {
     native_child: bool,
 }
 
+type Chains = HashMap<LayerId, Vec<OpenOverlay>>;
+
+#[derive(Clone, Copy)]
+struct Owner {
+    id: Id,
+    scope: LayerId,
+    base: LayerId,
+}
+
 fn stack_id(ctx: &Context) -> Id {
     Id::unique(OWNER).with(ctx.viewport_id())
 }
 
-fn owner(ui: &Ui) -> Option<Id> {
+fn owner(ui: &Ui) -> Option<Owner> {
     ui.stack()
         .iter()
-        .find_map(|stack| stack.tags().get_downcast::<Id>(OWNER).copied())
+        .find_map(|stack| stack.tags().get_downcast::<Owner>(OWNER).copied())
+}
+
+fn live(entry: &OpenOverlay, frame: u64) -> bool {
+    entry.last_seen_frame.saturating_add(2) >= frame
+}
+
+pub(crate) fn has_children(ctx: &Context, layer: LayerId) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|data| {
+        data.get_temp::<Chains>(stack_id(ctx))
+            .is_some_and(|chains| {
+                chains
+                    .get(&layer)
+                    .and_then(|chain| chain.first())
+                    .is_some_and(|entry| live(entry, frame))
+            })
+    })
+}
+
+pub(crate) fn pointer_drag_active(ctx: &Context) -> bool {
+    ctx.dragged_id().is_some() || ctx.drag_stopped_id().is_some()
 }
 
 fn truncate(stack: &mut Vec<OpenOverlay>, owner: Option<Id>) {
@@ -40,10 +71,14 @@ fn truncate(stack: &mut Vec<OpenOverlay>, owner: Option<Id>) {
 pub fn close(ui: &mut Ui, behavior: MenuCloseBehavior) {
     let ctx = ui.ctx();
     let key = stack_id(ctx);
-    let id = owner(ui);
+    let Some(owner) = owner(ui) else {
+        return;
+    };
     ctx.data_mut(|data| {
-        let stack = data.get_temp_mut_or_default::<Vec<OpenOverlay>>(key);
-        if let Some(index) = id.and_then(|id| stack.iter().position(|entry| entry.id == id)) {
+        let chains = data.get_temp_mut_or_default::<Chains>(key);
+        if let Some(stack) = chains.get_mut(&owner.scope)
+            && let Some(index) = stack.iter().position(|entry| entry.id == owner.id)
+        {
             match behavior {
                 MenuCloseBehavior::CloseAll => stack.clear(),
                 MenuCloseBehavior::CloseSelf => stack.truncate(index),
@@ -136,25 +171,52 @@ fn show_popup<R>(
     let id = popup.get_id();
     let ctx = ui.ctx();
     let key = stack_id(ctx);
-    let parent = owner(ui);
+    let ancestor = owner(ui);
+    let parent = ancestor.map(|owner| owner.id);
+    let scope = ancestor.map_or(anchor.layer_id, |owner| owner.scope);
+    let base = ancestor.map_or_else(
+        || {
+            if scope.order == Order::Foreground {
+                scope
+            } else {
+                LayerId::new(Order::Foreground, id)
+            }
+        },
+        |owner| owner.base,
+    );
     let frame = ctx.cumulative_frame_nr();
-    let click = ctx.input(|input| {
-        input
-            .pointer
-            .any_click()
-            .then(|| input.pointer.interact_pos())
-            .flatten()
-    });
+    let click = ctx
+        .input(|input| {
+            input
+                .pointer
+                .any_click()
+                .then(|| input.pointer.interact_pos())
+                .flatten()
+        })
+        .filter(|_| !pointer_drag_active(ctx));
     let click_layer = click.and_then(|point| ctx.layer_id_at(point));
     let native_open = Popup::is_any_open(ctx);
     let native_click = click_layer.is_some_and(|layer| Popup::is_id_open(ctx, layer.id));
     let escape_pressed = ctx.input(|input| input.key_pressed(Key::Escape));
+    let interactive = ctx.memory(|memory| memory.allows_interaction(scope));
     let (open, escape, native_descendant) = ctx.data_mut(|data| {
-        let stack = data.get_temp_mut_or_default::<Vec<OpenOverlay>>(key);
-        if let Some(stale) = stack
-            .iter()
-            .position(|item| item.last_seen_frame.saturating_add(2) < frame)
-        {
+        let chains = data.get_temp_mut_or_default::<Chains>(key);
+        chains.retain(|_, chain| chain.first().is_some_and(|entry| live(entry, frame)));
+        let stack = if toggled && interactive {
+            chains.entry(scope).or_default()
+        } else if let Some(stack) = chains.get_mut(&scope) {
+            stack
+        } else {
+            return (false, false, false);
+        };
+        if !interactive {
+            // A newer modal covers this chain. Keep its state until the owner is reachable.
+            for entry in stack {
+                entry.last_seen_frame = frame;
+            }
+            return (false, false, false);
+        }
+        if let Some(stale) = stack.iter().position(|item| !live(item, frame)) {
             stack.truncate(stale);
         }
         let index = stack.iter().position(|entry| entry.id == id);
@@ -203,10 +265,9 @@ fn show_popup<R>(
     }
     if escape && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
         ctx.data_mut(|data| {
-            truncate(
-                data.get_temp_mut_or_default::<Vec<OpenOverlay>>(key),
-                parent,
-            )
+            if let Some(stack) = data.get_temp_mut_or_default::<Chains>(key).get_mut(&scope) {
+                truncate(stack, parent);
+            }
         });
         anchor.request_focus();
         return None;
@@ -215,19 +276,25 @@ fn show_popup<R>(
     let style = ui.style().clone();
     let popup = popup
         .open(true)
-        .info(egui::UiStackInfo::new(egui::UiKind::Popup).with_tag_value(OWNER, id))
+        .info(
+            egui::UiStackInfo::new(egui::UiKind::Popup)
+                .with_tag_value(OWNER, Owner { id, scope, base }),
+        )
         .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
         .frame(crate::popup_frame(ui))
         .style(move |target: &mut egui::Style| *target = (*style).clone());
     let result = popup.show(|ui| tokens.scope(ui, None, |ui, _| contents(ui)))?;
-    if parent.is_some() {
-        ctx.set_sublayer(anchor.layer_id, result.response.layer_id);
+    // egui only orders one level of sublayers. Keep the entire chain under one base.
+    if base != result.response.layer_id {
+        ctx.set_sublayer(base, result.response.layer_id);
     }
     let native_still_open = Popup::is_any_open(ctx);
     let closed = result.response.should_close() && !(escape_pressed && native_descendant);
     ctx.data_mut(|data| {
-        let stack = data.get_temp_mut_or_default::<Vec<OpenOverlay>>(key);
-        if let Some(index) = stack.iter().position(|entry| entry.id == id) {
+        let chains = data.get_temp_mut_or_default::<Chains>(key);
+        if let Some(stack) = chains.get_mut(&scope)
+            && let Some(index) = stack.iter().position(|entry| entry.id == id)
+        {
             if closed {
                 stack.truncate(index);
             } else {
@@ -249,9 +316,10 @@ fn show_popup<R>(
 pub fn close_id(ctx: &Context, id: Id) {
     let key = stack_id(ctx);
     ctx.data_mut(|data| {
-        let stack = data.get_temp_mut_or_default::<Vec<OpenOverlay>>(key);
-        if let Some(index) = stack.iter().position(|entry| entry.id == id) {
-            stack.truncate(index);
+        for chain in data.get_temp_mut_or_default::<Chains>(key).values_mut() {
+            if let Some(index) = chain.iter().position(|entry| entry.id == id) {
+                chain.truncate(index);
+            }
         }
     });
     ctx.request_repaint();
@@ -260,12 +328,14 @@ pub fn close_id(ctx: &Context, id: Id) {
 pub fn is_open(ctx: &Context, id: Id) -> bool {
     let frame = ctx.cumulative_frame_nr();
     ctx.data(|data| {
-        data.get_temp::<Vec<OpenOverlay>>(stack_id(ctx))
-            .is_some_and(|stack| {
-                stack
-                    .iter()
-                    .take_while(|item| item.last_seen_frame.saturating_add(2) >= frame)
-                    .any(|entry| entry.id == id)
+        data.get_temp::<Chains>(stack_id(ctx))
+            .is_some_and(|chains| {
+                chains.values().any(|chain| {
+                    chain
+                        .iter()
+                        .take_while(|item| live(item, frame))
+                        .any(|entry| entry.id == id)
+                })
             })
     })
 }
@@ -390,4 +460,117 @@ fn a_native_combo_owns_clicks_beyond_the_menu_boundary() {
     }
     assert_eq!(selected, 2);
     assert!(is_open(&ctx, root));
+}
+
+#[cfg(test)]
+#[test]
+fn nested_popups_and_resize_drags_do_not_dismiss_the_modal() {
+    use orange_testkit::ui::{click, text_center};
+
+    let ctx = Context::default();
+    let modal = Id::unique("test-modal-owner");
+    let root = modal.with("root");
+    let child = root.with("child");
+    let grandchild = child.with("grandchild");
+    let field = grandchild.with("field");
+    let frame = |events| {
+        let mut closed = false;
+        let mut grip_center = None;
+        let mut text = String::from("Editable text");
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let dialog = crate::modal(ui.ctx(), modal).show(ui.ctx(), |ui| {
+                    let anchor = ui.button("Open parent");
+                    show(ui, &anchor, root, Some(180.0), |ui| {
+                        let anchor = ui.button("Open child");
+                        show(ui, &anchor, child, Some(160.0), |ui| {
+                            let anchor = ui.button("Open grandchild");
+                            show(ui, &anchor, grandchild, Some(140.0), |ui| {
+                                crate::text_area_with_options(
+                                    ui,
+                                    crate::Surface::Dialog,
+                                    field,
+                                    &mut text,
+                                    "",
+                                    crate::TextAreaOptions {
+                                        resize: egui::Vec2b::new(true, true),
+                                        ..Default::default()
+                                    },
+                                );
+                                grip_center = ui
+                                    .read_response(field.with("grip"))
+                                    .map(|grip| grip.rect.center());
+                            });
+                        });
+                    });
+                });
+                closed = dialog.should_close();
+            },
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        (shapes, closed, grip_center)
+    };
+    frame(vec![]);
+    for label in ["Open parent", "Open child", "Open grandchild"] {
+        let (shapes, _, _) = frame(vec![]);
+        click(
+            text_center(&shapes, label).unwrap_or_else(|| panic!("{label} is visible")),
+            egui::PointerButton::Primary,
+            |events| {
+                assert!(!frame(events).1);
+            },
+        );
+    }
+    assert!(is_open(&ctx, root) && is_open(&ctx, child) && is_open(&ctx, grandchild));
+
+    let (_, _, grip) = frame(vec![]);
+    let grip = grip.unwrap();
+    let outside = egui::pos2(20.0, 20.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [
+        egui::Event::PointerMoved(grip),
+        button(grip, true),
+        egui::Event::PointerMoved(outside),
+        button(outside, false),
+    ] {
+        assert!(!frame(vec![event]).1);
+    }
+    assert!(is_open(&ctx, grandchild));
+    let size = ctx.data(|data| data.get_temp::<egui::Vec2>(field.with("area-size")));
+    assert!(size.is_some_and(|size| size.y < 94.0));
+
+    let escaped = frame(vec![egui::Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    assert!(!escaped.1);
+    assert!(is_open(&ctx, root) && is_open(&ctx, child));
+    assert!(!is_open(&ctx, grandchild));
+
+    click(outside, egui::PointerButton::Primary, |events| {
+        assert!(!frame(events).1);
+    });
+    assert!(!is_open(&ctx, root));
+    let mut closed = false;
+    click(outside, egui::PointerButton::Primary, |events| {
+        closed |= frame(events).1;
+    });
+    assert!(closed);
 }

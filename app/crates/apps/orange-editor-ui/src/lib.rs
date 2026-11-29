@@ -2240,7 +2240,11 @@ impl Editor {
                                 .on_hover_text(self.canvas.keys.label("command-palette"))
                                 .clicked()
                                 {
-                                    self.command_palette = Some(Default::default());
+                                    self.command_palette = Some(
+                                        orange_ui_controls::command_palette::CommandPalette::new(
+                                            Some(options.id),
+                                        ),
+                                    );
                                     ui.close();
                                 }
                                 self.toolbar_options(ui, false);

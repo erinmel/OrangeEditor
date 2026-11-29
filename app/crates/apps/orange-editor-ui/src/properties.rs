@@ -221,16 +221,16 @@ pub(crate) fn text_area_height(text: &str, width: f32, kind: TextInput) -> f32 {
 pub(crate) fn text_resize_grip(ui: &egui::Ui, rect: egui::Rect, id: egui::Id) -> f32 {
     let grip = ui
         .interact(rect, id, egui::Sense::DRAG)
-        .on_hover_cursor(egui::CursorIcon::ResizeVertical)
+        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
         .on_hover_text(t("resize-text-area"));
     let color = if grip.hovered() || grip.dragged() {
         ui.visuals().strong_text_color()
     } else {
         ui.visuals().widgets.noninteractive.bg_stroke.color
     };
-    ui.painter().hline(
-        (rect.center().x - 12.0)..=(rect.center().x + 12.0),
-        rect.center().y,
+    orange_ui_controls::navigation::Grip::Horizontal.paint(
+        ui.painter(),
+        egui::Rect::from_center_size(rect.center(), egui::vec2(24.0, 4.0)).intersect(rect),
         egui::Stroke::new(2.0, color),
     );
     grip.drag_delta().y

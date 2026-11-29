@@ -890,7 +890,7 @@ mod tests {
             shapes.iter().any(|shape| matches!(
                 &shape.shape,
                 egui::Shape::LineSegment { points: [a,b], stroke }
-                    if (16.0..=RAIL).contains(&(b.x-a.x)) && a.y == b.y && stroke.width == 1.0
+                    if (16.0..=RAIL).contains(&(b.x-a.x)) && a.y == b.y && stroke.width == 2.0
             )),
             "the insertion marker is visible between dock slots"
         );

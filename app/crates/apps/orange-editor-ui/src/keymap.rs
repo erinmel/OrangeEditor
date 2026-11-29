@@ -360,7 +360,12 @@ impl crate::Editor {
                 "run" => self.run_asked = true,
                 "stop" => self.stop(host),
                 "settings" => self.settings_open = true,
-                "command-palette" => self.command_palette = Some(Default::default()),
+                "command-palette" => {
+                    self.command_palette =
+                        Some(orange_ui_controls::command_palette::CommandPalette::new(
+                            ui.memory(|memory| memory.focused()),
+                        ));
+                }
                 "node-help" => {
                     if let Some(url) = self.node_docs_url(host) {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));

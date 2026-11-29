@@ -1,4 +1,4 @@
-use egui::{Button, Response, Ui};
+use egui::{Button, Response, Stroke, Ui};
 
 use crate::{Action, Surface, UiTokens, button, fields::TextField};
 
@@ -173,22 +173,27 @@ pub fn settings_row(
 #[cfg(feature = "icons")]
 pub fn drag_grip(ui: &mut Ui, glyph: char, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 32.0), egui::Sense::drag());
-    if response.hovered() || response.dragged() {
-        ui.painter().rect_filled(
+    let theme = crate::ControlColors::of(ui);
+    let ink = ui.visuals().weak_text_color();
+    let idle = theme.background(Surface::Dialog);
+    let (fill, edge) = crate::interaction_face(ui, &response, idle, ink);
+    if fill != idle || !edge.is_empty() {
+        ui.painter().rect(
             rect.shrink(2.0),
             super::control_radius(ui.ctx()),
-            ui.visuals().widgets.hovered.bg_fill,
+            fill,
+            edge,
+            egui::StrokeKind::Inside,
         );
     }
-    crate::icons::paint_centered(
-        ui.painter(),
-        rect.center(),
-        glyph,
-        18.0,
-        ui.visuals().weak_text_color(),
-    );
+    crate::icons::paint_centered(ui.painter(), rect.center(), glyph, 18.0, ink);
+    let cursor = if response.dragged() {
+        egui::CursorIcon::Grabbing
+    } else {
+        egui::CursorIcon::Grab
+    };
     response
-        .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
+        .on_hover_and_drag_cursor(cursor)
         .on_hover_text(label)
 }
 
@@ -229,8 +234,16 @@ pub fn splitter(
         ui.visuals().weak_text_color().gamma_multiply(0.48)
     };
     let center = edge.center() + inward * (2.0 + thickness / 2.0);
-    ui.painter()
-        .rect_filled(egui::Rect::from_center_size(center, size), 2, color);
+    let mark = if vertical {
+        Grip::Vertical
+    } else {
+        Grip::Horizontal
+    };
+    mark.paint(
+        ui.painter(),
+        egui::Rect::from_center_size(center, size),
+        Stroke::new(thickness, color),
+    );
     response
 }
 
@@ -2938,50 +2951,83 @@ pub fn inset_scrollbar() -> egui::style::ScrollStyle {
 pub enum Grip {
     Horizontal,
     Vertical,
-    Corner { lines: u8 },
+    Corner { radius: u8 },
 }
 
 impl Grip {
     /// Paints markings within the supplied bounds.
     pub fn paint(self, painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+        if !rect.is_positive() {
+            return;
+        }
         match self {
             Self::Horizontal | Self::Vertical => {
-                let horizontal = self == Self::Horizontal;
-                let (size, gap) = if horizontal {
-                    (
-                        egui::vec2(rect.width(), stroke.width),
-                        egui::vec2(0.0, rect.height() * 0.3),
-                    )
+                let size = if self == Self::Horizontal {
+                    egui::vec2(rect.width(), stroke.width.min(rect.height()))
                 } else {
-                    (
-                        egui::vec2(stroke.width, rect.height()),
-                        egui::vec2(rect.width() * 0.3, 0.0),
-                    )
+                    egui::vec2(stroke.width.min(rect.width()), rect.height())
                 };
-                for center in [rect.center() - gap, rect.center() + gap] {
-                    painter.rect_filled(
-                        egui::Rect::from_center_size(center, size),
-                        2,
-                        stroke.color,
-                    );
-                }
+                painter.rect_filled(
+                    egui::Rect::from_center_size(rect.center(), size),
+                    2,
+                    stroke.color,
+                );
             }
-            Self::Corner { lines } => {
-                let count = lines.clamp(1, 6);
-                let step = 1.0 / f32::from(count + 1);
-                for index in 1..=count {
-                    let part = f32::from(index) * step;
-                    painter.line_segment(
-                        [
-                            rect.right_bottom() - egui::vec2(rect.width() * part, 0.0),
-                            rect.right_bottom() - egui::vec2(0.0, rect.height() * part),
-                        ],
-                        stroke,
-                    );
+            Self::Corner { radius } => {
+                let radius = f32::from(radius).min(rect.width().min(rect.height()) * 0.5);
+                let mut outline = vec![rect.right_top()];
+                if radius > 0.0 {
+                    let center = rect.right_bottom() - egui::Vec2::splat(radius);
+                    outline.extend((0_u8..=6).map(|step| {
+                        let angle = f32::from(step) * std::f32::consts::FRAC_PI_2 / 6.0;
+                        center + egui::Vec2::angled(angle) * radius
+                    }));
+                } else {
+                    outline.push(rect.right_bottom());
                 }
+                outline.push(rect.left_bottom());
+                painter.add(egui::Shape::convex_polygon(
+                    outline,
+                    stroke.color,
+                    Stroke::NONE,
+                ));
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn resize_grips_use_one_pill_per_axis_and_a_filled_rounded_corner() {
+    let ctx = egui::Context::default();
+    let bounds = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::Vec2::splat(16.0));
+    let ink = egui::Color32::GREEN;
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        for mark in [Grip::Horizontal, Grip::Vertical, Grip::Corner { radius: 4 }] {
+            mark.paint(ui.painter(), bounds, Stroke::new(2.0, ink));
+        }
+    });
+    let pills = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == ink => Some(rect.rect.size()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(pills, [egui::vec2(16.0, 2.0), egui::vec2(2.0, 16.0)]);
+    let corner = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Path(path) if path.fill == ink => Some(path),
+            _ => None,
+        })
+        .unwrap();
+    assert!(corner.closed && corner.points.len() > 3);
+    assert!(corner.points.iter().all(|&point| bounds.contains(point)));
+    assert!(!corner.points.contains(&bounds.right_bottom()));
+    output.drop_without_applying_deltas();
 }
 
 #[cfg(test)]

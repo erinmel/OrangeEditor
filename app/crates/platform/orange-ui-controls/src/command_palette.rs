@@ -15,6 +15,7 @@ pub struct Command<'a, T> {
 pub struct CommandPalette {
     search: CatalogueState,
     focused: bool,
+    return_focus: Option<Id>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,14 @@ pub enum PaletteEvent<T> {
 }
 
 impl CommandPalette {
+    /// Opens with a fresh query and remembers the control to focus on close.
+    pub fn new(return_focus: Option<Id>) -> Self {
+        Self {
+            return_focus,
+            ..Self::default()
+        }
+    }
+
     /// Draws a modal palette. Create fresh state for each opening.
     pub fn show<T: Copy>(
         &mut self,
@@ -38,11 +47,17 @@ impl CommandPalette {
                 self.contents(ui, id, labels, commands)
             })
         });
-        if popup.should_close() {
+        let event = if popup.should_close() {
             Some(PaletteEvent::Dismiss)
         } else {
             popup.inner.map(PaletteEvent::Activate)
+        };
+        if event.is_some()
+            && let Some(return_focus) = self.return_focus.take()
+        {
+            ui.memory_mut(|memory| memory.request_focus(return_focus));
         }
+        event
     }
 
     fn contents<T: Copy>(
@@ -110,4 +125,47 @@ impl CommandPalette {
             })
             .inner
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dismissing_the_palette_returns_focus_to_the_launcher() {
+    let ctx = egui::Context::default();
+    let modal = Id::unique("test-command-palette");
+    let mut palette = CommandPalette::default();
+    let mut launcher = Id::NULL;
+    for events in [
+        vec![],
+        vec![],
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    ] {
+        let dismiss = !events.is_empty();
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let response = ui.button("Launch");
+                if launcher == Id::NULL {
+                    launcher = response.id;
+                    palette = CommandPalette::new(Some(launcher));
+                }
+                let event = palette.show::<()>(ui, modal, ["Commands", "Search", "Empty"], &[]);
+                if dismiss {
+                    assert_eq!(event, Some(PaletteEvent::Dismiss));
+                } else {
+                    assert_eq!(event, None);
+                }
+            },
+        )
+        .drop_without_applying_deltas();
+    }
+    assert!(ctx.memory(|memory| memory.has_focus(launcher)));
 }

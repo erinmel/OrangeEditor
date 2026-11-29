@@ -130,15 +130,16 @@ pub fn toolbar<R>(
 
 /// A toolbar overflow anchor with a caller-owned accessible label.
 pub fn toolbar_overflow(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui)) -> Response {
-    toolbar_overflow_with_sense(ui, label, egui::Sense::click(), show)
+    toolbar_overflow_with_sense(ui, label, egui::Sense::click(), |ui, _| show(ui))
 }
 
 /// Overflow anchor for a toolbar that manages its own tab stop.
+/// The callback receives whether focus should enter the menu from the keyboard.
 pub fn toolbar_overflow_with_sense(
     ui: &mut Ui,
     label: &str,
     sense: egui::Sense,
-    show: impl FnOnce(&mut Ui),
+    show: impl FnOnce(&mut Ui, bool),
 ) -> Response {
     let trigger = crate::icon_button_with_sense(
         ui,
@@ -155,13 +156,20 @@ pub fn toolbar_overflow_with_sense(
     )
     .accessible_name(label)
     .on_hover_text(label);
-    crate::overlay::show(
-        ui,
-        &trigger,
-        trigger.id.with("toolbar-overflow"),
-        None,
-        show,
-    );
+    let id = trigger.id.with("toolbar-overflow");
+    let pending_focus = id.with("pending-focus");
+    if trigger.clicked() {
+        let keyboard = !trigger.clicked_by(egui::PointerButton::Primary);
+        ui.data_mut(|data| data.insert_temp(pending_focus, keyboard));
+    }
+    let popup = crate::overlay::show(ui, &trigger, id, None, |ui| {
+        let enter = !ui.is_sizing_pass()
+            && ui.data_mut(|data| data.remove_temp::<bool>(pending_focus).unwrap_or(false));
+        show(ui, enter);
+    });
+    if popup.is_some() && !crate::overlay::is_open(ui.ctx(), id) {
+        trigger.request_focus();
+    }
     trigger
 }
 
@@ -197,7 +205,10 @@ impl ToolbarFocus {
 
     /// Pass the responses in the same order used to allocate their senses.
     pub fn finish(self, ui: &egui::Ui, commands: &[egui::Response]) {
-        if let Some(clicked) = commands.iter().find(|command| command.clicked()) {
+        if let Some(clicked) = commands
+            .iter()
+            .find(|command| command.clicked_by(egui::PointerButton::Primary))
+        {
             clicked.request_focus();
         }
         let mut visual = commands.to_vec();

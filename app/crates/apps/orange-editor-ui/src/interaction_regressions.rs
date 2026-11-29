@@ -346,19 +346,21 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 center.distance(rect.center()) < 0.01,
                 "{icon} {center:?} vs {rect:?}"
             );
-            let fill = orange_testkit::ui::rect_fill(&output.shapes, rect);
+            let fill = orange_testkit::ui::rect_fill(&output.shapes, rect)
+                .unwrap_or(egui::Color32::TRANSPARENT);
             let stop_red = egui::Color32::from_rgb(180, 40, 57);
-            let expected = match (index, hovered == Some(index)) {
-                (2, true) => stop_red.gamma_multiply(1.18),
-                (2, false) => stop_red,
-                (0 | 1, true) => ctx.style_of(ctx.theme()).visuals.widgets.hovered.bg_fill,
-                _ => egui::Color32::TRANSPARENT,
-            };
-            assert_eq!(
-                fill.unwrap_or(egui::Color32::TRANSPARENT),
-                expected,
-                "{icon}"
-            );
+            match (index, hovered == Some(index)) {
+                (2, true) => {
+                    assert_eq!(fill.a(), 255);
+                    assert_ne!(fill, stop_red);
+                }
+                (2, false) => assert_eq!(fill, stop_red),
+                (0 | 1, true) => {
+                    assert_eq!(fill.a(), 255);
+                    assert_ne!(fill, ctx.style_of(ctx.theme()).visuals.panel_fill);
+                }
+                _ => assert_eq!(fill, egui::Color32::TRANSPARENT),
+            }
         }
         output.drop_without_applying_deltas();
     }

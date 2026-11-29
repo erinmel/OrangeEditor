@@ -39,35 +39,48 @@ impl Spacing {
     }
 
     pub(super) fn paint(self, ui: &egui::Ui, rect: egui::Rect, horizontal_bar: bool) {
-        let center = rect.center();
-        let half = if horizontal_bar {
-            egui::vec2(0.0, 6.0)
+        use orange_ui_controls::navigation::Grip;
+
+        let (along, cross) = if horizontal_bar {
+            (Grip::Horizontal, Grip::Vertical)
         } else {
-            egui::vec2(6.0, 0.0)
+            (Grip::Vertical, Grip::Horizontal)
         };
-        let along = if horizontal_bar {
+        let direction = if horizontal_bar {
             egui::Vec2::X
         } else {
             egui::Vec2::Y
         };
-        let cross = if horizontal_bar {
-            rect.width()
-        } else {
-            rect.height()
-        };
-        let strength = if self == Self::Divider { 0.5 } else { 0.22 };
-        let color = ui.visuals().weak_text_color().gamma_multiply(strength);
-        if self == Self::Divider {
-            ui.painter().line_segment(
-                [center - half, center + half],
-                egui::Stroke::new(1.0, color),
-            );
-        } else if cross >= 5.0 {
-            let length = if self == Self::Flexible { 3.0 } else { 2.0 };
-            ui.painter().line_segment(
-                [center - along * length, center + along * length],
-                egui::Stroke::new(1.0, color),
-            );
+        let painter = ui.painter_at(rect);
+        let center = rect.center();
+        let ink = ui.visuals().weak_text_color();
+        match self {
+            Self::Divider => {
+                let size = egui::Vec2::splat(14.0) - direction * 11.0;
+                cross.paint(
+                    &painter,
+                    egui::Rect::from_center_size(center, size),
+                    egui::Stroke::new(1.5, ink.gamma_multiply(0.58)),
+                );
+            }
+            Self::Fixed => {
+                let size = egui::Vec2::splat(3.0) + direction * 4.0;
+                along.paint(
+                    &painter,
+                    egui::Rect::from_center_size(center, size),
+                    egui::Stroke::new(2.0, ink.gamma_multiply(0.48)),
+                );
+            }
+            Self::Flexible if direction.dot(rect.size()) >= 9.0 => {
+                for offset in [-3.0, 0.0, 3.0] {
+                    painter.circle_filled(
+                        center + direction * offset,
+                        0.9,
+                        ink.gamma_multiply(0.48),
+                    );
+                }
+            }
+            Self::Flexible => {}
         }
     }
 }

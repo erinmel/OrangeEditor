@@ -173,6 +173,7 @@ pub(super) fn card(
     );
     let resize = ui
         .interact(resize_rect, resize_id, egui::Sense::drag())
+        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeNwSe)
         .on_hover_text(t("canvas-comment-resize"));
     let resize_delta = if let Some(delta) = resize.total_drag_delta() {
         ui.ctx()
@@ -306,7 +307,16 @@ pub(super) fn card(
     } else {
         ui.visuals().weak_text_color()
     };
-    orange_ui_controls::navigation::Grip::Corner { lines: 3 }.paint(
+    orange_ui_controls::navigation::Grip::Corner {
+        radius: ui
+            .visuals()
+            .widgets
+            .inactive
+            .corner_radius
+            .se
+            .saturating_sub(5),
+    }
+    .paint(
         grip_painter,
         egui::Rect::from_min_max(
             rect.right_bottom() - egui::Vec2::splat(18.0),

@@ -41,8 +41,10 @@ separators. At narrow widths labelled overflow actions remain executable. Run,
 Check and Save have priority over less frequent commands. In Customize toolbar,
 drag a command or spacing item, or use its Move controls, to reorder it or move
 it between the left, center, and right groups. Toolbar and dock reorder share
-typed drag targets, previews and insertion markers. Fixed and flexible
-spacers have a small muted mark. Flexible command gaps share the available room
+typed drag targets and previews. Customize toolbar shows a capped, tinted insertion
+line for the destination. Fixed spacers use a muted dash, flexible spacers use
+three dots when there is room, and dividers use a short crosswise rule. These
+marks match the toolbar, customization rows and drag previews. Flexible command gaps share the available room
 and are capped at 96 UI points per gap.
 Keyboard shortcuts has its own action and key search, collapsible groups, and
 a destructive confirmation before restoring defaults. The recorder reserves bare
@@ -872,7 +874,10 @@ The command toolbar, tab strips, and browsing trees each contribute one Tab
 stop. Arrow keys move within the group. Tab or Shift+Tab leaves it. Delete
 closes a focused closable tab. When Save and Save As are adjacent in the
 toolbar, the primary button saves and the chevron opens Save As. Down from
-the chevron opens the menu and focuses its first action. The spectrum band
+the chevron opens the menu and focuses its first action. Opening toolbar
+overflow from the keyboard focuses its first enabled command. Escape or
+choosing a command returns focus to the overflow button. The command palette
+returns focus to its launcher when it closes. The spectrum band
 range picker uses two independently focusable handles. Dragging previews
 the bounds and releasing commits the range together.
 
@@ -961,7 +966,7 @@ default fonts across platforms.
 | Form | Use `form_grid` for labels and fields, with shared column and row spacing. Single-line fields center text vertically. |
 | Calendar | Use `calendar_month_styled` for bounded inline month grids and `CalendarDate::show_picker_styled` for popup dates. Hosts can set weekend colors, per-date ink and fill, localized status markers, and unavailable dates. Give adjacent months separate identities and pass the same `CalendarRange` to both. |
 | Table | Use `table_cell_styled` for reserved column widths, alignment and optional tonal fills. Apply stripe colors at the row level. Validate a `ColumnFilterDraft` against the column's kind before replacing the active filter. Key distinct values independently of row order and scope bulk inclusion changes to the visible values. |
-| Window and popup | Use `dialog_window`, `modal`, or `anchored_popup` for shared surface, radius, border and inset. Keep command routing and close rules with the caller. |
+| Window and popup | Use `dialog_window`, `modal`, or `anchored_popup` for shared surface, radius, border and inset. Nest owned popups inside their parent content. Escape dismisses the deepest popup first. A backdrop click dismisses the menu chain before its modal, and releasing a resize drag outside keeps the chain open. Keep explicit command and close actions with the caller. |
 | Keyboard navigation | Use `consume_plain_keys` after deciding which control owns focus. Bindings and conflict rules belong to the editor. |
 | Notice | Use `notice` for an inline warning or error, with text that conveys the state. |
 | List row | Use the shared raised row surface for clickable search results. The palette owns node names, card previews, and the drag payload. |
@@ -1248,7 +1253,9 @@ Browsed folders load on expansion off the UI thread. Cache directory listings
 and failures until refresh or folder replacement. File-name filtering operates
 on expanded folders without recursively scanning the filesystem.
 Resize affordances occupy the edge that moves: bottom for height, right for
-width and the lower-right corner for both axes. Long text scrolls within the
+width and the lower-right corner for both axes. Single-axis grips use one rounded
+bar. Dual-axis grips use a filled triangular mark whose outer corner follows the
+container radius. Long text scrolls within the
 chosen height. A toast may carry supporting text and stay until dismissed.
 The shared lifetime policy accepts 2–120 seconds for timed notices. Persistent
 gallery errors have a dismissal action and schedule no timer repaints.

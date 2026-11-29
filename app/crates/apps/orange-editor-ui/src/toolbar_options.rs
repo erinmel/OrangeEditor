@@ -434,9 +434,20 @@ impl Editor {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.strong(t(label));
-                            ui.menu_button(t("toolbar-add-spacing"), |ui| {
-                                self.toolbar_spacing_menu(ui, group)
-                            });
+                            let add = controls::button(
+                                ui,
+                                Surface::Panel,
+                                controls::Action::Secondary,
+                                true,
+                                egui::Button::new(t("toolbar-add-spacing")),
+                            );
+                            orange_ui_controls::overlay::show(
+                                ui,
+                                &add,
+                                add.id.with("toolbar-spacing"),
+                                None,
+                                |ui| self.toolbar_spacing_menu(ui, group),
+                            );
                         });
                         for &action in &actions {
                             let (label, icon, _, _) = action.details();
@@ -457,16 +468,22 @@ impl Editor {
                                     .show(
                                         ui,
                                         action.spacing().is_none().then_some(&mut visible),
-                                        |ui, rect, ink| icons::paint_command(ui, rect, icon, ink),
+                                        |ui, rect, ink| {
+                                            paint_toolbar_item(ui, rect, ink, action, icon)
+                                        },
                                     )
                                 })
                                 .inner;
                             reorder.source(&row.grip, action);
                             self.toolbar_options.set_visible(action, visible);
-                            egui::Popup::menu(&row.move_button).show(|ui| {
-                                self.toolbar_action_menu_contents(ui, action, group, &actions);
-                            });
-                            self.toolbar_action_menu(&row.label, action, group, &actions);
+                            orange_ui_controls::overlay::show(
+                                ui,
+                                &row.move_button,
+                                row.move_button.id.with("toolbar-move"),
+                                None,
+                                |ui| self.toolbar_action_menu_contents(ui, action, group, &actions),
+                            );
+                            self.toolbar_action_menu(ui, &row.label, action, group, &actions);
                             rows.push((group, action, row.rect));
                         }
                     });
@@ -521,14 +538,18 @@ impl Editor {
 
     fn toolbar_action_menu(
         &mut self,
+        ui: &egui::Ui,
         options: &egui::Response,
         action: Action,
         group: usize,
         actions: &[Action],
     ) {
-        egui::Popup::context_menu(options).show(|ui| {
-            self.toolbar_action_menu_contents(ui, action, group, actions);
-        });
+        orange_ui_controls::overlay::context_menu(
+            ui,
+            options,
+            options.id.with("toolbar-row-context"),
+            |ui| self.toolbar_action_menu_contents(ui, action, group, actions),
+        );
     }
 
     fn toolbar_action_menu_contents(
@@ -629,13 +650,14 @@ impl Editor {
         let target = before
             .map_or(zone.bottom() - 3.0, |(_, rect)| rect.top())
             .clamp(visible.top(), visible.bottom());
-        orange_ui_controls::drag_feedback::Marker::Line.paint(
+        let inset = (zone.width() * 0.25).min(12.0);
+        orange_ui_controls::drag_feedback::Marker::CappedLine.paint(
             ui,
             ui.scope_id().with(("toolbar-drop-marker", group)),
             clip,
             egui::Rect::from_min_max(
-                egui::pos2(zone.left() + 12.0, target),
-                egui::pos2(zone.right() - 12.0, target),
+                egui::pos2(zone.left() + inset, target),
+                egui::pos2(zone.right() - inset, target),
             ),
         );
         if let Some(action) = reorder.release::<Action>(ui, zone) {
@@ -654,7 +676,7 @@ impl Editor {
             pointer,
             self.corners.docks,
             label,
-            |ui, rect, ink| icons::paint_command(ui, rect, icon, ink),
+            |ui, rect, ink| paint_toolbar_item(ui, rect, ink, action, icon),
         );
     }
 
@@ -772,10 +794,18 @@ impl Editor {
                         ui,
                         t("toolbar-more-commands"),
                         focus.sense(true),
-                        |ui| {
+                        |ui, keyboard| {
                             let commands =
                                 self.toolbar_edit_commands(ui, host, open, &overflow, 0.0, None);
-                            orange_ui_controls::layout::move_group_focus(ui, &commands, true);
+                            if keyboard {
+                                if let Some(first) =
+                                    commands.iter().find(|command| command.enabled())
+                                {
+                                    first.request_focus();
+                                }
+                            } else {
+                                orange_ui_controls::layout::move_group_focus(ui, &commands, true);
+                            }
                         },
                     )
                 })
@@ -1180,6 +1210,20 @@ impl Editor {
     }
 }
 
+fn paint_toolbar_item(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    ink: egui::Color32,
+    action: Action,
+    icon: char,
+) {
+    if let Some(spacing) = action.spacing() {
+        spacing.paint(ui, rect, true);
+    } else {
+        icons::paint_command(ui, rect, icon, ink);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1194,6 +1238,7 @@ mod tests {
         icons::install(&ctx);
         let before = editor.toolbar_options.preferences();
         let snap = editor.canvas.snap;
+        let overflow_id = std::cell::Cell::new(egui::Id::NULL);
         let mut frame = |events| {
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -1209,6 +1254,7 @@ mod tests {
                     ui.horizontal(|ui| {
                         let (focus, commands) =
                             editor.toolbar_groups(ui, &mut host, true, (54.0, 0));
+                        overflow_id.set(commands.last().unwrap().id);
                         focus.finish(ui, &commands);
                     });
                 },
@@ -1235,6 +1281,26 @@ mod tests {
         click(command, egui::PointerButton::Primary, |events| {
             frame(events);
         });
+        assert!(text_center(&frame(vec![]), Action::Snap.title()).is_none());
+        let trigger = overflow_id.get();
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ctx.memory_mut(|memory| memory.request_focus(trigger));
+        frame(vec![key(egui::Key::Enter)]);
+        let shapes = frame(vec![]);
+        assert!(text_center(&shapes, Action::Snap.title()).is_some());
+        let focused = ctx.memory(|memory| memory.focused());
+        assert!(
+            focused.is_some_and(|id| id != trigger),
+            "{focused:?}, trigger {trigger:?}"
+        );
+        frame(vec![key(egui::Key::Escape)]);
+        assert!(ctx.memory(|memory| memory.has_focus(trigger)));
         assert!(text_center(&frame(vec![]), Action::Snap.title()).is_none());
         assert_ne!(editor.canvas.snap, snap);
         assert_eq!(editor.toolbar_options.preferences(), before);
@@ -1297,9 +1363,19 @@ mod tests {
     }
 
     #[test]
-    fn dragging_a_command_grip_moves_it_into_the_center_group() {
+    fn dragging_commands_and_spacing_uses_the_same_preview_and_drop_target() {
+        for action in [Action::New, Action::Fixed, Action::Spacer, Action::Divider] {
+            assert_toolbar_item_drags_to_center(action);
+        }
+    }
+
+    fn assert_toolbar_item_drags_to_center(action: Action) {
         let mut editor = Editor::new();
         editor.file_dialogs = true;
+        if action.spacing().is_some() {
+            editor.toolbar_options.place(action, 0, Some(Action::New));
+            editor.toolbar_options.set_visible(action, true);
+        }
         let ctx = egui::Context::default();
         icons::install(&ctx);
         let frame = |editor: &mut Editor, events| {
@@ -1362,17 +1438,28 @@ mod tests {
                     .iter()
                     .filter(|shape| {
                         matches!(&shape.shape,
-                            egui::Shape::Text(text) if text.galley.text() == t("new-graph")
+                            egui::Shape::Text(text) if text.galley.text() == action.title()
                         )
                     })
                     .count()
                     >= 2;
                 saw_drop_marker = shapes.iter().any(|shape| {
-                    matches!(
-                        &shape.shape,
-                        egui::Shape::LineSegment { points: [a,b], stroke }
-                            if b.x-a.x > 200.0 && a.y == b.y && stroke.width == 1.0
-                    )
+                    let egui::Shape::LineSegment {
+                        points: [a, b],
+                        stroke,
+                    } = &shape.shape
+                    else {
+                        return false;
+                    };
+                    b.x - a.x > 200.0
+                        && a.y == b.y
+                        && stroke.width == 2.0
+                        && [a, b].into_iter().all(|end| {
+                            shapes.iter().any(|shape| {
+                                matches!(&shape.shape, egui::Shape::Circle(cap)
+                                if cap.center == *end && cap.fill == stroke.color)
+                            })
+                        })
                 });
             }
         }
@@ -1381,7 +1468,10 @@ mod tests {
             saw_drop_marker,
             "the insertion marker follows the target row"
         );
-        assert_eq!(editor.toolbar_options.group(Action::New), 1);
+        assert_eq!(editor.toolbar_options.group(action), 1);
+        let mut restored = Editor::new();
+        restored.restore_preferences(&editor.preferences());
+        assert_eq!(restored.toolbar_options.group(action), 1);
     }
 
     #[test]
