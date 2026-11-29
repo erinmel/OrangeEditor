@@ -181,10 +181,29 @@ pub struct ToolbarFocus {
     next: usize,
 }
 
+fn focused_bar_item(ui: &Ui) -> egui::Id {
+    egui::Id::unique(("orange-focused-bar-item", ui.ctx().viewport_id()))
+}
+
 impl ToolbarFocus {
     /// The number of enabled responses to register in this frame.
     pub fn new(ui: &Ui, id: egui::Id, count: usize) -> Self {
-        let entry = ui.data(|data| data.get_temp::<usize>(id)).unwrap_or(0);
+        Self::with_items(ui, id, count, &[])
+    }
+
+    /// Uses stable item IDs when a rail's items may be hidden or rearranged.
+    pub fn for_items(ui: &Ui, id: egui::Id, items: &[egui::Id]) -> Self {
+        Self::with_items(ui, id, items.len(), items)
+    }
+
+    fn with_items(ui: &Ui, id: egui::Id, count: usize, items: &[egui::Id]) -> Self {
+        let previous = ui.data(|data| data.get_temp::<(usize, egui::Id)>(id));
+        let entry = previous.map_or(0, |(index, focused)| {
+            items
+                .iter()
+                .position(|&item| item == focused)
+                .unwrap_or(index)
+        });
         Self {
             id,
             entry: entry.min(count.saturating_sub(1)),
@@ -194,34 +213,74 @@ impl ToolbarFocus {
 
     /// Call exactly once for each toolbar control, in draw order.
     pub fn sense(&mut self, enabled: bool) -> egui::Sense {
+        self.sense_for(enabled, egui::Sense::click())
+    }
+
+    /// Preserves pointer behavior while exposing just one item to Tab.
+    pub fn sense_for(&mut self, enabled: bool, sense: egui::Sense) -> egui::Sense {
         let entry = enabled && self.next == self.entry;
         self.next += usize::from(enabled);
         if entry {
-            egui::Sense::click()
+            sense | egui::Sense::FOCUSABLE
         } else {
-            egui::Sense::CLICK
+            sense.difference(egui::Sense::FOCUSABLE)
         }
+    }
+
+    /// Whether the focused widget was registered as a bar command last frame.
+    pub fn has_focus(ui: &Ui) -> bool {
+        let focused = ui.memory(|memory| memory.focused());
+        let frame = ui.ctx().cumulative_frame_nr();
+        let key = focused_bar_item(ui);
+        ui.data(|data| data.get_temp::<(u64, egui::Id)>(key))
+            .is_some_and(|(seen, id)| focused == Some(id) && seen.saturating_add(1) >= frame)
     }
 
     /// Pass the responses in the same order used to allocate their senses.
     pub fn finish(self, ui: &egui::Ui, commands: &[egui::Response]) {
+        self.finish_on_axis(ui, commands, false);
+    }
+
+    /// Uses Up/Down navigation for a vertical rail, regardless of draw direction.
+    pub fn finish_vertical(self, ui: &egui::Ui, commands: &[egui::Response]) {
+        self.finish_on_axis(ui, commands, true);
+    }
+
+    fn finish_on_axis(self, ui: &egui::Ui, commands: &[egui::Response], vertical: bool) {
         if let Some(clicked) = commands
             .iter()
             .find(|command| command.clicked_by(egui::PointerButton::Primary))
         {
             clicked.request_focus();
         }
+        let Some(focused) = commands
+            .iter()
+            .find(|command| command.enabled() && command.has_focus())
+        else {
+            return;
+        };
         let mut visual = commands.to_vec();
-        visual.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
-        let moved = move_group_focus(ui, &visual, false).and_then(|index| visual.get(index));
-        let focused = moved.or_else(|| commands.iter().find(|command| command.has_focus()));
-        if let Some(focused) = focused
-            && let Some(index) = commands
-                .iter()
-                .filter(|command| command.enabled())
-                .position(|command| command.id == focused.id)
+        let coordinate = |response: &Response| {
+            if vertical {
+                response.rect.top()
+            } else {
+                response.rect.left()
+            }
+        };
+        visual.sort_by(|a, b| coordinate(a).total_cmp(&coordinate(b)));
+        let moved = move_group_focus(ui, &visual, vertical).and_then(|index| visual.get(index));
+        let focused = moved.unwrap_or(focused);
+        if let Some(index) = commands
+            .iter()
+            .filter(|command| command.enabled())
+            .position(|command| command.id == focused.id)
         {
-            ui.data_mut(|data| data.insert_temp(self.id, index));
+            let frame = ui.ctx().cumulative_frame_nr();
+            let key = focused_bar_item(ui);
+            ui.data_mut(|data| {
+                data.insert_temp(self.id, (index, focused.id));
+                data.insert_temp(key, (frame, focused.id));
+            });
             if index != self.entry {
                 ui.ctx().request_repaint();
             }

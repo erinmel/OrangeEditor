@@ -8,7 +8,8 @@ pub struct Command<'a, T> {
     pub id: T,
     pub label: &'a str,
     pub shortcut: &'a str,
-    pub enabled: bool,
+    /// Localized explanation when the action is unavailable.
+    pub disabled_reason: Option<&'a str>,
 }
 
 #[derive(Debug, Default)]
@@ -33,6 +34,25 @@ impl CommandPalette {
         }
     }
 
+    /// Call from the host after drawing the workspace when the palette is closed.
+    /// The modal's previous layer still blocks its launcher during dismissal.
+    pub fn restore_focus(ui: &Ui, id: Id) {
+        let target = ui
+            .data_mut(|data| data.remove_temp::<Option<Id>>(id.with("return-focus")))
+            .flatten();
+        if let Some(target) = target {
+            let focused = ui.memory(|memory| memory.focused());
+            if focused.is_none_or(|focused| {
+                ui.ctx()
+                    .read_response(focused)
+                    .is_none_or(|response| response.layer_id.id == id)
+            }) {
+                ui.memory_mut(|memory| memory.request_focus(target));
+                ui.request_repaint();
+            }
+        }
+    }
+
     /// Draws a modal palette. Create fresh state for each opening.
     pub fn show<T: Copy>(
         &mut self,
@@ -52,10 +72,11 @@ impl CommandPalette {
         } else {
             popup.inner.map(PaletteEvent::Activate)
         };
-        if event.is_some()
-            && let Some(return_focus) = self.return_focus.take()
-        {
-            ui.memory_mut(|memory| memory.request_focus(return_focus));
+        if event.is_some() {
+            if let Some(return_focus) = self.return_focus.take() {
+                ui.data_mut(|data| data.insert_temp(id.with("return-focus"), Some(return_focus)));
+            }
+            ui.request_repaint();
         }
         event
     }
@@ -84,7 +105,6 @@ impl CommandPalette {
         .accessible_name(hint);
         let mut results: Vec<_> = commands
             .iter()
-            .filter(|entry| entry.enabled)
             .filter_map(|entry| {
                 let label = search_rank(self.search.query(), entry.label);
                 let shortcut = search_rank(self.search.query(), entry.shortcut);
@@ -93,7 +113,7 @@ impl CommandPalette {
                     .map(|rank| (rank, entry))
             })
             .collect();
-        results.sort_by_key(|&(rank, _)| rank);
+        results.sort_by_key(|&(rank, entry)| (rank, entry.disabled_reason.is_some()));
         let navigation = self
             .search
             .update_navigation(input, &field, results.len(), true);
@@ -109,15 +129,24 @@ impl CommandPalette {
                         ui,
                         Surface::Dialog,
                         Action::Toggle(navigation.is_current(index)),
-                        true,
+                        entry.disabled_reason.is_none(),
                         egui::Button::new((entry.label, egui::Atom::grow(), entry.shortcut))
                             .truncate()
                             .min_size(egui::vec2(ui.available_width(), 0.0)),
                     );
+                    if let Some(reason) = entry.disabled_reason {
+                        if navigation.is_current(index) || self.search.is_searching() {
+                            ui.weak(reason);
+                        }
+                        ui.ctx()
+                            .accesskit_node_builder(row.id, |node| node.set_description(reason));
+                    }
                     if navigation.reveal(index) {
                         row.scroll_to_me(None);
                     }
-                    if row.clicked() || navigation.activate(index) {
+                    if entry.disabled_reason.is_none()
+                        && (row.clicked() || navigation.activate(index))
+                    {
                         chosen = Some(entry.id);
                     }
                 }
@@ -167,5 +196,56 @@ fn dismissing_the_palette_returns_focus_to_the_launcher() {
         )
         .drop_without_applying_deltas();
     }
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = ui.button("Launch");
+        CommandPalette::restore_focus(ui, modal);
+    })
+    .drop_without_applying_deltas();
     assert!(ctx.memory(|memory| memory.has_focus(launcher)));
+}
+
+#[cfg(test)]
+#[test]
+fn searching_finds_disabled_commands_without_activating_them() {
+    let ctx = egui::Context::default();
+    let id = Id::unique("test-disabled-command");
+    let mut palette = CommandPalette::default();
+    *palette.search.query_mut() = "check".into();
+    let command = Command {
+        id: 1,
+        label: "Check Graph",
+        shortcut: "F6",
+        disabled_reason: Some("Open a graph first."),
+    };
+    for key in [None, None, Some(egui::Key::Enter)] {
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                assert_eq!(
+                    palette.show(ui, id, ["Commands", "Search", "Empty"], &[command]),
+                    None
+                );
+            },
+        );
+        if key.is_some() {
+            assert!(orange_testkit::ui::text_center(&output.shapes, "Check Graph").is_some());
+            assert!(
+                orange_testkit::ui::text_center(&output.shapes, "Open a graph first.").is_some()
+            );
+        }
+        output.drop_without_applying_deltas();
+    }
 }

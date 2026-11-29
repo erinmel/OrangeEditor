@@ -1,6 +1,18 @@
 //! Shared feedback for reordering controls.
 use egui::{Color32, Id, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, vec2};
 
+/// Resolves the first visible destination under the pointer. Order overlapping
+/// targets with the most specific first, such as a rail before its panel.
+pub fn target_at<T>(
+    ui: &Ui,
+    pointer: Pos2,
+    targets: impl IntoIterator<Item = (T, Rect)>,
+) -> Option<(T, Rect)> {
+    targets.into_iter().find(|(_, rect)| {
+        rect.intersect(ui.clip_rect()).contains(pointer) && ui.rect_contains_pointer(*rect)
+    })
+}
+
 /// Insertion marker styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Marker {
@@ -142,10 +154,7 @@ impl Reorder {
         target: Rect,
     ) -> Option<std::sync::Arc<T>> {
         let (_, pointer) = self.hover::<T>(ui)?;
-        if !target.intersect(ui.clip_rect()).contains(pointer) || !ui.rect_contains_pointer(target)
-        {
-            return None;
-        }
+        target_at(ui, pointer, [((), target)])?;
         if !ui.input(|input| input.pointer.primary_released()) {
             return None;
         }

@@ -133,7 +133,29 @@ pub fn context_menu_with_width<R>(
     width: Option<f32>,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<InnerResponse<R>> {
-    let keyboard_activate = anchor.clicked() && !anchor.clicked_by(egui::PointerButton::Primary);
+    show_context_menu(ui, anchor, id, width, true, contents)
+}
+
+/// Context menu for controls whose Enter/Space performs a separate primary action.
+pub fn secondary_context_menu<R>(
+    ui: &Ui,
+    anchor: &Response,
+    id: Id,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<InnerResponse<R>> {
+    show_context_menu(ui, anchor, id, None, false, contents)
+}
+
+fn show_context_menu<R>(
+    ui: &Ui,
+    anchor: &Response,
+    id: Id,
+    width: Option<f32>,
+    activate: bool,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<InnerResponse<R>> {
+    let keyboard_activate =
+        activate && anchor.clicked() && !anchor.clicked_by(egui::PointerButton::Primary);
     let keyboard = keyboard_activate
         || (anchor.has_focus()
             && ui.input_mut(|input| {

@@ -36,6 +36,7 @@ pub mod service_status;
 pub mod settings;
 pub mod table_filter;
 pub mod tabs;
+pub mod toolbar;
 pub mod tree;
 pub use tree::TreeStyle;
 pub mod theme;
@@ -2257,6 +2258,9 @@ mod tests {
             assert_eq!(text.is_empty(), !pressed);
             output.drop_without_applying_deltas();
         }
+        let (_, output, text) = frame(vec![egui::Event::Text("Timer".to_owned())]);
+        assert_eq!(text, "Timer");
+        output.drop_without_applying_deltas();
     }
 
     #[test]

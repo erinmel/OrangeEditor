@@ -1,4 +1,5 @@
 //! Dock rails and tool panels around a host-owned central workspace.
+use crate::toolbar::Edge;
 use egui::{Id, Rect, Ui};
 
 /// Area being drawn by the host. Rails are ordered top left, top right, bottom left, bottom right.
@@ -32,12 +33,11 @@ pub fn show<T: Copy>(
     let mut rails = [egui::Rect::NOTHING; 4];
     for side in 0..2 {
         let rail = if side == 0 {
-            egui::Panel::left(id.with("left-tabs"))
+            Edge::Left.panel(id.with("left-tabs"))
         } else {
-            egui::Panel::right(id.with("right-tabs"))
+            Edge::Right.panel(id.with("right-tabs"))
         };
         rail.resizable(false)
-            .show_separator_line(false)
             .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
             .exact_size(rail_width)
             .show(ui, |ui| {
@@ -72,9 +72,9 @@ pub fn show<T: Copy>(
     let bottom = [active[2], active[3]];
     if bottom.iter().any(Option::is_some) {
         let max = (ui.available_height() * 0.55).max(70.0);
-        let panel = egui::Panel::bottom(id.with("bottom-content"))
+        let panel = Edge::Bottom
+            .panel(id.with("bottom-content"))
             .resizable(false)
-            .show_separator_line(false)
             .frame(
                 egui::Frame::NONE
                     .fill(ui.visuals().panel_fill)
@@ -119,13 +119,12 @@ pub fn show<T: Copy>(
     for (area, target) in targets.iter_mut().enumerate().take(2) {
         if let Some(tool) = active[area] {
             let content = if area == 0 {
-                egui::Panel::left(id.with("left-content"))
+                Edge::Left.panel(id.with("left-content"))
             } else {
-                egui::Panel::right(id.with("right-content"))
+                Edge::Right.panel(id.with("right-content"))
             };
             let panel = content
                 .resizable(false)
-                .show_separator_line(false)
                 .frame(
                     egui::Frame::NONE
                         .fill(ui.visuals().panel_fill)

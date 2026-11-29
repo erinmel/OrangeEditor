@@ -1,0 +1,272 @@
+//! Edge placement, spacing and positioning for host-owned toolbars and dock rails.
+use egui::{AsIdSalt, Panel};
+
+pub use crate::drag_feedback::{Marker, Reorder, edge_scroll, insertion, preview, target_at};
+pub use crate::layout::{ToolbarFocus, fit_toolbar, toolbar_overflow, toolbar_overflow_with_sense};
+
+/// The workspace edge occupied by a bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Edge {
+    /// Builds an edge panel. The host sets its frame, extent and resize policy.
+    pub fn panel(self, id: impl AsIdSalt) -> Panel {
+        match self {
+            Self::Top => Panel::top(id),
+            Self::Bottom => Panel::bottom(id),
+            Self::Left => Panel::left(id),
+            Self::Right => Panel::right(id),
+        }
+        .show_separator_line(false)
+    }
+
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+}
+
+/// Draws an icon rail button with an optional visible label and a separate focus ring.
+/// The host sets the accessible name and handles activation or drag events.
+pub fn rail_button(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    active: bool,
+    label: Option<&str>,
+    sense: egui::Sense,
+    paint_icon: impl FnOnce(&egui::Ui, egui::Rect, egui::Color32),
+) -> egui::Response {
+    use egui::{Align2, Rect, StrokeKind, TextStyle, Vec2, pos2, vec2};
+
+    let width = label.map_or(26.0, |_| (ui.available_width() - 4.0).max(26.0));
+    let (_, rect) = ui.allocate_space(vec2(width, 26.0));
+    let response = ui.interact(rect, id, sense);
+    let visuals = ui.visuals();
+    let ink = if active {
+        visuals.strong_text_color()
+    } else {
+        visuals.text_color()
+    };
+    let base = if active {
+        visuals.selection.bg_fill
+    } else {
+        visuals.panel_fill
+    };
+    let (fill, border) = crate::interaction_face(ui, &response, base, ink);
+    let radius = visuals.widgets.inactive.corner_radius;
+    ui.painter()
+        .rect(rect, radius, fill, border, StrokeKind::Inside);
+    if crate::visible_focus(ui, &response) {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            radius,
+            crate::focus_against(crate::UiTokens::resolve(ui.ctx()).theme.focus_ring, fill),
+            StrokeKind::Inside,
+        );
+    }
+    paint_icon(
+        ui,
+        Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), Vec2::splat(18.0)),
+        ink,
+    );
+    if let Some(label) = label {
+        ui.painter_at(rect).text(
+            pos2(rect.left() + 27.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            TextStyle::Small.resolve(ui.style()),
+            ink,
+        );
+    }
+    response
+}
+
+/// Spacing items used by command bars and dock rails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spacing {
+    Fixed,
+    Flexible,
+    Divider,
+}
+
+impl Spacing {
+    pub const ALL: [Self; 3] = [Self::Fixed, Self::Flexible, Self::Divider];
+
+    pub fn extent(self, flexible: f32) -> f32 {
+        match self {
+            Self::Fixed => 16.0,
+            Self::Flexible => flexible,
+            Self::Divider => 12.0,
+        }
+    }
+
+    pub fn paint(self, ui: &egui::Ui, rect: egui::Rect, edge: Edge) {
+        use crate::navigation::Grip;
+
+        let (along, cross) = if edge.is_horizontal() {
+            (Grip::Horizontal, Grip::Vertical)
+        } else {
+            (Grip::Vertical, Grip::Horizontal)
+        };
+        let direction = if edge.is_horizontal() {
+            egui::Vec2::X
+        } else {
+            egui::Vec2::Y
+        };
+        let painter = ui.painter_at(rect);
+        let center = rect.center();
+        let ink = ui.visuals().weak_text_color();
+        match self {
+            Self::Divider => {
+                let size = egui::Vec2::splat(14.0) - direction * 11.0;
+                cross.paint(
+                    &painter,
+                    egui::Rect::from_center_size(center, size),
+                    egui::Stroke::new(1.5, ink.gamma_multiply(0.58)),
+                );
+            }
+            Self::Fixed => {
+                let size = egui::Vec2::splat(3.0) + direction * 4.0;
+                along.paint(
+                    &painter,
+                    egui::Rect::from_center_size(center, size),
+                    egui::Stroke::new(2.0, ink.gamma_multiply(0.48)),
+                );
+            }
+            Self::Flexible if direction.dot(rect.size()) >= 9.0 => {
+                for offset in [-3.0, 0.0, 3.0] {
+                    painter.circle_filled(
+                        center + direction * offset,
+                        0.9,
+                        ink.gamma_multiply(0.48),
+                    );
+                }
+            }
+            Self::Flexible => {}
+        }
+    }
+}
+
+/// Positions leading, centered and trailing groups along the bar's length.
+/// The host measures fixed content and removes overflow before fitting the groups.
+#[derive(Clone, Copy, Debug)]
+pub struct GroupPositions {
+    pub starts: [f32; 3],
+    pub extents: [f32; 3],
+    pub flexible_extent: f32,
+}
+
+impl GroupPositions {
+    pub fn fit(available: f32, fixed: [f32; 3], flexible: [f32; 3], spacer_limit: f32) -> Self {
+        let flexible_extent = ((available - fixed.iter().sum::<f32>()).max(0.0)
+            / flexible.iter().sum::<f32>().max(1.0))
+        .min(spacer_limit);
+        let extents = std::array::from_fn(|index| fixed[index] + flexible_extent * flexible[index]);
+        let [left, middle, right] = extents;
+        let trailing = (available - right).max(left + middle);
+        let centered = ((available - middle) / 2.0).clamp(left, (trailing - middle).max(left));
+        Self {
+            starts: [0.0, centered, trailing],
+            extents,
+            flexible_extent,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct OverflowFocus {
+    visible: Vec<egui::Id>,
+    trigger: Option<egui::Id>,
+    displaced: Option<egui::Id>,
+}
+
+/// Transfers focus to overflow when resize hides a command, and restores it
+/// when the command fits again or the trigger disappears. Call after laying out both surfaces.
+pub fn retain_overflow_focus(
+    ui: &egui::Ui,
+    id: egui::Id,
+    visible: &[egui::Response],
+    trigger: Option<&egui::Response>,
+) {
+    let mut state = ui
+        .data_mut(|data| data.remove_temp::<OverflowFocus>(id))
+        .unwrap_or_default();
+    let focused = ui.memory(|memory| memory.focused());
+    let visible_id = |id| visible.iter().find(|item| item.id == id && item.enabled());
+    let on_trigger = state.trigger.is_some() && state.trigger == focused;
+    if let Some(restored) = state.displaced.filter(|_| on_trigger).and_then(visible_id) {
+        restored.request_focus();
+        state.displaced = None;
+    } else if let Some(trigger) = trigger {
+        if let Some(focused) = focused
+            && state.visible.contains(&focused)
+            && visible_id(focused).is_none()
+        {
+            state.displaced = Some(focused);
+            trigger.request_focus();
+        } else if on_trigger && focused != Some(trigger.id) {
+            trigger.request_focus();
+        }
+    } else {
+        if on_trigger {
+            let next = visible
+                .iter()
+                .find(|item| item.enabled() && !state.visible.contains(&item.id))
+                .or_else(|| visible.iter().find(|item| item.enabled()));
+            if let Some(next) = next {
+                next.request_focus();
+            }
+        }
+        state.displaced = None;
+    }
+    state.visible.clear();
+    state.visible.extend(visible.iter().map(|item| item.id));
+    state.trigger = trigger.map(|item| item.id);
+    ui.data_mut(|data| data.insert_temp(id, state));
+}
+
+#[cfg(test)]
+#[test]
+fn groups_share_flexible_space_and_keep_visual_order() {
+    let wide = GroupPositions::fit(300.0, [30.0, 50.0, 25.0], [1.0, 0.0, 1.0], 60.0);
+    assert_eq!(wide.flexible_extent, 60.0);
+    assert_eq!(wide.extents, [90.0, 50.0, 85.0]);
+    assert_eq!(wide.starts, [0.0, 125.0, 215.0]);
+    let narrow = GroupPositions::fit(100.0, [30.0, 50.0, 25.0], [1.0, 0.0, 1.0], 60.0);
+    assert_eq!(narrow.flexible_extent, 0.0);
+    assert_eq!(narrow.starts, [0.0, 30.0, 80.0]);
+}
+
+#[cfg(test)]
+#[test]
+fn overflow_returns_focus_to_the_displaced_command_after_resize() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::unique("test-overflow-focus");
+    let command = id.with("command");
+    let overflow = id.with("overflow");
+    for (wide, expected) in [(true, command), (false, overflow), (true, command)] {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let widget = |ui: &mut egui::Ui, id| {
+                let (_, rect) = ui.allocate_space(egui::vec2(32.0, 28.0));
+                ui.interact(rect, id, egui::Sense::click())
+            };
+            let visible = wide.then(|| [widget(ui, command)]);
+            let trigger = (!wide).then(|| widget(ui, overflow));
+            if ctx.memory(|memory| memory.focused()).is_none() {
+                ctx.memory_mut(|memory| memory.request_focus(command));
+            }
+            retain_overflow_focus(
+                ui,
+                id,
+                visible.as_ref().map_or(&[], |items| items.as_slice()),
+                trigger.as_ref(),
+            );
+        })
+        .drop_without_applying_deltas();
+        assert!(ctx.memory(|memory| memory.has_focus(expected)));
+    }
+}
