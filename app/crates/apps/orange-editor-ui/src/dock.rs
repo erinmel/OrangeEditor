@@ -524,9 +524,13 @@ impl Editor {
                 slots.push((item, response.rect));
                 reorder.source(&response, item);
                 response.context_menu(|ui| {
-                    if ui
-                        .button((icons::centered(icons::DELETE), t("bar-remove-spacing")))
-                        .clicked()
+                    if crate::menu::menu_item(
+                        ui,
+                        t("bar-remove-spacing"),
+                        Some(icons::DELETE),
+                        true,
+                    )
+                    .clicked()
                     {
                         self.dock.remove_spacing(item);
                         ui.close();
@@ -577,8 +581,7 @@ impl Editor {
                 &response,
                 response.id.with("context"),
                 |ui| {
-                    if ui
-                        .button((icons::centered(icons::CLOSE), t("dock-hide-icon")))
+                    if crate::menu::menu_item(ui, t("dock-hide-icon"), Some(icons::CLOSE), true)
                         .clicked()
                     {
                         self.dock.hide(tool);
@@ -591,9 +594,7 @@ impl Editor {
                     self.dock_add_spacing_menu(ui, area);
                     ui.add_space(4.0);
                     for (destination, label) in AREA_LABELS.into_iter().enumerate() {
-                        if ui
-                            .add_enabled(destination != area, egui::Button::new(t(label)))
-                            .clicked()
+                        if crate::menu::menu_item(ui, t(label), None, destination != area).clicked()
                         {
                             self.move_dock_tool(tool, destination, None);
                             removed = Some(responses.len());
@@ -637,8 +638,7 @@ impl Editor {
             ui.menu_button(t("dock-add-icon"), |ui| {
                 for tool in Tool::ALL {
                     if self.dock.hidden.contains(&tool)
-                        && ui
-                            .button((icons::centered(tool.icon()), t(tool.key())))
+                        && crate::menu::menu_item(ui, t(tool.key()), Some(tool.icon()), true)
                             .clicked()
                     {
                         self.move_dock_tool(tool, area, None);
@@ -652,15 +652,7 @@ impl Editor {
     fn dock_add_spacing_menu(&mut self, ui: &mut egui::Ui, area: usize) {
         ui.menu_button(t("toolbar-add-spacing"), |ui| {
             for kind in Spacing::ALL {
-                if orange_ui_controls::button(
-                    ui,
-                    orange_ui_controls::Surface::Panel,
-                    orange_ui_controls::Action::Secondary,
-                    true,
-                    egui::Button::new(t(kind.add_key())),
-                )
-                .clicked()
-                {
+                if crate::menu::menu_item(ui, t(kind.add_key()), None, true).clicked() {
                     self.dock.add_spacing(kind, area);
                     ui.close();
                 }

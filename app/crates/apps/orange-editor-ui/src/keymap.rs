@@ -401,6 +401,7 @@ impl crate::Editor {
               "corners":{"docks":self.corners.docks,"windows":self.corners.windows,"menus":self.corners.menus,"controls":self.corners.controls},
               "tree":{"guides":self.tree_style.guides,"arrows":self.tree_style.arrows,"background":self.tree_style.branch_background},
               "appearance":self.preferred_theme.map(egui::ThemePreference::name),
+              "appearance_preset":self.theme_preset.map(orange_ui_controls::theme::ThemePreset::key),
               "high_contrast": self.high_contrast,
               "node_search_previews":self.node_search_previews,
               "recent_comment_colors":self.recent_comment_colors,
@@ -432,6 +433,9 @@ impl crate::Editor {
             Some("system") => Some(egui::ThemePreference::System),
             _ => None,
         };
+        self.theme_preset = value["appearance_preset"].as_str().and_then(|key| {
+            orange_ui_controls::theme::ThemePreset::named().find(|preset| preset.key() == key)
+        });
         let bars = &value["bars"];
         self.toolbar_options.restore(&value["toolbar"], bars);
         self.bars = crate::settings::Bars {
@@ -757,31 +761,16 @@ impl crate::Editor {
             self.begin_shortcut_edit(action, current);
         }
         shortcut.context_menu(|ui| {
-            if orange_ui_controls::button(
-                ui,
-                orange_ui_controls::Surface::Panel,
-                orange_ui_controls::Action::Secondary,
-                true,
-                egui::Button::new(t("shortcut-edit")),
-            )
-            .clicked()
-            {
+            if crate::menu::menu_item(ui, t("shortcut-edit"), None, true).clicked() {
                 self.begin_shortcut_edit(action, current);
                 ui.close();
             }
-            if ui
-                .add_enabled(current.is_some(), egui::Button::new(t("remove-shortcut")))
-                .clicked()
-            {
+            if crate::menu::menu_item(ui, t("remove-shortcut"), None, current.is_some()).clicked() {
                 self.canvas.keys.0.insert(action.to_owned(), None);
                 self.shortcut_edit = None;
                 ui.close();
             }
-            if ui
-                .add_enabled(
-                    current != original(action),
-                    egui::Button::new(t("shortcut-reset")),
-                )
+            if crate::menu::menu_item(ui, t("shortcut-reset"), None, current != original(action))
                 .clicked()
             {
                 if let Some(original) = original(action)

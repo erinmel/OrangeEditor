@@ -2814,7 +2814,7 @@ impl Canvas {
             if focused == Some(response.id.with(node.id)) {
                 painter.rect_stroke(
                     rect,
-                    6.0 * zoom,
+                    card_rounding(zoom),
                     Stroke::new(2.0, colors.selected),
                     StrokeKind::Inside,
                 );
@@ -3618,11 +3618,11 @@ fn title_area(rect: Rect, zoom: f32, marked: bool) -> Rect {
 }
 
 pub(crate) fn node_title_color(visuals: &egui::Visuals) -> Color32 {
-    if visuals.dark_mode {
-        Color32::WHITE
-    } else {
-        visuals.strong_text_color()
-    }
+    visuals.strong_text_color()
+}
+
+pub(crate) fn card_rounding(zoom: f32) -> egui::CornerRadius {
+    (CARD_RADIUS * zoom).into()
 }
 
 /// Where a card's problem marker sits: the right end of its header, inside the padding.
@@ -3743,7 +3743,7 @@ fn draw_node<'a>(
     description: Option<&str>,
     (connection, profile): (Option<&str>, Option<&str>),
 ) -> (bool, bool, Vec<(card::FieldOf<'a>, Rect)>) {
-    let radius = CARD_RADIUS * zoom;
+    let radius = card_rounding(zoom);
     let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HEADER_HEIGHT * zoom));
     painter.rect_filled(rect, radius, colors.card);
     // The header carries the node family's color: a tint, and a line along its foot,
@@ -3753,8 +3753,8 @@ fn draw_node<'a>(
     painter.rect_filled(
         header,
         egui::CornerRadius {
-            nw: radius as u8,
-            ne: radius as u8,
+            nw: radius.nw,
+            ne: radius.ne,
             sw: 0,
             se: 0,
         },
@@ -3772,7 +3772,7 @@ fn draw_node<'a>(
     } else {
         Stroke::new(1.0, colors.outline)
     };
-    painter.rect_stroke(rect, radius, outline, StrokeKind::Outside);
+    painter.rect_stroke(rect, radius, outline, StrokeKind::Inside);
 
     // At overview zoom, the title remains readable while the body simplifies.
     let readable = zoom >= 0.45;
@@ -3785,23 +3785,22 @@ fn draw_node<'a>(
         let title = FontId::proportional((14.0 * zoom).max(9.0));
         let clip = header.shrink2(Vec2::new(pad, 0.0));
         let header_painter = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
+        let ink = orange_ui_controls::theme::ensure_contrast(
+            node_title_color(ui.visuals()),
+            header_color,
+            4.5,
+        );
         let left = clip.left_center();
         crate::icons::paint_centered(
             &header_painter,
             left + Vec2::new((7.0 * zoom).max(4.0), 0.0),
             family_icon(node),
             (15.0 * zoom).max(8.0),
-            colors.text,
+            ink,
         );
         let label = title_area(rect, zoom, marked);
         let (shown, cut) = elide(painter, name, &title, label.width());
-        let _ = header_painter.text(
-            label.left_center(),
-            Align2::LEFT_CENTER,
-            &shown,
-            title,
-            node_title_color(ui.visuals()),
-        );
+        let _ = header_painter.text(label.left_center(), Align2::LEFT_CENTER, &shown, title, ink);
         // A node whose package is missing says which one first.
         let needs = node
             .missing

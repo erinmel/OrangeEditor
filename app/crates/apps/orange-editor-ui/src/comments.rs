@@ -73,18 +73,40 @@ fn icon(key: &str) -> char {
         .unwrap_or(ICONS[0].1)
 }
 
+const NOTE_TONES: [(&str, &str, orange_ui_controls::Tone); 5] = [
+    (
+        "note-info",
+        "canvas-comment-color-info",
+        orange_ui_controls::Tone::Info,
+    ),
+    (
+        "note-success",
+        "canvas-comment-color-success",
+        orange_ui_controls::Tone::Success,
+    ),
+    (
+        "note-warning",
+        "canvas-comment-color-warning",
+        orange_ui_controls::Tone::Warning,
+    ),
+    (
+        "note-important",
+        "canvas-comment-color-important",
+        orange_ui_controls::Tone::Danger,
+    ),
+    (
+        "note-neutral",
+        "canvas-comment-color-neutral",
+        orange_ui_controls::Tone::Neutral,
+    ),
+];
+
 fn note_accent(ui: &egui::Ui, value: &str) -> egui::Color32 {
     if let Some(color) = orange_host::parse_rgba_hex(value) {
         return egui::Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
     }
-    let theme = orange_ui_controls::UiTokens::resolve(ui.ctx()).theme;
-    match value {
-        "note-info" => return theme.info,
-        "note-success" => return theme.tip,
-        "note-warning" => return theme.warning,
-        "note-important" => return theme.danger,
-        "note-neutral" => return theme.text_muted,
-        _ => {}
+    if let Some((_, _, tone)) = NOTE_TONES.iter().find(|(key, _, _)| *key == value) {
+        return tone.ink(orange_ui_controls::UiTokens::resolve(ui.ctx()));
     }
     let index = value
         .strip_prefix("theme-")
@@ -201,17 +223,22 @@ pub(super) fn card(
                 .clamp(CanvasComment::MIN_SIZE[1], CanvasComment::MAX_SIZE[1]),
         ) * zoom,
     );
-    let ink = ui.visuals().text_color();
     let accent = note_accent(ui, &current.color);
     let fill = ui.visuals().panel_fill.lerp_to_gamma(accent, 0.22);
-    painter.rect_filled(rect, ui.visuals().widgets.inactive.corner_radius, fill);
+    let ink = orange_ui_controls::theme::ensure_contrast(ui.visuals().text_color(), fill, 4.5);
+    let accent_ink = orange_ui_controls::theme::ensure_contrast(accent, fill, 4.5);
+    let rounding = crate::canvas::card_rounding(zoom);
+    painter.rect_filled(rect, rounding, fill);
     painter.rect_stroke(
         rect,
-        ui.visuals().widgets.inactive.corner_radius,
+        rounding,
         if selected {
             ui.visuals().selection.stroke
         } else {
-            egui::Stroke::new(1.0, accent.gamma_multiply(0.72))
+            egui::Stroke::new(
+                1.0,
+                orange_ui_controls::theme::ensure_contrast(accent, fill, 3.0),
+            )
         },
         egui::StrokeKind::Inside,
     );
@@ -223,7 +250,7 @@ pub(super) fn card(
         inset.min + egui::vec2(7.0, 9.0) * zoom,
         icon(&current.icon),
         15.0 * zoom,
-        accent,
+        accent_ink,
     );
     let title = current
         .title
@@ -235,7 +262,7 @@ pub(super) fn card(
         egui::Align2::LEFT_TOP,
         title,
         egui::FontId::proportional(14.0 * zoom),
-        accent,
+        accent_ink,
     );
     let body_rect = egui::Rect::from_min_max(
         inset.min + egui::vec2(0.0, 23.0 * zoom),
@@ -245,12 +272,14 @@ pub(super) fn card(
         response.surrender_focus();
         Action::Select(current.id.clone())
     });
+    let mut menu_anchor = response.clone();
     if let Some(editing) = editing_comment {
         let field = ui.put(
             body_rect,
             egui::TextEdit::multiline(&mut editing.text)
                 .id(id.with("text"))
                 .font(egui::FontId::proportional(13.0 * zoom))
+                .text_color(ink)
                 .desired_width(body_rect.width())
                 .desired_rows(3)
                 .char_limit(4096)
@@ -300,6 +329,7 @@ pub(super) fn card(
             body.surrender_focus();
             result = Some(Action::Select(current.id.clone()));
         }
+        menu_anchor |= body;
     }
 
     let grip_ink = if resize.hovered() || resize.dragged() {
@@ -308,13 +338,7 @@ pub(super) fn card(
         ui.visuals().weak_text_color()
     };
     orange_ui_controls::navigation::Grip::Corner {
-        radius: ui
-            .visuals()
-            .widgets
-            .inactive
-            .corner_radius
-            .se
-            .saturating_sub(5),
+        radius: rounding.se.saturating_sub(5),
     }
     .paint(
         grip_painter,
@@ -341,159 +365,102 @@ pub(super) fn card(
         result = Some(Action::Move(moved));
     }
     let menu_id = response.id.with("comment-menu");
-    overlay::context_menu(ui, &response, menu_id, |ui| {
-        let name_id = ui.scope_id().with(("comment-name", current.id.as_str()));
-        let mut name = ui
-            .data(|data| data.get_temp::<String>(name_id))
-            .unwrap_or_else(|| current.title.clone().unwrap_or_default());
-        ui.horizontal(|ui| {
-            ui.label(t("canvas-comment-name"));
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut name)
-                    .hint_text(t("canvas-comment-name"))
-                    .desired_width(160.0),
-            );
-            ui.data_mut(|data| data.insert_temp(name_id, name.clone()));
-            if field.lost_focus() && name.trim() != current.title.as_deref().unwrap_or_default() {
-                let name = name.trim();
-                result = Some(Action::Rename(
-                    current.id.clone(),
-                    (!name.is_empty()).then(|| name.to_owned()),
-                ));
-                ui.data_mut(|data| data.remove::<String>(name_id));
-                ui.close();
-            }
-        });
-        ui.separator();
-        if ui
-            .button((icons::centered(icons::EDIT), t("canvas-comment-edit")))
-            .clicked()
-        {
+    overlay::context_menu(ui, &menu_anchor, menu_id, |ui| {
+        ui.set_width(ui.available_width().min(240.0));
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if comment_command(ui, icons::EDIT, t("canvas-comment-edit")).clicked() {
             result = Some(Action::Edit(current.clone()));
             ui.close();
         }
-        if ui
-            .button((icons::centered(icons::COPY), t("canvas-comment-copy-text")))
-            .clicked()
-        {
+        if let Some(rename) = comment_rename(ui, &current) {
+            result = Some(rename);
+        }
+        if comment_command(ui, icons::COPY, t("canvas-comment-copy-text")).clicked() {
             ui.ctx().copy_text(current.text.clone());
             ui.close();
         }
-        if ui
-            .button((icons::centered(icons::DUPLICATE), t("duplicate")))
-            .clicked()
-        {
+        if comment_command(ui, icons::DUPLICATE, t("duplicate")).clicked() {
             result = Some(Action::Duplicate(current.clone()));
             ui.close();
         }
-        comment_submenu(ui, t("canvas-comment-properties"), |ui| {
-            comment_submenu(ui, t("canvas-comment-icon"), |ui| {
-                egui::Grid::new("comment-icons")
-                    .num_columns(6)
-                    .show(ui, |ui| {
-                        for (index, (key, glyph, label)) in ICONS.into_iter().enumerate() {
-                            let button = ui
-                                .add(
-                                    egui::Button::new(icons::centered(glyph))
-                                        .selected(current.icon == key)
-                                        .min_size(egui::vec2(28.0, 28.0)),
-                                )
-                                .accessible_name(t(label))
-                                .on_hover_text(t(label));
-                            if button.clicked() {
-                                result = Some(Action::SetIcon(current.id.clone(), key.to_owned()));
-                                ui.close();
-                            }
-                            if index % 6 == 5 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-            });
-            comment_submenu(ui, t("canvas-comment-color"), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (key, label) in [
-                        ("note-info", "canvas-comment-color-info"),
-                        ("note-success", "canvas-comment-color-success"),
-                        ("note-warning", "canvas-comment-color-warning"),
-                        ("note-important", "canvas-comment-color-important"),
-                        ("note-neutral", "canvas-comment-color-neutral"),
-                    ] {
-                        let color = note_accent(ui, key);
-                        let chip = egui::RichText::new(t(label)).color(color);
-                        if ui
-                            .add(egui::Button::new(chip).selected(current.color == key))
-                            .clicked()
-                        {
-                            result = Some(Action::SetColor(current.id.clone(), key.into()));
-                            ui.close();
-                        }
+        comment_submenu(ui, t("canvas-comment-icon"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (key, glyph, label) in ICONS {
+                    let button = ui
+                        .add(
+                            egui::Button::new(icons::centered(glyph))
+                                .selected(current.icon == key)
+                                .min_size(egui::vec2(28.0, 28.0)),
+                        )
+                        .accessible_name(t(label))
+                        .on_hover_text(t(label));
+                    if button.clicked() {
+                        result = Some(Action::SetIcon(current.id.clone(), key.to_owned()));
+                        ui.close();
                     }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for (index, color) in theme_palette(ui).into_iter().enumerate() {
-                        let key = format!("theme-{index}");
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::Vec2::splat(25.0), egui::Sense::click());
-                        ui.painter().circle_filled(rect.center(), 8.0, color);
-                        if current.color == key || response.hovered() || response.has_focus() {
-                            ui.painter().circle_stroke(
-                                rect.center(),
-                                10.0,
-                                egui::Stroke::new(1.0, ui.visuals().text_color()),
-                            );
-                        }
-                        if response.clicked() {
-                            result = Some(Action::SetColor(current.id.clone(), key));
-                            ui.close();
-                        }
-                    }
-                });
-                if !recent_colors.is_empty() {
-                    ui.separator();
-                    ui.label(t("canvas-comment-recent-colors"));
-                    ui.horizontal_wrapped(|ui| {
-                        for color in recent_colors {
-                            if let Some([r, g, b, a]) = parse_color(color) {
-                                let fill = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
-                                let (rect, response) = ui.allocate_exact_size(
-                                    egui::Vec2::splat(25.0),
-                                    egui::Sense::click(),
-                                );
-                                ui.painter().circle_filled(rect.center(), 8.0, fill);
-                                if response.clicked() {
-                                    result =
-                                        Some(Action::SetColor(current.id.clone(), color.clone()));
-                                    ui.close();
-                                }
-                            }
-                        }
-                    });
                 }
-                comment_submenu(ui, t("canvas-comment-custom-color"), |ui| {
-                    let id = ui
-                        .scope_id()
-                        .with(("comment-color-picker", current.id.as_str()));
-                    let rgba = accent.to_srgba_unmultiplied();
-                    if let Some(color) = orange_ui_controls::color_picker::inline(
-                        ui,
-                        id,
-                        rgba,
-                        false,
-                        properties::color_picker_labels(),
-                    ) {
-                        result = Some(Action::SetColor(current.id.clone(), color_token(color)));
+            });
+        });
+        comment_submenu(ui, t("canvas-comment-color"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (key, label, _) in NOTE_TONES {
+                    let color = note_accent(ui, key);
+                    let chip = egui::RichText::new(t(label)).color(color);
+                    if ui
+                        .add(egui::Button::new(chip).selected(current.color == key))
+                        .clicked()
+                    {
+                        result = Some(Action::SetColor(current.id.clone(), key.into()));
+                        ui.close();
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (index, color) in theme_palette(ui).into_iter().enumerate() {
+                    let key = format!("theme-{index}");
+                    if note_swatch(ui, color.to_srgba_unmultiplied(), current.color == key) {
+                        result = Some(Action::SetColor(current.id.clone(), key));
+                        ui.close();
+                    }
+                }
+            });
+            if !recent_colors.is_empty() {
+                ui.separator();
+                ui.label(t("canvas-comment-recent-colors"));
+                ui.horizontal_wrapped(|ui| {
+                    for color in recent_colors {
+                        if let Some(rgba) = parse_color(color)
+                            && note_swatch(ui, rgba, current.color == *color)
+                        {
+                            result = Some(Action::SetColor(current.id.clone(), color.clone()));
+                            ui.close();
+                        }
                     }
                 });
+            }
+            comment_submenu(ui, t("canvas-comment-custom-color"), |ui| {
+                let id = ui
+                    .scope_id()
+                    .with(("comment-color-picker", current.id.as_str()));
+                let rgba = accent.to_srgba_unmultiplied();
+                if let Some(color) = orange_ui_controls::color_picker::inline(
+                    ui,
+                    id,
+                    rgba,
+                    false,
+                    properties::color_picker_labels(),
+                ) {
+                    result = Some(Action::SetColor(current.id.clone(), color_token(color)));
+                }
             });
+        });
+        if !groups.is_empty() {
             comment_submenu(ui, t("canvas-comment-group"), |ui| {
                 let current_group = groups
                     .iter()
                     .find(|group| group.comments.contains(&current.id));
                 if current_group.is_some()
-                    && ui
-                        .button((icons::centered(icons::UNGROUP), t("canvas-comment-ungroup")))
-                        .clicked()
+                    && comment_command(ui, icons::UNGROUP, t("canvas-comment-ungroup")).clicked()
                 {
                     result = Some(Action::AssignGroup(current.id.clone(), None));
                     ui.close();
@@ -502,10 +469,7 @@ pub(super) fn card(
                     if current_group.is_some_and(|current| current.id == group.id) {
                         continue;
                     }
-                    if ui
-                        .button((icons::centered(icons::GROUP), group.name.as_str()))
-                        .clicked()
-                    {
+                    if comment_command(ui, icons::GROUP, &group.name).clicked() {
                         result = Some(Action::AssignGroup(
                             current.id.clone(),
                             Some(group.id.clone()),
@@ -514,11 +478,8 @@ pub(super) fn card(
                     }
                 }
             });
-        });
-        if ui
-            .button((icons::centered(icons::DELETE), t("delete")))
-            .clicked()
-        {
+        }
+        if comment_command(ui, icons::DELETE, t("delete")).clicked() {
             result = Some(Action::Delete(current.id.clone()));
             ui.close();
         }
@@ -707,20 +668,157 @@ impl Editor {
     }
 }
 
+fn comment_command(ui: &mut egui::Ui, icon: char, label: &str) -> egui::Response {
+    crate::menu::menu_item(ui, label, Some(icon), true)
+}
+
+fn note_swatch(ui: &mut egui::Ui, color: [u8; 4], selected: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(25.0), egui::Sense::click());
+    let label = color_token(color);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::RadioButton,
+            response.enabled(),
+            selected,
+            &label,
+        )
+    });
+    orange_ui_controls::color_picker::swatch(ui, rect.shrink(4.0), color);
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            5.0,
+            egui::Stroke::new(1.0, ui.visuals().text_color()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.on_hover_text(label).clicked()
+}
+
+fn comment_rename(ui: &mut egui::Ui, comment: &CanvasComment) -> Option<Action> {
+    use orange_ui_controls::{Surface, fields::TextField};
+    let label = t("canvas-comment-rename");
+    let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+    let trigger = orange_ui_controls::menu::row(ui, tokens, label, None, None, true);
+    let popup = trigger.id.with("rename");
+    let field_id = popup.with("title");
+    let pending = popup.with("focus");
+    let original = comment.title.as_deref().unwrap_or_default();
+    if trigger.clicked() && !overlay::is_open(ui.ctx(), popup) {
+        ui.data_mut(|data| {
+            data.insert_temp(field_id, original.to_owned());
+            data.insert_temp(pending, true);
+        });
+    }
+    overlay::show(ui, &trigger, popup, Some(210.0), |ui| {
+        let mut name = ui
+            .data(|data| data.get_temp::<String>(field_id))
+            .unwrap_or_else(|| original.to_owned());
+        let entering = !ui.is_sizing_pass()
+            && ui.data_mut(|data| data.remove_temp::<bool>(pending).unwrap_or(false));
+        let enter = !entering
+            && ui.memory(|memory| memory.has_focus(field_id))
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let field = TextField {
+            label: Some(t("canvas-comment-name")),
+            placeholder: t("canvas-comment-name"),
+            surface: Some(Surface::Dialog),
+            ..Default::default()
+        }
+        .show(ui, field_id, &mut name);
+        if entering {
+            orange_ui_controls::fields::focus_and_select_all(&field, &name);
+        }
+        let trimmed = name.trim();
+        let (cancel, apply) = orange_ui_controls::confirm_cancel(
+            ui,
+            Surface::Dialog,
+            t("apply"),
+            t("cancel"),
+            orange_ui_controls::ButtonTone::Primary,
+            trimmed != original,
+        );
+        if cancel.clicked() {
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+            return None;
+        }
+        if trimmed != original && (apply.clicked() || enter) {
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
+            return Some(Action::Rename(
+                comment.id.clone(),
+                (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+            ));
+        }
+        ui.data_mut(|data| data.insert_temp(field_id, name));
+        None
+    })
+    .and_then(|response| response.inner)
+}
+
 fn comment_submenu(ui: &mut egui::Ui, label: &str, show: impl FnOnce(&mut egui::Ui)) {
-    let trigger = orange_ui_controls::button(
-        ui,
-        orange_ui_controls::Surface::Panel,
-        orange_ui_controls::Action::Secondary,
-        true,
-        egui::Button::new(label),
-    );
+    let tokens = orange_ui_controls::UiTokens::for_surface(ui, orange_ui_controls::Surface::Dialog);
+    let trigger = orange_ui_controls::menu::row(ui, tokens, label, None, None, true);
     overlay::show(ui, &trigger, trigger.id.with("submenu"), None, show);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_title_is_staged_until_enter_and_escape_discards_it() {
+        use orange_testkit::ui::{click, text_center};
+        let ctx = egui::Context::default();
+        let comment = CanvasComment {
+            id: "title-draft".into(),
+            at: [0.0, 0.0],
+            size: CanvasComment::DEFAULT_SIZE,
+            title: Some("Original".into()),
+            icon: "note".into(),
+            color: "note-info".into(),
+            text: String::new(),
+        };
+        let frame = |events| {
+            let mut action = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(240.0);
+                    action = comment_rename(ui, &comment);
+                },
+            );
+            let trigger = text_center(&output.shapes, t("canvas-comment-rename")).unwrap();
+            output.drop_without_applying_deltas();
+            (trigger, action)
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let trigger = frame(vec![]).0;
+        for ending in [egui::Key::Escape, egui::Key::Enter] {
+            click(trigger, egui::PointerButton::Primary, |events| {
+                assert!(frame(events).1.is_none());
+            });
+            frame(vec![]);
+            assert!(frame(vec![egui::Event::Text("New ".into())]).1.is_none());
+            assert!(frame(vec![egui::Event::Text("title".into())]).1.is_none());
+            let result = frame(vec![key(ending)]).1;
+            if ending == egui::Key::Escape {
+                assert!(result.is_none());
+            } else {
+                assert!(
+                    matches!(result, Some(Action::Rename(_, Some(title))) if title == "New title")
+                );
+            }
+        }
+    }
 
     #[test]
     fn note_aliases_work_across_languages_with_the_shared_search_rules() {
@@ -741,6 +839,83 @@ mod tests {
             assert!(!matches("unrelated microphone"));
         }
         i18n::set_language(&previous);
+    }
+
+    #[test]
+    fn comment_grouping_is_in_the_root_menu_and_uses_canvas_rounding() {
+        use orange_testkit::ui::{click, text_center};
+
+        let ctx = egui::Context::default();
+        let comment = CanvasComment {
+            id: "comment".into(),
+            at: [0.0, 0.0],
+            size: CanvasComment::DEFAULT_SIZE,
+            title: None,
+            icon: "note".into(),
+            color: "#b82222ff".into(),
+            text: "Note".into(),
+        };
+        let groups = [orange_host::Group {
+            id: "group".into(),
+            name: "Pipeline".into(),
+            color: [180, 65, 65],
+            nodes: Vec::new(),
+            comments: Vec::new(),
+            collapsed: false,
+        }];
+        let pos = egui::pos2(50.0, 38.0);
+        let rect = egui::Rect::from_min_size(pos, egui::Vec2::from(comment.size));
+        let frame = |events| {
+            let mut action = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.visuals_mut().widgets.inactive.corner_radius = 1.into();
+                    let painter = ui.painter().clone();
+                    action = card(
+                        ui,
+                        &painter,
+                        &comment,
+                        rect,
+                        1.0,
+                        CardContext {
+                            groups: &groups,
+                            ..Default::default()
+                        },
+                    );
+                },
+            );
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(shape) if shape.rect == rect && shape.corner_radius == crate::canvas::card_rounding(1.0)
+            )));
+            let menu = text_center(&output.shapes, t("canvas-comment-group"));
+            let target = text_center(&output.shapes, "Pipeline");
+            output.drop_without_applying_deltas();
+            (menu, target, action)
+        };
+        frame(vec![]);
+        click(rect.center(), egui::PointerButton::Secondary, |events| {
+            frame(events);
+        });
+        let (menu, _, _) = frame(vec![]);
+        click(
+            menu.expect("Group is visible in the root menu"),
+            egui::PointerButton::Primary,
+            |events| {
+                frame(events);
+            },
+        );
+        let target = frame(vec![]).1.expect("the destination group is visible");
+        let mut action = None;
+        click(target, egui::PointerButton::Primary, |events| {
+            action = frame(events).2.or(action.take());
+        });
+        assert!(
+            matches!(action, Some(Action::AssignGroup(comment, Some(group))) if comment == "comment" && group == "group")
+        );
     }
 
     #[test]

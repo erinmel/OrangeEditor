@@ -426,18 +426,22 @@ fn row_inner(
     use egui::pos2;
     let theme = tokens.theme;
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width().max(1.0), tokens.density.row_height()),
+        vec2(
+            crate::layout::fill_width(ui, None),
+            tokens.density.row_height(),
+        ),
         Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    if response.hovered() || response.has_focus() {
-        painter.rect_filled(
-            rect.shrink(1.0),
-            theme.radii().radius_sm,
-            theme
-                .bg_elevated()
-                .lerp_to_gamma(theme.accent_primary(), 0.15),
-        );
+    let hovering = response.hovered() || response.has_focus();
+    let base = theme.layer(crate::SurfaceLayer::Overlay);
+    let fill = if hovering {
+        base.lerp_to_gamma(theme.accent_primary(), 0.15)
+    } else {
+        base
+    };
+    if hovering {
+        painter.rect_filled(rect.shrink(1.0), theme.radii().radius_sm, fill);
     }
     theme.focus(ui, &response);
     let pad = tokens.density.spacing().sm.min(rect.width() * 0.12);
@@ -477,8 +481,17 @@ fn row_inner(
         );
         draw(ui, icon_rect.intersect(rect), theme.text_muted);
     }
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(label.to_owned(), font, theme.text_primary());
+    let ink = if response.enabled() {
+        theme.text_primary()
+    } else {
+        theme.text_muted
+    };
+    let ink = if response.enabled() {
+        crate::theme::ensure_contrast(ink, fill, crate::theme::TEXT_CONTRAST)
+    } else {
+        ink
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, ink);
     job.wrap.max_width = (right - left).max(1.0);
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
@@ -486,7 +499,7 @@ fn row_inner(
     painter.galley(
         pos2(left, rect.center().y - galley.size().y * 0.5),
         galley,
-        theme.text_primary(),
+        ink,
     );
     response.widget_info(|| WidgetInfo::labeled(Role::MenuItem, response.enabled(), label));
     if let Some(shortcut) = shortcut {

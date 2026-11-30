@@ -41,15 +41,7 @@ impl ControlIcon {
 
     /// Sets an override, or restores the bundled default with `None`.
     pub fn set_override(self, ctx: &egui::Context, icon: Option<UiIcon>) {
-        ctx.data_mut(|data| match icon {
-            Some(icon) => {
-                data.insert_temp(self.override_id(), icon);
-            }
-            None => {
-                data.remove::<UiIcon>(self.override_id());
-            }
-        });
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, self.override_id(), icon);
     }
 
     /// Installs a host painter for this semantic icon role, taking precedence
@@ -193,7 +185,14 @@ fn paint_glyph(
     size: f32,
     color: egui::Color32,
 ) {
-    let glyph = painter.layout_no_wrap(text, egui::FontId::new(size, family), color);
+    if !size.is_finite() || size <= 0.0 || !painter.clip_rect().expand(size).contains(center) {
+        return;
+    }
+    let glyph = painter.layout_no_wrap(
+        text,
+        egui::FontId::new(size, family),
+        egui::Color32::PLACEHOLDER,
+    );
     if glyph.num_vertices > 0 {
         painter.galley(center - glyph.mesh_bounds.center().to_vec2(), glyph, color);
     }
@@ -257,11 +256,47 @@ pub fn centered(icon: char) -> egui::Atom<'static> {
 }
 
 pub fn paint_svg(ui: &egui::Ui, rect: egui::Rect, icon: Lucide, color: egui::Color32) {
+    if !rect.is_positive() || !ui.is_rect_visible(rect) {
+        return;
+    }
     icon.size(rect.width().min(rect.height()))
         .color(egui::Color32::WHITE)
         .image()
         .tint(color)
         .paint_at(ui, rect);
+}
+
+#[cfg(test)]
+#[test]
+fn glyph_layout_is_shared_between_inks_and_skips_offscreen_slots() {
+    let ctx = egui::Context::default();
+    install(&ctx);
+    let output = ctx.run_ui(Default::default(), |ui| {
+        let painter = ui.painter().with_clip_rect(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(120.0, 60.0),
+        ));
+        for (x, ink) in [
+            (20.0, egui::Color32::RED),
+            (48.0, egui::Color32::BLUE),
+            (300.0, egui::Color32::GREEN),
+        ] {
+            paint_centered(&painter, egui::pos2(x, 20.0), CHECK, 16.0, ink);
+        }
+    });
+    let glyphs = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(glyph) => Some(glyph),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(glyphs.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(&glyphs[0].galley, &glyphs[1].galley));
+    assert_eq!(glyphs[0].fallback_color, egui::Color32::RED);
+    assert_eq!(glyphs[1].fallback_color, egui::Color32::BLUE);
+    output.drop_without_applying_deltas();
 }
 
 #[cfg(test)]

@@ -145,6 +145,10 @@ impl CatalogueState {
 }
 
 impl SearchNavigation {
+    pub(crate) fn reveal_index(&self) -> Option<usize> {
+        self.current.filter(|_| self.reveal)
+    }
+
     pub fn is_current(&self, index: usize) -> bool {
         self.current == Some(index)
     }

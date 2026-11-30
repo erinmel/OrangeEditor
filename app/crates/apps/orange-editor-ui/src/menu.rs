@@ -5,6 +5,32 @@
 use super::*;
 use orange_host::intrinsic;
 
+pub(crate) fn menu_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    icon: Option<char>,
+    enabled: bool,
+) -> egui::Response {
+    let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+    ui.add_enabled_ui(enabled, |ui| {
+        if let Some(icon) = icon {
+            orange_ui_controls::menu::row_with_icon(
+                ui,
+                tokens,
+                label,
+                None,
+                false,
+                |ui, rect, ink| {
+                    icons::paint_command(ui, rect, icon, ink);
+                },
+            )
+        } else {
+            orange_ui_controls::menu::row(ui, tokens, label, None, None, false)
+        }
+    })
+    .inner
+}
+
 /// What a right-click was on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {

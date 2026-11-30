@@ -34,6 +34,10 @@ fn color(group: &Group) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+fn node_index(graph: &GraphView) -> HashMap<NodeId, &NodeView> {
+    graph.nodes.iter().map(|node| (node.id, &**node)).collect()
+}
+
 impl Canvas {
     /// Takes the document's groups. Nodes of a collapsed group are hidden: not drawn,
     /// not picked by a box and their wires end on the group's card.
@@ -88,8 +92,14 @@ impl Canvas {
     /// The frame of a group in graph units: around its members with its title above, or,
     /// collapsed, a small card at their top left.
     pub fn group_frame(&self, graph: &GraphView, group: &Group) -> Option<Rect> {
-        let nodes: HashMap<NodeId, &NodeView> =
-            graph.nodes.iter().map(|node| (node.id, &**node)).collect();
+        self.group_frame_from_index(&node_index(graph), group)
+    }
+
+    fn group_frame_from_index(
+        &self,
+        nodes: &HashMap<NodeId, &NodeView>,
+        group: &Group,
+    ) -> Option<Rect> {
         let around = group
             .nodes
             .iter()
@@ -138,8 +148,17 @@ impl Canvas {
     /// The frames of collapsed groups by each node they hide, in graph units.
     pub(super) fn collapsed_frames(&self, graph: &GraphView) -> HashMap<NodeId, Rect> {
         let mut frames = HashMap::new();
-        for group in self.groups.iter().filter(|group| group.collapsed) {
-            if let Some(frame) = self.group_frame(graph, group) {
+        let mut collapsed = self
+            .groups
+            .iter()
+            .filter(|group| group.collapsed)
+            .peekable();
+        if collapsed.peek().is_none() {
+            return frames;
+        }
+        let nodes = node_index(graph);
+        for group in collapsed {
+            if let Some(frame) = self.group_frame_from_index(&nodes, group) {
                 for node in &group.nodes {
                     let _ = frames.insert(*node, frame);
                 }
@@ -183,9 +202,13 @@ impl Canvas {
         dismiss_menu: bool,
         done: &mut CanvasResponse,
     ) {
+        if self.groups.is_empty() {
+            return;
+        }
+        let nodes = node_index(graph);
         let zoom = self.zoom;
         for group in self.groups.clone() {
-            let Some(frame) = self.group_frame(graph, &group) else {
+            let Some(frame) = self.group_frame_from_index(&nodes, &group) else {
                 continue;
             };
             let title = if group.collapsed {
@@ -366,11 +389,9 @@ impl Canvas {
                     t("collapse")
                 };
                 ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let menu_action = |ui: &mut egui::Ui, icon, label, enabled| {
-                    use crate::controls::{self, Action, Surface};
-                    let button = egui::Button::new((crate::icons::centered(icon), label))
-                        .min_size(Vec2::new(ui.available_width(), 28.0));
-                    controls::button(ui, Surface::Panel, Action::Menu, enabled, button).clicked()
+                    crate::menu::menu_item(ui, label, Some(icon), enabled).clicked()
                 };
                 let fold_icon = if group.collapsed {
                     crate::icons::EXPAND
@@ -417,19 +438,24 @@ impl Canvas {
         screen: impl Fn(Rect) -> Rect,
         colors: &Palette,
     ) {
-        let zoom = self.zoom;
-        if !self.groups.is_empty() {
-            // A canvas shown without the editor still has its carets.
-            crate::icons::install(painter.ctx());
+        if self.groups.is_empty() {
+            return;
         }
+        let nodes = node_index(graph);
+        let zoom = self.zoom;
+        // A canvas shown without the editor still has its carets.
+        crate::icons::install(painter.ctx());
         let selected_group = self.selected_group().map(|group| group.id.as_str());
         for group in &self.groups {
-            let Some(frame) = self.group_frame(graph, group) else {
+            let Some(frame) = self.group_frame_from_index(&nodes, group) else {
                 continue;
             };
             let tint = color(group);
             let shown = screen(frame);
-            let radius = 10.0 * zoom;
+            if !shown.intersects(painter.clip_rect()) {
+                continue;
+            }
+            let radius: egui::CornerRadius = (10.0 * zoom).into();
             let title_height = GROUP_TITLE * zoom;
             if group.collapsed {
                 painter.rect_filled(shown, radius, colors.card);
@@ -437,15 +463,16 @@ impl Canvas {
                 painter.rect_filled(shown, radius, tint.gamma_multiply(0.10));
             }
             let title = Rect::from_min_size(shown.min, Vec2::new(shown.width(), title_height));
+            let title_fill = colors.card.lerp_to_gamma(tint, 0.35);
             painter.rect_filled(
                 title,
                 egui::CornerRadius {
-                    nw: radius as u8,
-                    ne: radius as u8,
+                    nw: radius.nw,
+                    ne: radius.ne,
                     sw: 0,
                     se: 0,
                 },
-                tint.gamma_multiply(0.55),
+                title_fill,
             );
             let selected = selected_group == Some(group.id.as_str());
             painter.rect_stroke(
@@ -461,6 +488,8 @@ impl Canvas {
                 continue;
             }
             let painter = painter.with_clip_rect(shown);
+            let title_ink =
+                orange_ui_controls::theme::ensure_contrast(colors.text, title_fill, 4.5);
             let font = FontId::proportional(13.0 * zoom);
             // The caret is from the bundled icon font, the name from the text font.
             let mark = if group.collapsed {
@@ -473,18 +502,18 @@ impl Canvas {
                 Align2::LEFT_CENTER,
                 mark,
                 FontId::new(font.size, crate::icons::family()),
-                colors.text,
+                title_ink,
             );
             let name_at = Pos2::new(caret.right() + 4.0 * zoom, title.center().y);
             let mut name =
-                egui::text::LayoutJob::simple_singleline(group.name.clone(), font, colors.text);
+                egui::text::LayoutJob::simple_singleline(group.name.clone(), font, title_ink);
             name.wrap.max_width = (title.right() - name_at.x - 10.0 * zoom).max(0.0);
             name.wrap.max_rows = 1;
             let name = painter.layout_job(name);
             painter.galley(
                 name_at - Vec2::new(0.0, name.size().y / 2.0),
                 name,
-                colors.text,
+                title_ink,
             );
             if group.collapsed {
                 let count = group.nodes.len() + group.comments.len();
