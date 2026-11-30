@@ -345,6 +345,35 @@ impl Theme {
         ..Self::high_contrast_dark()
     };
 
+    /// Cool slate surfaces with a blue selection accent.
+    pub const HARBOR: Self = Self {
+        primary: rgb(0xA0CDFF),
+        on_primary: rgb(0x102844),
+        surface: rgb(0x182534),
+        surface_elevated: rgb(0x24364B),
+        text: rgb(0xEEF5FF),
+        text_muted: rgb(0xB5C7DD),
+        divider: rgb(0x52677F),
+        border: stroke(1.0, 0x52677F),
+        border_strong: stroke(1.0, 0x8BA4C0),
+        focus_ring: stroke(2.0, 0xA0CDFF),
+        ..Self::DARK
+    };
+
+    /// A cool light canvas with a teal selection accent.
+    pub const PORCELAIN: Self = Self {
+        primary: rgb(0x165F63),
+        surface: rgb(0xEDF5F4),
+        surface_elevated: rgb(0xFAFFFE),
+        text: rgb(0x182B2D),
+        text_muted: rgb(0x455D60),
+        divider: rgb(0xB7CCCD),
+        border: stroke(1.0, 0xB7CCCD),
+        border_strong: stroke(1.0, 0x597477),
+        focus_ring: stroke(2.0, 0x165F63),
+        ..Self::LIGHT
+    };
+
     pub const fn high_contrast_dark() -> Self {
         Self {
             border_policy: BorderPolicy::HighContrast,
@@ -410,6 +439,73 @@ pub enum ThemeMode {
     HighContrastLight,
     HighContrastDark,
     Custom(Theme),
+}
+
+/// A shipped palette with a stable key suitable for host preferences.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThemePreset {
+    key: &'static str,
+    name: &'static str,
+    theme: Theme,
+}
+
+impl ThemePreset {
+    pub const ALL: [Self; 11] = [
+        Self::new("light", "Light", Theme::LIGHT),
+        Self::new("dark", "Dark", Theme::DARK),
+        Self::new(
+            "high-contrast-light",
+            "High Contrast Light",
+            Theme::high_contrast_light(),
+        ),
+        Self::new(
+            "high-contrast-dark",
+            "High Contrast Dark",
+            Theme::high_contrast_dark(),
+        ),
+        Self::new("monokai", "Monokai", Theme::MONOKAI),
+        Self::new("spruce", "Spruce", Theme::SPRUCE),
+        Self::new("parchment", "Parchment", Theme::PARCHMENT),
+        Self::new("bubblegum", "Bubblegum", Theme::BUBBLEGUM),
+        Self::new(
+            "midnight-contrast",
+            "Midnight Contrast",
+            Theme::MIDNIGHT_CONTRAST,
+        ),
+        Self::new("harbor", "Harbor", Theme::HARBOR),
+        Self::new("porcelain", "Porcelain", Theme::PORCELAIN),
+    ];
+
+    const fn new(key: &'static str, name: &'static str, theme: Theme) -> Self {
+        Self { key, name, theme }
+    }
+
+    pub const fn key(self) -> &'static str {
+        self.key
+    }
+
+    /// The palette's display name. Hosts can localize fixed UI labels around it.
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+
+    pub const fn theme(self) -> Theme {
+        self.theme
+    }
+
+    pub fn by_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|preset| preset.key() == key)
+    }
+
+    /// Presets beyond the default light, dark and high-contrast appearances.
+    pub fn named() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|preset| {
+            !matches!(
+                preset.key(),
+                "light" | "dark" | "high-contrast-light" | "high-contrast-dark"
+            )
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -771,17 +867,25 @@ impl Tone {
 #[cfg(test)]
 #[test]
 fn every_palette_keeps_every_tone_legible_on_its_surfaces() {
-    for theme in [
-        Theme::LIGHT,
-        Theme::DARK,
-        Theme::MONOKAI,
-        Theme::SPRUCE,
-        Theme::PARCHMENT,
-        Theme::BUBBLEGUM,
-        Theme::MIDNIGHT_CONTRAST,
-        Theme::high_contrast_light(),
-        Theme::high_contrast_dark(),
-    ] {
+    for preset in ThemePreset::ALL {
+        let theme = preset.theme();
+        for surface in [theme.surface, theme.surface_elevated] {
+            assert!(
+                contrast(theme.text, surface) >= TEXT_CONTRAST,
+                "{}",
+                preset.name()
+            );
+            assert!(
+                contrast(theme.text_muted, surface) >= TEXT_CONTRAST,
+                "{}",
+                preset.name()
+            );
+        }
+        assert!(
+            contrast(theme.on_primary, theme.primary) >= TEXT_CONTRAST,
+            "{}",
+            preset.name()
+        );
         for tone in Tone::ALL {
             for background in [theme.bg_surface(), theme.surface_elevated] {
                 let fill = background.lerp_to_gamma(theme.tone(tone), 0.12);

@@ -280,15 +280,12 @@ pub fn pagination(
     previous: &str,
     next: &str,
 ) -> Response {
-    let mut changed = false;
-    if pages > 0 {
-        *page = (*page).min(pages - 1);
-    }
+    let before = *page;
+    *page = (*page).min(pages.saturating_sub(1));
     let mut response = ui
         .horizontal_wrapped(|ui| {
             if arrow_button(ui, false, *page > 0 && pages > 0, previous).clicked() {
                 *page -= 1;
-                changed = true;
             }
             let start = page.saturating_sub(2).min(pages.saturating_sub(5));
             for index in start..start.saturating_add(pages.min(5)) {
@@ -306,17 +303,15 @@ pub fn pagination(
                 )
                 .clicked()
                 {
-                    changed |= *page != index;
                     *page = index;
                 }
             }
             if arrow_button(ui, true, page.saturating_add(1) < pages, next).clicked() {
                 *page += 1;
-                changed = true;
             }
         })
         .response;
-    if changed {
+    if before != *page {
         response.mark_changed();
     }
     response
@@ -332,35 +327,21 @@ pub fn pagination_jump(
     next: &str,
     page_label: &str,
 ) -> Response {
-    let before = *page;
-    *page = (*page).min(pages.saturating_sub(1));
-    let mut row = ui
-        .horizontal_wrapped(|ui| {
-            if arrow_button(ui, false, *page > 0, previous).clicked() {
-                *page -= 1;
-            }
-            let caption = ui.label(page_label);
-            let mut one_based = *page + 1;
-            if ui
-                .add_enabled(
-                    pages > 0,
-                    egui::DragValue::new(&mut one_based).range(1..=pages.max(1)),
-                )
-                .labelled_by(caption.id)
-                .changed()
-            {
-                *page = one_based - 1;
-            }
-            ui.weak(format!("/ {pages}"));
-            if arrow_button(ui, true, page.saturating_add(1) < pages, next).clicked() {
-                *page += 1;
-            }
-        })
-        .response;
-    if *page != before {
-        row.mark_changed();
-    }
-    row
+    page_strip(
+        ui,
+        page,
+        pages,
+        PageLabels {
+            first: "",
+            previous,
+            next,
+            last: "",
+            page: page_label,
+            jump: page_label,
+            of: "/",
+        },
+        false,
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -380,24 +361,69 @@ pub fn pagination_full(
     pages: usize,
     labels: PageLabels<'_>,
 ) -> Response {
+    page_strip(ui, page, pages, labels, true)
+}
+
+fn page_strip(
+    ui: &mut Ui,
+    page: &mut usize,
+    pages: usize,
+    labels: PageLabels<'_>,
+    boundaries: bool,
+) -> Response {
     let before = *page;
     *page = (*page).min(pages.saturating_sub(1));
+    let width = ui.available_size_before_wrap().x;
+    let padding = ui.spacing().button_padding.x * 2.0;
+    let gap = ui.spacing().item_spacing.x;
+    let arrow_space = (14.0 + padding).max(ui.spacing().interact_size.y) + gap;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let measure = |caption| {
+        ui.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(caption, font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        }) + padding
+    };
+    let caption_width = measure(format!("{} {pages} {} {pages}", labels.page, labels.of));
+    let show_boundaries = boundaries && width >= caption_width + 4.0 * arrow_space;
+    let wide_caption = width >= caption_width + 2.0 * arrow_space;
+    let counter_width = if wide_caption {
+        caption_width
+    } else {
+        measure(format!("{pages} / {pages}"))
+    };
+    let id = ui.next_auto_id().with("page-strip");
     let mut row = ui
         .horizontal_wrapped(|ui| {
-            if page_arrow(ui, false, true, *page > 0, labels.first).clicked() {
+            if show_boundaries && page_arrow(ui, false, true, *page > 0, labels.first).clicked() {
                 *page = 0;
             }
             if arrow_button(ui, false, *page > 0, labels.previous).clicked() {
                 *page -= 1;
             }
             let current = if pages == 0 { 0 } else { *page + 1 };
-            let trigger = crate::outline_button(
-                ui,
-                Surface::Panel,
-                pages > 1,
-                Button::new(format!("{} {current} {} {pages}", labels.page, labels.of)),
-            )
-            .on_hover_text(labels.jump);
+            let caption = format!("{} {current} {} {pages}", labels.page, labels.of);
+            let visible_caption = if wide_caption {
+                caption.clone()
+            } else {
+                format!("{current} / {pages}")
+            };
+            let trigger = ui
+                .scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+                    crate::outline_button(
+                        ui,
+                        Surface::Panel,
+                        pages > 1,
+                        Button::new(visible_caption)
+                            .min_size(egui::vec2(counter_width, 0.0))
+                            .truncate(),
+                    )
+                    .accessible_name(caption)
+                    .on_hover_text(labels.jump)
+                })
+                .inner;
             if pages > 1 {
                 let popup = trigger.id.with("jump");
                 let field = popup.with("value");
@@ -414,13 +440,10 @@ pub fn pagination_full(
                         .data(|data| data.get_temp::<String>(field))
                         .unwrap_or_else(|| current.to_string());
                     let caption = ui.label(format!("{} (1–{pages})", labels.jump));
-                    if !ui.is_sizing_pass()
+                    let entering = !ui.is_sizing_pass()
                         && ui
                             .data_mut(|data| data.remove_temp::<bool>(pending))
-                            .unwrap_or(false)
-                    {
-                        ui.memory_mut(|memory| memory.request_focus(field));
-                    }
+                            .unwrap_or(false);
                     let response = crate::fields::TextField {
                         char_limit: Some(20),
                         surface: Some(Surface::Dialog),
@@ -428,6 +451,9 @@ pub fn pagination_full(
                     }
                     .show(ui, field, &mut draft)
                     .labelled_by(caption.id);
+                    if entering {
+                        crate::fields::focus_and_select_all(&response, &draft);
+                    }
                     let target = draft
                         .trim()
                         .parse::<usize>()
@@ -441,12 +467,23 @@ pub fn pagination_full(
                         target.is_some(),
                         Button::new(labels.jump),
                     );
+                    let endpoint = if boundaries && !show_boundaries {
+                        ui.horizontal(|ui| {
+                            let first =
+                                page_arrow(ui, false, true, *page > 0, labels.first).clicked();
+                            let last = page_arrow(ui, true, true, *page + 1 < pages, labels.last)
+                                .clicked();
+                            first.then_some(1).or_else(|| last.then_some(pages))
+                        })
+                        .inner
+                    } else {
+                        None
+                    };
                     let enter = !opening
+                        && !entering
                         && (response.has_focus() || response.lost_focus())
                         && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    if let Some(target) = target
-                        && (apply.clicked() || enter)
-                    {
+                    if let Some(target) = endpoint.or(target.filter(|_| apply.clicked() || enter)) {
                         *page = target - 1;
                         trigger.request_focus();
                         crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
@@ -456,61 +493,18 @@ pub fn pagination_full(
             if arrow_button(ui, true, page.saturating_add(1) < pages, labels.next).clicked() {
                 *page += 1;
             }
-            if page_arrow(ui, true, true, page.saturating_add(1) < pages, labels.last).clicked() {
+            if show_boundaries
+                && page_arrow(ui, true, true, page.saturating_add(1) < pages, labels.last).clicked()
+            {
                 *page = pages - 1;
             }
         })
         .response;
 
-    let numbered = ui
-        .horizontal_wrapped(|ui| {
-            let mut previous = None;
-            for index in page_window(*page, pages) {
-                if let Some(before) = previous
-                    && index > before + 1
-                {
-                    ui.weak("…");
-                }
-                let selected = *page == index;
-                let response = button(
-                    ui,
-                    Surface::Panel,
-                    if selected {
-                        Action::Primary
-                    } else {
-                        Action::Tertiary
-                    },
-                    true,
-                    Button::new((index + 1).to_string()),
-                );
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::RadioButton,
-                        true,
-                        selected,
-                        (index + 1).to_string(),
-                    )
-                });
-                if response.clicked() {
-                    *page = index;
-                }
-                previous = Some(index);
-            }
-        })
-        .response;
-    row |= numbered;
     if before != *page {
         row.mark_changed();
     }
     row
-}
-
-fn page_window(current: usize, pages: usize) -> impl Iterator<Item = usize> {
-    let start = current.saturating_sub(2).min(pages.saturating_sub(5));
-    let end = (start + 5).min(pages);
-    (0..usize::from(start > 0))
-        .chain(start..end)
-        .chain((end..pages).rev().take(1))
 }
 
 #[test]
@@ -518,14 +512,15 @@ fn pagination_jump_commits_a_valid_page_on_enter() {
     use orange_testkit::ui::{click, text_center};
     let ctx = egui::Context::default();
     let mut page = 0;
-    let mut frame = |events| {
+    let mut frame = |width, events| {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 events,
                 ..Default::default()
             },
             |ui| {
-                pagination_full(
+                ui.set_width(width);
+                let response = pagination_full(
                     ui,
                     &mut page,
                     200,
@@ -539,21 +534,22 @@ fn pagination_jump_commits_a_valid_page_on_enter() {
                         of: "of",
                     },
                 );
+                assert!(response.rect.width() <= width + 0.5);
             },
         );
         let shapes = std::mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();
         (shapes, page)
     };
-    let (shapes, _) = frame(vec![]);
+    let (shapes, _) = frame(340.0, vec![]);
     click(
         text_center(&shapes, "Page 1 of 200").unwrap(),
         egui::PointerButton::Primary,
         |events| {
-            frame(events);
+            frame(340.0, events);
         },
     );
-    frame(vec![]);
+    frame(150.0, vec![]);
     let key = |key, modifiers| egui::Event::Key {
         key,
         physical_key: None,
@@ -561,35 +557,23 @@ fn pagination_jump_commits_a_valid_page_on_enter() {
         repeat: false,
         modifiers,
     };
+    assert_eq!(frame(150.0, vec![egui::Event::Paste("137".into())]).1, 0);
     assert_eq!(
-        frame(vec![
-            key(egui::Key::A, egui::Modifiers::COMMAND),
-            egui::Event::Paste("137".into())
-        ])
-        .1,
-        0
-    );
-    assert_eq!(
-        frame(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]).1,
+        frame(150.0, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]).1,
         136
     );
 }
 
 #[test]
-fn numbered_pages_stay_bounded_at_both_ends() {
-    assert!(page_window(0, 0).next().is_none());
-    assert_eq!(
-        page_window(0, 1000).collect::<Vec<_>>(),
-        [0, 1, 2, 3, 4, 999]
-    );
-    assert_eq!(
-        page_window(501, 1000).collect::<Vec<_>>(),
-        [0, 499, 500, 501, 502, 503, 999]
-    );
-    assert_eq!(
-        page_window(999, 1000).collect::<Vec<_>>(),
-        [0, 995, 996, 997, 998, 999]
-    );
+fn empty_pagination_clears_a_stale_index() {
+    let ctx = egui::Context::default();
+    let mut page = 999;
+    ctx.run_ui(Default::default(), |ui| {
+        let response = pagination_jump(ui, &mut page, 0, "Previous", "Next", "Page");
+        assert!(response.changed());
+    })
+    .drop_without_applying_deltas();
+    assert_eq!(page, 0);
 }
 
 fn arrow_button(ui: &mut Ui, forward: bool, enabled: bool, name: &str) -> Response {
@@ -3474,13 +3458,12 @@ fn sidebar_rows_share_width_and_keep_icons_in_one_column() {
     .drop_without_applying_deltas();
 }
 
-/// A narrow scrollbar with reserved room for its expanded thumb.
+/// A narrow scrollbar with the same cross-axis position on hover and drag.
 pub fn inset_scrollbar() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle {
-        bar_width: 8.0,
-        floating_width: 4.0,
-        floating_allocated_width: 13.0,
-        bar_inner_margin: 3.0,
+        floating: false,
+        bar_width: 5.0,
+        bar_inner_margin: 2.0,
         bar_outer_margin: 2.0,
         dormant_handle_opacity: 0.42,
         active_handle_opacity: 0.65,
@@ -3489,6 +3472,52 @@ pub fn inset_scrollbar() -> egui::style::ScrollStyle {
         active_background_opacity: 0.0,
         interact_background_opacity: 0.0,
         ..egui::style::ScrollStyle::floating()
+    }
+}
+
+#[test]
+fn inset_scrollbar_thumbs_hold_their_cross_axis_on_hover() {
+    let ctx = egui::Context::default();
+    let frame = |events| {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 220.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.spacing_mut().scroll = inset_scrollbar();
+                egui::ScrollArea::both()
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| ui.set_min_size(egui::vec2(900.0, 650.0)));
+            },
+        );
+        let mut thumbs = [egui::Rect::NOTHING; 2];
+        for shape in &output.shapes {
+            if let egui::Shape::Rect(rect) = &shape.shape
+                && rect.fill != egui::Color32::TRANSPARENT
+            {
+                if rect.rect.height() == 5.0 && rect.rect.width() > 10.0 {
+                    thumbs[0] = rect.rect;
+                }
+                if rect.rect.width() == 5.0 && rect.rect.height() > 10.0 {
+                    thumbs[1] = rect.rect;
+                }
+            }
+        }
+        output.drop_without_applying_deltas();
+        thumbs
+    };
+    let baseline = frame(vec![]);
+    assert!(baseline.into_iter().all(|rect| rect.is_positive()));
+    for thumb in baseline {
+        assert_eq!(
+            frame(vec![egui::Event::PointerMoved(thumb.center())]),
+            baseline
+        );
     }
 }
 

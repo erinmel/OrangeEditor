@@ -275,6 +275,40 @@ fn appearance_switches_and_persists_including_system() {
 }
 
 #[test]
+fn named_palette_round_trips_and_the_default_restores_base_appearance() {
+    use orange_ui_controls::{
+        UiTokens,
+        theme::{Theme, ThemePreset},
+    };
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new();
+    editor.restore_preferences(
+        &serde_json::json!({"version": 1, "appearance": "light", "appearance_preset": "harbor"}),
+    );
+    editor.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::HARBOR);
+    assert_eq!(
+        ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+        Theme::HARBOR.surface
+    );
+    let saved = editor.preferences();
+    assert_eq!(saved["appearance"], "light");
+    assert_eq!(saved["appearance_preset"], "harbor");
+    let mut restored = Editor::new();
+    restored.restore_preferences(&saved);
+    assert_eq!(restored.theme_preset, ThemePreset::by_key("harbor"));
+    restored.high_contrast = true;
+    restored.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::high_contrast_dark());
+    restored.high_contrast = false;
+    restored.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::HARBOR);
+    restored.theme_preset = None;
+    restored.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::LIGHT);
+}
+
+#[test]
 fn one_search_filters_keyboard_shortcuts_on_a_compact_window() {
     let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
     let mut editor = Editor::new();

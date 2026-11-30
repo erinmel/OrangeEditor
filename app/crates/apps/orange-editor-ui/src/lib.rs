@@ -519,6 +519,7 @@ pub struct Editor {
     settings_tab: settings::Section,
     preferred_scale: Option<f32>,
     preferred_theme: Option<egui::ThemePreference>,
+    theme_preset: Option<orange_ui_controls::theme::ThemePreset>,
     high_contrast: bool,
     tree_style: orange_ui_controls::TreeStyle,
     corners: settings::Corners,
@@ -2037,11 +2038,8 @@ impl Editor {
             if let Some(scale) = self.preferred_scale {
                 ui.ctx().set_zoom_factor(scale);
             }
-            if self.preferred_theme.is_some() || self.high_contrast {
-                let preference = self
-                    .preferred_theme
-                    .unwrap_or_else(|| ui.ctx().options(|options| options.theme_preference));
-                theme::apply_preference(ui.ctx(), preference, self.high_contrast);
+            if self.preferred_theme.is_some() || self.theme_preset.is_some() || self.high_contrast {
+                self.apply_appearance(ui.ctx());
                 let style = ui.ctx().global_style();
                 ui.set_style(style);
             }
@@ -2123,7 +2121,7 @@ impl Editor {
         }
         self.toolbar(ui, host);
         if self.bars.status {
-            self.workspace_bar(ui);
+            self.workspace_bar_with_commands(ui, host);
         }
         let splitters = self.dock_layout(ui, host);
         egui::CentralPanel::default()
@@ -2155,6 +2153,11 @@ impl Editor {
         icons::install(ui.ctx());
         orange_ui_controls::toolbar::Edge::Top
             .panel("orange-toolbar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(0, 2)),
+            )
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 28.0;
                 if ui.available_width() < if self.window_toolbar { 820.0 } else { 720.0 } {
@@ -2227,15 +2230,18 @@ impl Editor {
                             self.settings_open = true;
                         }
                         let options = icon(ui, icons::MORE, t("toolbar-visibility"), "");
-                        egui::Popup::menu(&options)
-                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                            .show(|ui| {
-                                if orange_ui_controls::button(
+                        orange_ui_controls::overlay::show(
+                            ui,
+                            &options,
+                            options.id.with("top-options"),
+                            Some(226.0),
+                            |ui| {
+                                ui.set_width(ui.available_width().min(226.0));
+                                if crate::menu::menu_item(
                                     ui,
-                                    orange_ui_controls::Surface::Panel,
-                                    orange_ui_controls::Action::Secondary,
+                                    t("editor-command-palette"),
+                                    None,
                                     true,
-                                    egui::Button::new(t("editor-command-palette")),
                                 )
                                 .on_hover_text(self.canvas.keys.label("command-palette"))
                                 .clicked()
@@ -2248,7 +2254,8 @@ impl Editor {
                                     ui.close();
                                 }
                                 self.toolbar_options(ui, false);
-                            });
+                            },
+                        );
                     });
                     focus.finish(ui, &commands);
                 });
@@ -2267,11 +2274,72 @@ impl Editor {
 
     /// Draws the workspace status and panel controls in a bottom panel.
     pub fn workspace_bar(&mut self, ui: &mut egui::Ui) {
+        self.workspace_bar_inner(ui, None);
+    }
+
+    /// Draws workspace status and the commands assigned to the bottom toolbar.
+    pub fn workspace_bar_with_commands(&mut self, ui: &mut egui::Ui, host: &mut Host) {
+        self.workspace_bar_inner(ui, Some(host));
+    }
+
+    fn workspace_bar_inner(&mut self, ui: &mut egui::Ui, host: Option<&mut Host>) {
+        use orange_ui_controls::toolbar::{Edge, ToolbarFocus};
         orange_ui_controls::toolbar::Edge::Bottom
             .panel("orange-workspace-bar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(0, 2)),
+            )
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 28.0;
-                ui.horizontal_wrapped(|ui| self.workspace_right(ui));
+                ui.horizontal(|ui| {
+                    self.workspace_status(ui);
+                    let reserve = icons::BUTTON_WIDTH + ui.spacing().item_spacing.x;
+                    let (mut focus, mut commands) = if let Some(host) = host {
+                        self.toolbar_groups_at(
+                            ui,
+                            host,
+                            self.document.is_some(),
+                            Edge::Bottom,
+                            (reserve, 1),
+                        )
+                    } else {
+                        (
+                            ToolbarFocus::new(ui, ui.scope_id().with("bottom-options"), 1),
+                            Vec::new(),
+                        )
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let options = icons::button_with_sense(
+                            ui,
+                            true,
+                            icons::MORE,
+                            t("toolbar-edge-bottom"),
+                            "",
+                            focus.sense(true),
+                        );
+                        orange_ui_controls::overlay::show(
+                            ui,
+                            &options,
+                            options.id.with("bottom-options"),
+                            Some(220.0),
+                            |ui| {
+                                self.toolbar_options_for(ui, false, Edge::Bottom);
+                                ui.separator();
+                                ui.checkbox(&mut self.bars.zoom, t("zoom-controls"));
+                                ui.checkbox(
+                                    &mut self.bars.graph_state,
+                                    t("toolbar-unsaved-indicator"),
+                                );
+                                ui.checkbox(&mut self.bars.cpu, t("status-cpu"));
+                                ui.checkbox(&mut self.bars.network, t("status-network"));
+                            },
+                        );
+                        commands.push(options);
+                    });
+                    focus.finish(ui, &commands);
+                });
             });
     }
 
@@ -2286,7 +2354,7 @@ impl Editor {
         self.panels.properties = !self.panels.properties;
     }
 
-    fn workspace_right(&mut self, ui: &mut egui::Ui) {
+    fn workspace_status(&mut self, ui: &mut egui::Ui) {
         if self.bars.zoom && self.document.is_some() {
             let zoom_control = ui
                 .menu_button(format!("{:.0}%", self.canvas.zoom() * 100.0), |ui| {
@@ -2385,19 +2453,6 @@ impl Editor {
                         .zoom_around_center(self.canvas.zoom() * (delta * 0.002).exp());
                 }
             }
-        }
-        let (state, glyph) = if self.is_running() {
-            (t("running"), icons::RUN)
-        } else if self.document.is_some() {
-            (t("stopped"), icons::STOP)
-        } else {
-            (t("no-graph"), icons::OPEN)
-        };
-        if self.bars.graph_state {
-            ui.horizontal(|ui| {
-                ui.label(icons::text(glyph));
-                ui.label(state);
-            });
         }
         if self.bars.graph_state && self.is_unsaved() {
             ui.horizontal(|ui| {

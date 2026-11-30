@@ -146,6 +146,7 @@ impl Section {
                 "display-section-words",
                 "interface-scale",
                 "appearance",
+                "appearance-palette",
                 "appearance-system",
                 "appearance-light",
                 "appearance-dark",
@@ -175,6 +176,10 @@ impl Section {
                 "toolbar-fixed-spacer",
                 "toolbar-divider",
                 "toolbar-add-spacing",
+                "toolbar-edge-top",
+                "toolbar-edge-bottom",
+                "toolbar-edge-left",
+                "toolbar-edge-right",
             ],
             Self::Canvas => &[
                 "wheel-pans",
@@ -650,7 +655,7 @@ impl Editor {
                 orange_ui_controls::settings::switch_row(
                     ui,
                     &mut self.bars.graph_state,
-                    t("graph-info"),
+                    t("toolbar-unsaved-indicator"),
                 );
                 orange_ui_controls::settings::switch_row(ui, &mut self.bars.cpu, t("status-cpu"));
                 orange_ui_controls::settings::switch_row(
@@ -754,61 +759,114 @@ impl Editor {
         use egui::ThemePreference::{Dark, Light, System};
         setting_row(ui, t("appearance"), |ui, label| {
             let preference = ctx.options(|options| options.theme_preference);
-            let light = ctx.style_of(egui::Theme::Light);
-            let dark = ctx.style_of(egui::Theme::Dark);
-            ui.horizontal_top(|ui| {
-                let width =
-                    ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(1.0);
-                for (choice, name) in [
-                    (System, t("appearance-system")),
-                    (Light, t("appearance-light")),
-                    (Dark, t("appearance-dark")),
-                ] {
-                    let response = controls::button(
-                        ui,
-                        Surface::Dialog,
-                        Action::Toggle(preference == choice),
-                        true,
-                        egui::Button::new(()).min_size(egui::vec2(width, 96.0)),
-                    )
-                    .labelled_by(label.id);
-                    if !ui.is_rect_visible(response.rect) {
-                        continue;
-                    }
-                    let sample = egui::Rect::from_min_max(
-                        response.rect.min + egui::vec2(5.0, 5.0),
-                        response.rect.max - egui::vec2(5.0, 30.0),
-                    );
-                    let painter = ui.painter_at(response.rect);
-                    let light = orange_ui_controls::ControlColors::from_visuals(&light.visuals);
-                    let dark = orange_ui_controls::ControlColors::from_visuals(&dark.visuals);
-                    let (first, split) = match choice {
-                        Light => (light, None),
-                        Dark => (dark, None),
-                        System => (light, Some(dark)),
-                    };
-                    orange_ui_controls::paint_theme_preview(&painter, sample, first, split);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::Role::RadioButton,
-                            ui.is_enabled(),
-                            preference == choice,
-                            name,
-                        )
-                    });
-                    painter.text(
-                        response.rect.center_bottom() - egui::vec2(0.0, 11.0),
-                        egui::Align2::CENTER_CENTER,
+            let (light, dark) = if self.high_contrast {
+                (
+                    orange_ui_controls::theme::Theme::high_contrast_light(),
+                    orange_ui_controls::theme::Theme::high_contrast_dark(),
+                )
+            } else {
+                (
+                    orange_ui_controls::theme::Theme::LIGHT,
+                    orange_ui_controls::theme::Theme::DARK,
+                )
+            };
+            let light = orange_ui_controls::ControlColors::from_palette(light);
+            let dark = orange_ui_controls::ControlColors::from_palette(dark);
+            let previews = [
+                (System, t("appearance-system")),
+                (Light, t("appearance-light")),
+                (Dark, t("appearance-dark")),
+            ];
+            let gap = ui.spacing().item_spacing;
+            orange_ui_controls::layout::ResponsiveGrid {
+                min_cell_width: 76.0,
+                max_columns: 3,
+            }
+            .show_with_gap(ui, previews.len(), gap, |ui, index| {
+                let (choice, name) = previews[index];
+                let width = ui.available_width();
+                let selected = self.theme_preset.is_none() && preference == choice;
+                let response = controls::button(
+                    ui,
+                    Surface::Dialog,
+                    Action::Toggle(selected),
+                    true,
+                    egui::Button::new(()).min_size(egui::vec2(width, 96.0)),
+                )
+                .labelled_by(label.id);
+                if !ui.is_rect_visible(response.rect) {
+                    return;
+                }
+                let sample = egui::Rect::from_min_max(
+                    response.rect.min + egui::vec2(5.0, 5.0),
+                    response.rect.max - egui::vec2(5.0, 30.0),
+                );
+                let painter = ui.painter_at(response.rect);
+                let (first, split) = match choice {
+                    Light => (light, None),
+                    Dark => (dark, None),
+                    System => (light, Some(dark)),
+                };
+                orange_ui_controls::paint_theme_preview(&painter, sample, first, split);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::RadioButton,
+                        ui.is_enabled(),
+                        selected,
                         name,
-                        egui::TextStyle::Body.resolve(ui.style()),
-                        ui.visuals().text_color(),
-                    );
-                    if response.clicked() {
-                        self.preferred_theme = Some(choice);
-                        crate::theme::apply_preference(ctx, choice, self.high_contrast);
-                    }
+                    )
+                });
+                painter.text(
+                    response.rect.center_bottom() - egui::vec2(0.0, 11.0),
+                    egui::Align2::CENTER_CENTER,
+                    name,
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                );
+                if response.clicked() {
+                    self.preferred_theme = Some(choice);
+                    self.theme_preset = None;
+                    self.apply_appearance(ctx);
                 }
             });
+        });
+        setting_row(ui, t("appearance-palette"), |ui, label| {
+            use orange_ui_controls::theme::ThemePreset;
+            let before = self.theme_preset;
+            let mut options = vec![(None, t("appearance-default-palette"))];
+            options.extend(ThemePreset::named().map(|preset| (Some(preset), preset.name())));
+            let caption = before.map_or(t("appearance-default-palette"), ThemePreset::name);
+            let id = ui.make_persistent_id("appearance-palette");
+            orange_ui_controls::select(
+                ui,
+                Surface::Dialog,
+                id,
+                &mut self.theme_preset,
+                caption,
+                &options,
+            )
+            .labelled_by(label.id);
+            if self.theme_preset != before {
+                self.preferred_theme
+                    .get_or_insert_with(|| ctx.options(|options| options.theme_preference));
+                self.apply_appearance(ctx);
+            }
+            if self.theme_preset.is_some() {
+                let width = ui.available_width();
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(width, 65.0), egui::Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    let colors = orange_ui_controls::ControlColors::from_palette(
+                        orange_ui_controls::UiTokens::resolve(ctx).theme,
+                    );
+                    orange_ui_controls::paint_theme_preview(
+                        &ui.painter_at(rect),
+                        rect,
+                        colors,
+                        None,
+                    );
+                }
+            }
         });
         let previous = self.high_contrast;
         orange_ui_controls::settings::switch_row(
@@ -817,8 +875,7 @@ impl Editor {
             t("appearance-high-contrast"),
         );
         if self.high_contrast != previous {
-            let preference = ctx.options(|options| options.theme_preference);
-            crate::theme::apply_preference(ctx, preference, self.high_contrast);
+            self.apply_appearance(ctx);
         }
     }
 
@@ -934,5 +991,6 @@ fn setting_row(
     title: &str,
     contents: impl FnOnce(&mut egui::Ui, &egui::Response),
 ) {
-    orange_ui_controls::settings::row(ui, title, CHOICE_WIDTH, contents);
+    let id = ui.make_persistent_id(("setting", title));
+    orange_ui_controls::settings::row_with_id(ui, id, title, CHOICE_WIDTH, contents);
 }

@@ -129,7 +129,7 @@ fn every_page_shows_its_components_at_narrow_and_wide_widths() {
             .map(|entry| entry.title)
             .chain(pages::PAGES.iter().map(|page| page.title))
             .chain(["System"])
-            .chain(PALETTES.map(|(label, _)| label))
+            .chain(PALETTES.map(orange_ui_controls::theme::ThemePreset::name))
             .chain([
                 "Parametric EQ and trumpet spectrum",
                 "Sortable track table",
@@ -298,7 +298,7 @@ fn profile_theme_switch() {
         gallery.palette = i % PALETTES.len() + 1;
         UiTokens::install(
             &ctx,
-            ThemeMode::Custom(PALETTES[gallery.palette - 1].1),
+            ThemeMode::Custom(PALETTES[gallery.palette - 1].theme()),
             gallery.density,
         );
         let mut output = ctx.run_ui(

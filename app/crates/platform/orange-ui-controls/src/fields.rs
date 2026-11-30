@@ -3,6 +3,19 @@ use egui::{Atom, AtomExt as _, Id, Rect, Response, Ui, WidgetAtom};
 
 use crate::{Surface, UiTokens};
 
+/// Focuses a text edit and selects its entire value. Call after drawing the edit.
+pub fn focus_and_select_all(response: &Response, value: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    response.request_focus();
+    if let Some(mut state) = egui::text_edit::TextEditState::load(&response.ctx, response.id) {
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(0),
+            CCursor::new(value.chars().count()),
+        )));
+        state.store(&response.ctx, response.id);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Validation<'a> {
     #[default]

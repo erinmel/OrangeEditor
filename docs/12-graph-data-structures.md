@@ -394,6 +394,7 @@ Writers persist size; accepted dimensions are finite and bounded to
 editor's note glyph keys. The `color` field accepts `theme-0` through `theme-9`,
 `note-info`, `note-success`, `note-warning`, `note-important`, `note-neutral`, and
 custom `#RRGGBB` values. Theme and note keys resolve against the active UI theme.
+New notes and notes without a saved color use `note-info`.
 Comments are editor-only layout: they add no graph node, port,
 or execution behavior.
 

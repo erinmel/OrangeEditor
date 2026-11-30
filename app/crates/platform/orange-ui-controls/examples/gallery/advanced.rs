@@ -765,37 +765,40 @@ impl Catalog {
                         const ITEM_COUNT: usize = 20_000;
                         let first_item = self.page.saturating_mul(self.page_size);
                         let before = self.page_size;
-                        let current = format!("{} per page", self.page_size);
-                        orange_ui_controls::select(
-                            ui,
-                            Surface::Card,
-                            egui::Id::unique("page-size"),
-                            &mut self.page_size,
-                            &current,
-                            &[
-                                (10, "10 per page"),
-                                (20, "20 per page"),
-                                (50, "50 per page"),
-                                (100, "100 per page"),
-                            ],
-                        );
-                        if before != self.page_size {
-                            self.page = first_item / self.page_size;
-                        }
-                        navigation::pagination_full(
-                            ui,
-                            &mut self.page,
-                            ITEM_COUNT.div_ceil(self.page_size),
-                            navigation::PageLabels {
-                                first: "First page",
-                                previous: "Previous page",
-                                next: "Next page",
-                                last: "Last page",
-                                page: "Page",
-                                jump: "Jump to page",
-                                of: "of",
-                            },
-                        );
+                        ui.horizontal_wrapped(|ui| {
+                            navigation::pagination_full(
+                                ui,
+                                &mut self.page,
+                                ITEM_COUNT.div_ceil(self.page_size),
+                                navigation::PageLabels {
+                                    first: "First page",
+                                    previous: "Previous page",
+                                    next: "Next page",
+                                    last: "Last page",
+                                    page: "Page",
+                                    jump: "Jump to page",
+                                    of: "of",
+                                },
+                            );
+                            let current = format!("{} per page", self.page_size);
+                            let id = ui.make_persistent_id("page-size");
+                            orange_ui_controls::select(
+                                ui,
+                                Surface::Card,
+                                id,
+                                &mut self.page_size,
+                                &current,
+                                &[
+                                    (10, "10 per page"),
+                                    (20, "20 per page"),
+                                    (50, "50 per page"),
+                                    (100, "100 per page"),
+                                ],
+                            );
+                            if before != self.page_size {
+                                self.page = self.page.saturating_mul(before) / self.page_size;
+                            }
+                        });
                         let start = self.page * self.page_size;
                         let end = (start + self.page_size).min(ITEM_COUNT);
                         ui.weak(format!("Tracks {}–{} of {ITEM_COUNT}", start + 1, end));

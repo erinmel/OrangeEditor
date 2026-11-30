@@ -31,6 +31,32 @@ pub(crate) fn menu_item(
     .inner
 }
 
+pub(crate) fn submenu(
+    ui: &mut egui::Ui,
+    label: &str,
+    width: f32,
+    enabled: bool,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+    let trigger = ui
+        .add_enabled_ui(enabled, |ui| {
+            orange_ui_controls::menu::row(ui, tokens, label, None, None, true)
+        })
+        .inner;
+    orange_ui_controls::overlay::show(
+        ui,
+        &trigger,
+        trigger.id.with("submenu"),
+        Some(width),
+        |ui| {
+            ui.set_width(ui.available_width().min(width));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            contents(ui);
+        },
+    );
+}
+
 /// What a right-click was on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {

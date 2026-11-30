@@ -108,6 +108,7 @@ pub struct CanvasComment {
 }
 
 impl CanvasComment {
+    pub const DEFAULT_COLOR: &str = "note-info";
     pub const DEFAULT_SIZE: [f32; 2] = [244.0, 116.0];
     pub const MIN_SIZE: [f32; 2] = [120.0, 72.0];
     pub const MAX_SIZE: [f32; 2] = [2000.0, 1200.0];
@@ -167,7 +168,10 @@ impl Draft {
                     size,
                     title: saved["title"].as_str().map(str::to_owned),
                     icon: saved["icon"].as_str().unwrap_or("note").to_owned(),
-                    color: saved["color"].as_str().unwrap_or("theme-0").to_owned(),
+                    color: saved["color"]
+                        .as_str()
+                        .unwrap_or(CanvasComment::DEFAULT_COLOR)
+                        .to_owned(),
                     text: saved["text"].as_str()?.to_owned(),
                 })
             })
@@ -182,7 +186,7 @@ impl Draft {
             size: CanvasComment::DEFAULT_SIZE,
             title: None,
             icon: "note".to_owned(),
-            color: "theme-0".to_owned(),
+            color: CanvasComment::DEFAULT_COLOR.to_owned(),
             text: text.to_owned(),
         })?;
         Ok(id)

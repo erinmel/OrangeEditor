@@ -35,17 +35,9 @@ use orange_ui_controls::{
     BorderPolicy, Density, SurfaceLayer, ThemeMode, UiTokens, components, theme::Theme,
 };
 
-const PALETTES: [(&str, Theme); 9] = [
-    ("Light", Theme::LIGHT),
-    ("Dark", Theme::DARK),
-    ("Monokai", Theme::MONOKAI),
-    ("Bubblegum", Theme::BUBBLEGUM),
-    ("High Contrast Light", Theme::high_contrast_light()),
-    ("High Contrast Dark", Theme::high_contrast_dark()),
-    ("Spruce", Theme::SPRUCE),
-    ("Parchment", Theme::PARCHMENT),
-    ("Midnight Contrast", Theme::MIDNIGHT_CONTRAST),
-];
+use orange_ui_controls::theme::ThemePreset;
+
+const PALETTES: [ThemePreset; ThemePreset::ALL.len()] = ThemePreset::ALL;
 
 /// Keeps the scroll extent stable while its measured content is outside the clip.
 #[derive(Default, Clone, Copy)]
@@ -621,7 +613,7 @@ impl Gallery {
         let current = self
             .palette
             .checked_sub(1)
-            .map_or("System", |index| PALETTES[index].0);
+            .map_or("System", |index| PALETTES[index].name());
         let chooser = orange_ui_controls::button(
             ui,
             orange_ui_controls::Surface::Panel,
@@ -1076,9 +1068,9 @@ impl Gallery {
         let previous = self.palette;
         ui.strong("Theme palettes");
         card_grid(ui, PALETTES.len() + 1, 106.0, max_columns, |ui, index| {
-            let (label, palette) = index
-                .checked_sub(1)
-                .map_or(("System", None), |i| (PALETTES[i].0, Some(PALETTES[i].1)));
+            let (label, palette) = index.checked_sub(1).map_or(("System", None), |i| {
+                (PALETTES[i].name(), Some(PALETTES[i].theme()))
+            });
             if theme_tile(ui, tokens, label, palette, index == self.palette).clicked() {
                 self.palette = index;
             }
@@ -1091,10 +1083,9 @@ impl Gallery {
     }
 
     fn install_palette(&self, ui: &Ui) {
-        let mode = self
-            .palette
-            .checked_sub(1)
-            .map_or(ThemeMode::System, |i| ThemeMode::Custom(PALETTES[i].1));
+        let mode = self.palette.checked_sub(1).map_or(ThemeMode::System, |i| {
+            ThemeMode::Custom(PALETTES[i].theme())
+        });
         UiTokens::install(ui.ctx(), mode, self.density);
     }
 }

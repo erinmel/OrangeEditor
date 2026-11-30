@@ -394,7 +394,13 @@ impl Editor {
             self.dock.active,
             self.dock.sizes,
             |ui, region| match region {
-                Region::Rail(area) => self.dock_tabs(ui, area, &mut slots, &reorder),
+                Region::Rail(area) => {
+                    if area < 2 {
+                        let edge = if area == 0 { Edge::Left } else { Edge::Right };
+                        self.side_toolbar_commands(ui, host, edge);
+                    }
+                    self.dock_tabs(ui, area, &mut slots, &reorder);
+                }
                 Region::Tool(tool) => self.dock_surface(ui, host, tool),
             },
         );
@@ -581,6 +587,8 @@ impl Editor {
                 &response,
                 response.id.with("context"),
                 |ui| {
+                    ui.set_width(ui.available_width().min(190.0));
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     if crate::menu::menu_item(ui, t("dock-hide-icon"), Some(icons::CLOSE), true)
                         .clicked()
                     {
@@ -626,6 +634,8 @@ impl Editor {
                 empty.request_focus();
             }
             orange_ui_controls::overlay::context_menu(ui, &empty, empty.id.with("context"), |ui| {
+                ui.set_width(ui.available_width().min(190.0));
+                ui.spacing_mut().item_spacing.y = 0.0;
                 ui.checkbox(&mut self.dock.names, t("dock-show-names"));
                 self.dock_add_menu(ui, area);
                 self.dock_add_spacing_menu(ui, area);
@@ -634,27 +644,37 @@ impl Editor {
     }
 
     fn dock_add_menu(&mut self, ui: &mut egui::Ui, area: usize) {
-        ui.add_enabled_ui(!self.dock.hidden.is_empty(), |ui| {
-            ui.menu_button(t("dock-add-icon"), |ui| {
-                for tool in Tool::ALL {
-                    if self.dock.hidden.contains(&tool)
-                        && crate::menu::menu_item(ui, t(tool.key()), Some(tool.icon()), true)
-                            .clicked()
-                    {
-                        self.move_dock_tool(tool, area, None);
-                        ui.close();
-                    }
+        let available =
+            |dock: &Dock, tool| dock.hidden.contains(&tool) || dock.area(tool) != Some(area);
+        let enabled = Tool::ALL
+            .into_iter()
+            .any(|tool| available(&self.dock, tool));
+        crate::menu::submenu(ui, t("dock-add-icon"), 170.0, enabled, |ui| {
+            for tool in Tool::ALL {
+                if available(&self.dock, tool)
+                    && crate::menu::menu_item(ui, t(tool.key()), Some(tool.icon()), true).clicked()
+                {
+                    self.move_dock_tool(tool, area, None);
+                    orange_ui_controls::overlay::close(
+                        ui,
+                        orange_ui_controls::overlay::MenuCloseBehavior::CloseAll,
+                    );
+                    break;
                 }
-            });
+            }
         });
     }
 
     fn dock_add_spacing_menu(&mut self, ui: &mut egui::Ui, area: usize) {
-        ui.menu_button(t("toolbar-add-spacing"), |ui| {
+        crate::menu::submenu(ui, t("toolbar-add-spacing"), 190.0, true, |ui| {
             for kind in Spacing::ALL {
                 if crate::menu::menu_item(ui, t(kind.add_key()), None, true).clicked() {
                     self.dock.add_spacing(kind, area);
-                    ui.close();
+                    orange_ui_controls::overlay::close(
+                        ui,
+                        orange_ui_controls::overlay::MenuCloseBehavior::CloseAll,
+                    );
+                    break;
                 }
             }
         });
@@ -804,6 +824,66 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn add_icon_moves_and_restores_a_hidden_tool_through_a_bounded_submenu() {
+        use orange_testkit::ui::{click, text_center};
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new();
+        editor.dock.hide(Tool::Types);
+        let mut frame = |events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 480.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.set_width(30.0);
+                    let anchor = ui.allocate_response(egui::vec2(30.0, 30.0), egui::Sense::click());
+                    orange_ui_controls::overlay::context_menu(
+                        ui,
+                        &anchor,
+                        egui::Id::unique("add-icons-test"),
+                        |ui| {
+                            ui.set_width(170.0);
+                            editor.dock_add_menu(ui, 1);
+                        },
+                    );
+                },
+            );
+            let add = text_center(&output.shapes, t("dock-add-icon"));
+            let target = text_center(&output.shapes, t(Tool::Types.key()));
+            if let Some(target) = target {
+                assert!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == t(Tool::Types.key())))
+                    .any(|shape| shape.clip_rect.contains(target) && shape.clip_rect.width() <= 200.0));
+            }
+            output.drop_without_applying_deltas();
+            (add, target)
+        };
+        frame(vec![]);
+        click(
+            egui::pos2(15.0, 15.0),
+            egui::PointerButton::Secondary,
+            |events| {
+                frame(events);
+            },
+        );
+        let add = frame(vec![]).0.unwrap();
+        click(add, egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+        let tool = frame(vec![]).1.unwrap();
+        click(tool, egui::PointerButton::Primary, |events| {
+            frame(events);
+        });
+        assert_eq!(editor.dock.area(Tool::Types), Some(1));
+        assert!(editor.dock.visible(Tool::Types));
+        assert!(!editor.dock.hidden.contains(&Tool::Types));
+    }
 
     #[test]
     fn rail_has_one_tab_stop_and_uses_the_remapped_palette_shortcut() {

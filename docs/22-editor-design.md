@@ -29,12 +29,24 @@ reserved gutter.
 
 The Settings sidebar groups General display, Panels, Toolbar, and Canvas under
 Display and canvas. Search narrows the tree to matching pages. General display
-sets separate corner radii for docks, windows, menus, and controls. Panels
+groups the System, Light and Dark previews with the named color palettes and
+High contrast. Named palettes use stable preference keys and the same catalog
+as the Gallery. Returning to the default palette restores the last base
+appearance. High contrast takes precedence over standard palettes while on.
+General display also sets separate corner radii for docks, windows, menus, and controls. Panels
 controls icon names and status items. Optional CPU and network readings are
 system-wide and sampled by the desktop.
 
-The status bar uses icons for execution and unsaved changes. Scrolling over the
-zoom percentage zooms the canvas around its center.
+The bottom toolbar shows workspace status, including unsaved changes, and
+offers its own customization menu. Run and Stop show execution state on their
+command. Scrolling over the zoom percentage zooms the canvas around its center.
+
+Commands can move among the top toolbar, bottom toolbar, and either side rail
+by drag or from their placement menu. Both horizontal bars have Left, Center,
+and Right groups. Customize toolbar provides the same placement controls for
+hidden commands and commands that have overflowed. Dock panel icons move
+between dock rails. Add icon can restore a hidden panel icon or move one from
+another rail into the current rail.
 
 The toolbar menu shows or hides commands and adds fixed or flexible spacers and
 separators. At narrow widths labelled overflow actions remain executable. Run,
@@ -318,7 +330,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   filters by label, keywords and ancestors and opens matching branches while
   searching. `menu` owns item-list menus, menu rows and owned menu content.
   Comment and group context commands use the shared flat dialog menu rows.
-  Comment group membership appears at the first menu level alongside Properties.
+  Comment menus expose Rename, Icon, Color and Group directly. Rename commits
+  on Apply or Enter. Closing the submenu discards the draft.
   A canvas card uses the same rounding for its body, header and focus outline.
   Text on tinted canvas headers adjusts to the actual fill for contrast.
   `crate::modal` is the only modal builder: it applies the shared scrim and
@@ -566,8 +579,10 @@ Click either connector, then click the opposite endpoint to wire without draggin
   draft. Date and time popups provide scrolling when the viewport is short.
   Calendar arrow navigation preserves the weekday when moving by a week.
   Repeating intervals carry their own unit.
-  Full pagination includes first and last controls, numbered pages and a
-  validated jump field. The Gallery left-aligns tracks under pagination and keeps
+  Large collections use one pagination strip with previous and next controls
+  and a page counter that opens the validated jump field. First and last
+  actions move into the jump menu when horizontal space is limited.
+  The Gallery left-aligns tracks under pagination and keeps
   the first visible item in view when the page size changes. Workflow steps have
   their own section.
 
@@ -864,15 +879,15 @@ normalization and typo matching for those aliases.
   Group, Ungroup, Arrange, Unlink and Fit to view use the same icon buttons as
   Undo and Redo and sit next to them in the same row. Selection actions are enabled
   when the selection supports them. Snap to grid shows its active state on the toolbar.
-* The workspace starts with both side docks visible. The bottom bar puts the node dock toggle
-  and zoom at the left, the inspector dock toggle at the right, and Problems, Log and
-  running status in the center. Properties and Packages share the inspector's top tabs.
-  Problems and Log share the same resizable panel. The controls wrap in narrow windows.
+* The workspace starts with both side docks visible. The bottom toolbar starts
+  with zoom and workspace status at the left. Command placement and overflow
+  follow the toolbar layout. Properties and Packages share the inspector's top tabs.
+  Problems and Log share the same resizable panel.
   Ctrl/Cmd+1 and Ctrl/Cmd+2 toggle the left and right docks. The right dock
   reopens to its last tab. Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G
   ungroups the selected frame. Alt+G switches snapping.
-* The desktop title follows the current file name. Running, Stopped or No graph
-  and the unsaved indicator remain in the status bar.
+* The desktop title follows the current file name. Unsaved changes appear in the
+  bottom toolbar when its unsaved indicator is enabled.
 * Settings uses a centered, resizable dialog with a search field above the text
   navigation in the left sidebar, an independently scrolling content pane, and a
   Done button spanning the left sidebar. On compact windows with a top navigation

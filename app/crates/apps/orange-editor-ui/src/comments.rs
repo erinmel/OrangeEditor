@@ -370,18 +370,18 @@ pub(super) fn card(
         ui.spacing_mut().item_spacing.y = 0.0;
         if comment_command(ui, icons::EDIT, t("canvas-comment-edit")).clicked() {
             result = Some(Action::Edit(current.clone()));
-            ui.close();
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
         if let Some(rename) = comment_rename(ui, &current) {
             result = Some(rename);
         }
         if comment_command(ui, icons::COPY, t("canvas-comment-copy-text")).clicked() {
             ui.ctx().copy_text(current.text.clone());
-            ui.close();
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
         if comment_command(ui, icons::DUPLICATE, t("duplicate")).clicked() {
             result = Some(Action::Duplicate(current.clone()));
-            ui.close();
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
         comment_submenu(ui, t("canvas-comment-icon"), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -396,7 +396,7 @@ pub(super) fn card(
                         .on_hover_text(t(label));
                     if button.clicked() {
                         result = Some(Action::SetIcon(current.id.clone(), key.to_owned()));
-                        ui.close();
+                        overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                     }
                 }
             });
@@ -411,7 +411,7 @@ pub(super) fn card(
                         .clicked()
                     {
                         result = Some(Action::SetColor(current.id.clone(), key.into()));
-                        ui.close();
+                        overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                     }
                 }
             });
@@ -420,7 +420,7 @@ pub(super) fn card(
                     let key = format!("theme-{index}");
                     if note_swatch(ui, color.to_srgba_unmultiplied(), current.color == key) {
                         result = Some(Action::SetColor(current.id.clone(), key));
-                        ui.close();
+                        overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                     }
                 }
             });
@@ -433,7 +433,7 @@ pub(super) fn card(
                             && note_swatch(ui, rgba, current.color == *color)
                         {
                             result = Some(Action::SetColor(current.id.clone(), color.clone()));
-                            ui.close();
+                            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                         }
                     }
                 });
@@ -451,6 +451,7 @@ pub(super) fn card(
                     properties::color_picker_labels(),
                 ) {
                     result = Some(Action::SetColor(current.id.clone(), color_token(color)));
+                    overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                 }
             });
         });
@@ -463,7 +464,7 @@ pub(super) fn card(
                     && comment_command(ui, icons::UNGROUP, t("canvas-comment-ungroup")).clicked()
                 {
                     result = Some(Action::AssignGroup(current.id.clone(), None));
-                    ui.close();
+                    overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                 }
                 for group in groups {
                     if current_group.is_some_and(|current| current.id == group.id) {
@@ -474,14 +475,14 @@ pub(super) fn card(
                             current.id.clone(),
                             Some(group.id.clone()),
                         ));
-                        ui.close();
+                        overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                     }
                 }
             });
         }
         if comment_command(ui, icons::DELETE, t("delete")).clicked() {
             result = Some(Action::Delete(current.id.clone()));
-            ui.close();
+            overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
     });
     result
@@ -489,7 +490,7 @@ pub(super) fn card(
 
 pub(super) fn preview(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) {
     let ink = ui.visuals().text_color();
-    let color = theme_palette(ui)[0];
+    let color = note_accent(ui, CanvasComment::DEFAULT_COLOR);
     let background = ui.visuals().panel_fill.lerp_to_gamma(color, 0.2);
     painter.rect_filled(rect, 5.0, background);
     painter.rect_stroke(
@@ -539,7 +540,7 @@ impl Editor {
                     size: CanvasComment::DEFAULT_SIZE,
                     title: None,
                     icon: "note".to_owned(),
-                    color: "theme-0".to_owned(),
+                    color: CanvasComment::DEFAULT_COLOR.to_owned(),
                     text: String::new(),
                 });
                 true
@@ -756,14 +757,30 @@ fn comment_rename(ui: &mut egui::Ui, comment: &CanvasComment) -> Option<Action> 
 }
 
 fn comment_submenu(ui: &mut egui::Ui, label: &str, show: impl FnOnce(&mut egui::Ui)) {
-    let tokens = orange_ui_controls::UiTokens::for_surface(ui, orange_ui_controls::Surface::Dialog);
-    let trigger = orange_ui_controls::menu::row(ui, tokens, label, None, None, true);
-    overlay::show(ui, &trigger, trigger.id.with("submenu"), None, show);
+    crate::menu::submenu(ui, label, 220.0, true, show);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_comment_preview_and_document_use_the_same_info_color() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let mut editor = Editor::new();
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        assert!(editor.add_canvas_comment([10.0, 20.0]));
+        assert_eq!(editor.comment_edit.as_ref().unwrap().color, "note-info");
+        let saved = editor
+            .document
+            .as_ref()
+            .unwrap()
+            .draft
+            .comments()
+            .next()
+            .unwrap();
+        assert_eq!(saved.color, "note-info");
+    }
 
     #[test]
     fn a_note_title_is_staged_until_enter_and_escape_discards_it() {
