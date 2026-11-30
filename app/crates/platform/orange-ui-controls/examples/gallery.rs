@@ -112,6 +112,7 @@ struct Gallery {
     rail_position: f32,
     patterns: advanced::Catalog,
     files: files::Files,
+    workspace: workspace::Workspace,
     shot: Option<Shot>,
     swatch_path: Option<std::path::PathBuf>,
     swatches: orange_ui_controls::color_picker::PaletteHistory,
@@ -212,6 +213,7 @@ impl Default for Gallery {
             rail_position: 0.0,
             patterns: advanced::Catalog::default(),
             files: files::Files::default(),
+            workspace: workspace::Workspace::default(),
             shot: Shot::from_env(),
             swatch_path: None,
             swatches: Default::default(),
@@ -249,6 +251,7 @@ impl Gallery {
         let tokens = UiTokens::resolve(ui.ctx());
         ui.visuals_mut().panel_fill = tokens.theme.layer(SurfaceLayer::Base);
         tokens.scope(ui, None, |ui, tokens| {
+            self.media.update(ui.ctx());
             egui::Panel::top("gallery-header")
                 .show_separator_line(false)
                 .frame(
@@ -260,7 +263,6 @@ impl Gallery {
                         .inner_margin(tokens.density.spacing().md),
                 )
                 .show(ui, |ui| self.header(ui, tokens));
-            self.media.update(ui.ctx());
             let content = ui
                 .available_rect_before_wrap()
                 .shrink(tokens.density.spacing().xs);
@@ -296,6 +298,7 @@ impl Gallery {
                 None,
                 |ui| self.appearance_options(ui, tokens),
             );
+            self.media.capture_status(ui);
         });
     }
 
@@ -566,7 +569,7 @@ impl Gallery {
             Part::Recorder => self.media.recorder(ui, tokens),
             Part::Video => self.media.video(ui, tokens),
             Part::Camera => self.media.camera(ui),
-            Part::Toolbar => workspace::show(ui, tokens),
+            Part::Toolbar => workspace::show(ui, tokens, &mut self.workspace),
             Part::Catalogue => {
                 components::card(ui, tokens, |ui| self.catalogue_example(ui, tokens));
             }
@@ -1215,6 +1218,11 @@ fn main() -> eframe::Result {
             #[cfg(feature = "icons")]
             orange_ui_controls::icons::install(&creation.egui_ctx);
             let mut gallery = Gallery::default();
+            if gallery.shot.is_none()
+                && let Some(path) = color_history::state_path("gallery-toolbar.txt")
+            {
+                gallery.workspace = workspace::Workspace::load(path);
+            }
             if gallery.shot.is_none()
                 && let Some(path) = color_history::path()
             {

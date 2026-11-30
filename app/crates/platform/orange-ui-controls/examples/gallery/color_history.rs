@@ -10,6 +10,10 @@ pub(super) fn path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("ORANGE_GALLERY_COLOR_HISTORY") {
         return (!path.is_empty()).then(|| PathBuf::from(path));
     }
+    state_path("gallery-colors.txt")
+}
+
+pub(super) fn state_path(name: &str) -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
@@ -21,7 +25,7 @@ pub(super) fn path() -> Option<PathBuf> {
                 std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
             })
     };
-    base.map(|base| base.join("OrangeEditor").join("gallery-colors.txt"))
+    base.map(|base| base.join("OrangeEditor").join(name))
 }
 
 pub(super) fn read(path: &Path) -> PaletteHistory {
@@ -46,21 +50,31 @@ pub(super) fn read(path: &Path) -> PaletteHistory {
 }
 
 pub(super) fn save(path: &Path, history: &PaletteHistory) -> std::io::Result<()> {
+    write_state(path, |file| {
+        for (group, colors) in [
+            ("recent", &history.recent),
+            ("favorites", &history.favorites),
+        ] {
+            write!(file, "{group}")?;
+            for &color in colors {
+                write!(file, " {:08X}", u32::from_be_bytes(color))?;
+            }
+            writeln!(file)?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn write_state(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|path| !path.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create(&temp)?;
-    for (group, colors) in [
-        ("recent", &history.recent),
-        ("favorites", &history.favorites),
-    ] {
-        write!(file, "{group}")?;
-        for &color in colors {
-            write!(file, " {:08X}", u32::from_be_bytes(color))?;
-        }
-        writeln!(file)?;
-    }
+    write(&mut file)?;
     file.sync_all()?;
     drop(file);
     fs::rename(temp, path)

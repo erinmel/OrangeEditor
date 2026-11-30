@@ -235,7 +235,16 @@ pub fn retain_overflow_focus(
             trigger.request_focus();
         }
     } else {
-        if on_trigger {
+        let focused_child = state.trigger.is_some_and(|trigger| {
+            let popup = trigger.with("toolbar-overflow");
+            let child = ui.data_mut(|data| {
+                data.remove_temp::<Option<egui::Id>>(popup.with("child-focus"))
+                    .flatten()
+            });
+            crate::overlay::close_id(ui.ctx(), popup);
+            child.is_some() && child == focused
+        });
+        if on_trigger || focused_child {
             let next = visible
                 .iter()
                 .find(|item| item.enabled() && !state.visible.contains(&item.id))
@@ -391,4 +400,70 @@ fn overflow_returns_focus_to_the_displaced_command_after_resize() {
         .drop_without_applying_deltas();
         assert!(ctx.memory(|memory| memory.has_focus(expected)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn widening_the_toolbar_closes_overflow_and_recovers_focused_child() {
+    let ctx = egui::Context::default();
+    let key = egui::Id::unique("open-overflow-resize");
+    let frame = |wide: bool, events| {
+        let mut ids = (egui::Id::NULL, egui::Id::NULL);
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let visible = wide.then(|| ui.button("Save"));
+                let trigger = (!wide).then(|| {
+                    crate::layout::toolbar_overflow_with_sense(
+                        ui,
+                        "More",
+                        egui::Sense::click(),
+                        |ui, entered| {
+                            let command = ui.button("Save");
+                            if entered {
+                                command.request_focus();
+                            }
+                        },
+                    )
+                });
+                retain_overflow_focus(ui, key, visible.as_slice(), trigger.as_ref());
+                ids = (
+                    trigger
+                        .as_ref()
+                        .map_or(egui::Id::NULL, |response| response.id),
+                    visible
+                        .as_ref()
+                        .map_or(egui::Id::NULL, |response| response.id),
+                );
+            },
+        )
+        .drop_without_applying_deltas();
+        ids
+    };
+    let (trigger, _) = frame(false, vec![]);
+    ctx.memory_mut(|memory| memory.request_focus(trigger));
+    frame(
+        false,
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    frame(false, vec![]);
+    assert!(
+        ctx.memory(|memory| memory.focused())
+            .is_some_and(|id| id != trigger)
+    );
+    let (_, visible) = frame(true, vec![]);
+    assert!(ctx.memory(|memory| memory.has_focus(visible)));
+    assert!(!crate::overlay::is_open(
+        &ctx,
+        trigger.with("toolbar-overflow")
+    ));
 }

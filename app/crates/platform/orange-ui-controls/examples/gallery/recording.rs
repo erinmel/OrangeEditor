@@ -22,7 +22,8 @@ pub(super) struct Recording {
     stream: Option<cpal::Stream>,
     capture: Arc<Capture>,
     rate: u32,
-    started: Instant,
+    last_progress: Instant,
+    last_samples: usize,
 }
 
 impl Recording {
@@ -71,7 +72,8 @@ impl Recording {
             stream: Some(stream),
             capture,
             rate,
-            started: Instant::now(),
+            last_progress: Instant::now(),
+            last_samples: 0,
         })
     }
 
@@ -87,10 +89,23 @@ impl Recording {
         self.running() && self.len() == 0
     }
 
-    pub(super) fn input_timed_out(&self) -> bool {
-        self.waiting_for_input()
-            && !self.paused()
-            && self.started.elapsed() >= Duration::from_secs(3)
+    pub(super) fn input_timed_out(&mut self) -> bool {
+        self.running() && self.input_timed_out_at(Instant::now())
+    }
+
+    pub(super) fn full(&self) -> bool {
+        self.len() >= self.capture.samples.len()
+    }
+
+    fn input_timed_out_at(&mut self, now: Instant) -> bool {
+        let samples = self.len();
+        if samples != self.last_samples {
+            self.last_samples = samples;
+            self.last_progress = now;
+        }
+        !self.paused()
+            && !self.full()
+            && now.saturating_duration_since(self.last_progress) >= Duration::from_secs(3)
     }
 
     pub(super) fn running(&self) -> bool {
@@ -104,7 +119,7 @@ impl Recording {
     pub(super) fn toggle_pause(&mut self) {
         self.capture.paused.fetch_xor(true, Ordering::Relaxed);
         self.capture.peak.store(0, Ordering::Relaxed);
-        self.started = Instant::now();
+        self.last_progress = Instant::now();
     }
 
     pub(super) fn peak(&self) -> f32 {
@@ -191,23 +206,48 @@ where
     )
 }
 
-#[test]
-fn elapsed_uses_captured_frames_and_preserves_short_takes() {
-    let recording = Recording {
+#[cfg(test)]
+fn simulated_recording(now: Instant, capacity: usize) -> Recording {
+    Recording {
         stream: None,
         rate: 48_000,
-        started: Instant::now(),
+        last_progress: now,
+        last_samples: 0,
         capture: Arc::new(Capture {
-            samples: Box::new([]),
+            samples: (0..capacity).map(|_| AtomicU32::new(0)).collect(),
             captured: AtomicUsize::new(0),
             peak: AtomicU32::new(0),
             paused: AtomicBool::new(false),
             fault: Mutex::new(None),
         }),
-    };
+    }
+}
+
+#[test]
+fn elapsed_uses_captured_frames_and_preserves_short_takes() {
+    let recording = simulated_recording(Instant::now(), 6_000);
     assert_eq!(recording.elapsed(), Duration::ZERO);
     recording.capture.captured.store(6_000, Ordering::Release);
     assert_eq!(recording.elapsed(), Duration::from_millis(125));
+    assert!(recording.full());
+}
+
+#[test]
+fn input_timeout_tracks_the_last_frames_and_skips_paused_or_full_takes() {
+    let start = Instant::now();
+    let mut recording = simulated_recording(start, 2);
+    let at = |seconds| start + Duration::from_secs(seconds);
+    assert!(!recording.input_timed_out_at(at(2)));
+    recording.capture.captured.store(1, Ordering::Release);
+    assert!(!recording.input_timed_out_at(at(3)));
+    assert!(!recording.input_timed_out_at(at(5)));
+    assert!(recording.input_timed_out_at(at(6)));
+    recording.capture.paused.store(true, Ordering::Relaxed);
+    assert!(!recording.input_timed_out_at(at(10)));
+    recording.capture.paused.store(false, Ordering::Relaxed);
+    recording.capture.captured.store(2, Ordering::Release);
+    assert!(!recording.input_timed_out_at(at(10)));
+    assert!(!recording.input_timed_out_at(at(20)));
 }
 
 /// Needs a microphone: `cargo test -p orange-ui-controls --example gallery -- --ignored microphone`
@@ -232,4 +272,16 @@ fn microphone_delivers_samples() {
     );
     recording.stop();
     assert!(recording.len() > 0, "no samples arrived");
+    let (samples, rate) = recording.samples();
+    let playback =
+        super::playback::Playback::start(samples, rate, 0.0, 0.0, 1.0).expect("start muted replay");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(playback.position() > 0.0, "muted replay did not advance");
+    playback.seek(0.75);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        playback.position() > 0.75,
+        "muted replay did not advance after seek"
+    );
+    assert!(!playback.fault(), "muted replay reported an output fault");
 }

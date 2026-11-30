@@ -992,6 +992,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_stereo_wav_keeps_silence_and_transient_aligned_with_seek() {
+        let path = std::env::temp_dir().join(format!(
+            "orange-gallery-transient-{}.wav",
+            std::process::id()
+        ));
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 8_192,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let frames = 65_536;
+        let hit = frames * 3 / 4;
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for frame in 0..frames {
+            let [left, right] = if frame == hit {
+                [16_384_i16, -8_192]
+            } else {
+                [0, 0]
+            };
+            writer.write_sample(left).unwrap();
+            writer.write_sample(right).unwrap();
+        }
+        writer.finalize().unwrap();
+        let loaded = Clip::read(&path);
+        std::fs::remove_file(&path).unwrap();
+        let clip = loaded.unwrap();
+        let slot = hit * clip.waveform.len() / frames;
+        assert_eq!(clip.waveform[slot - 1].peak().min, 0.0);
+        assert_eq!(clip.waveform[slot - 1].peak().max, 0.0);
+        assert_eq!(clip.waveform[slot].peak().min, -0.25);
+        assert_eq!(clip.waveform[slot].peak().max, 0.5);
+        assert!((clip.seconds - 8.0).abs() < f32::EPSILON);
+        let (detail, start) = clip.detail_at(0.75, 10);
+        assert_eq!(start + detail.len() / 2, hit);
+        assert_eq!(detail[hit - start], 0.125);
+        assert_eq!(detail[hit - start - 1], 0.0);
+    }
+
+    #[test]
     fn loaded_stereo_wav_provides_preview_peaks_and_mono_playback_frames() {
         let path =
             std::env::temp_dir().join(format!("orange-gallery-preview-{}.wav", std::process::id()));

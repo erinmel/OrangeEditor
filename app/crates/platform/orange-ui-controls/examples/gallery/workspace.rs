@@ -1,14 +1,20 @@
-use egui::{Button, Direction, Rect, Sense, Ui, pos2, vec2};
-use orange_ui_controls::{Surface, UiTokens, continuous_slider, drag_feedback, layout};
+use egui::{Button, Direction, Rect, Response, Sense, Ui, pos2, vec2};
 use orange_ui_controls::{
-    menu::MenuTrigger,
+    ButtonSpec, ButtonStyle, ButtonTone, button_with, icons,
+    menu::{self, MenuItem, MenuLayout, MenuTrigger},
     toolbar::{self as bars, Edge, Spacing},
+};
+use orange_ui_controls::{Surface, UiTokens, continuous_slider, drag_feedback, layout};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Item {
     Open,
     Save,
+    SaveAs,
     Undo,
     Divider,
     Fit,
@@ -16,14 +22,35 @@ enum Item {
 }
 
 impl Item {
+    const CUSTOMIZABLE: [Self; 6] = [
+        Self::Open,
+        Self::Save,
+        Self::Undo,
+        Self::Divider,
+        Self::Fit,
+        Self::Run,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             Self::Open => "Open",
             Self::Save => "Save",
+            Self::SaveAs => "Save As…",
             Self::Undo => "Undo",
             Self::Divider => "Divider",
             Self::Fit => "Fit",
             Self::Run => "Run",
+        }
+    }
+
+    fn glyph(self) -> char {
+        match self {
+            Self::Open => '\u{e2c8}',
+            Self::Save | Self::SaveAs => '\u{e161}',
+            Self::Undo => '\u{e166}',
+            Self::Fit => '\u{e56b}',
+            Self::Run => '\u{e037}',
+            Self::Divider => '\u{e15b}',
         }
     }
 
@@ -37,36 +64,82 @@ impl Item {
     }
 }
 
-#[derive(Clone)]
-struct Workspace {
+pub(super) struct Workspace {
     toolbar_width: f32,
     areas: [Vec<Item>; 2],
     active: Option<Item>,
     rail_spacing: Vec<Spacing>,
+    prefs_path: Option<PathBuf>,
 }
 
 impl Default for Workspace {
     fn default() -> Self {
         Self {
-            toolbar_width: 248.0,
-            areas: [
-                vec![
-                    Item::Open,
-                    Item::Save,
-                    Item::Undo,
-                    Item::Divider,
-                    Item::Fit,
-                    Item::Run,
-                ],
-                Vec::new(),
-            ],
+            toolbar_width: 328.0,
+            areas: [Item::CUSTOMIZABLE.to_vec(), Vec::new()],
             active: None,
             rail_spacing: vec![Spacing::Divider],
+            prefs_path: None,
         }
     }
 }
 
 impl Workspace {
+    pub(super) fn load(path: PathBuf) -> Self {
+        let mut workspace = Self {
+            prefs_path: Some(path),
+            ..Self::default()
+        };
+        if let Some(text) = workspace
+            .prefs_path
+            .as_ref()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            && let ["gallery-toolbar-v1", toolbar, available, rail] =
+                text.lines().collect::<Vec<_>>().as_slice()
+        {
+            let mut remaining = Item::CUSTOMIZABLE.to_vec();
+            workspace.areas = [*toolbar, *available].map(|line| {
+                line.split_ascii_whitespace()
+                    .filter_map(|label| {
+                        let index = remaining.iter().position(|item| item.label() == label)?;
+                        Some(remaining.remove(index))
+                    })
+                    .collect()
+            });
+            workspace.areas[1].extend(remaining);
+            workspace.rail_spacing = rail
+                .split_ascii_whitespace()
+                .filter_map(|label| match label {
+                    "fixed" => Some(Spacing::Fixed),
+                    "flex" => Some(Spacing::Flexible),
+                    "divider" => Some(Spacing::Divider),
+                    _ => None,
+                })
+                .collect();
+        }
+        workspace
+    }
+
+    fn save(&self, path: &Path) -> std::io::Result<()> {
+        super::color_history::write_state(path, |file| {
+            writeln!(file, "gallery-toolbar-v1")?;
+            for area in &self.areas {
+                for item in area {
+                    write!(file, "{} ", item.label())?;
+                }
+                writeln!(file)?;
+            }
+            for spacing in &self.rail_spacing {
+                let label = match spacing {
+                    Spacing::Fixed => "fixed",
+                    Spacing::Flexible => "flex",
+                    Spacing::Divider => "divider",
+                };
+                write!(file, "{label} ")?;
+            }
+            writeln!(file)
+        })
+    }
     fn move_item(&mut self, item: Item, area: usize, before: Option<Item>) {
         if before == Some(item) {
             return;
@@ -80,32 +153,48 @@ impl Workspace {
             .unwrap_or(items.len());
         items.insert(index, item);
     }
+
+    fn enabled(&self, item: Item) -> bool {
+        item != Item::Undo || self.active.is_some_and(|last| last != Item::Undo)
+    }
 }
 
-pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
+pub(super) fn show(ui: &mut Ui, tokens: UiTokens, workspace: &mut Workspace) {
     let id = ui.scope_id().with("example-workspace");
-    let mut workspace = ui
-        .data(|data| data.get_temp::<Workspace>(id))
-        .unwrap_or_default();
-    let label = ui.label(format!("Toolbar width · {:.0} px", workspace.toolbar_width));
-    continuous_slider(
-        ui,
-        Surface::Card,
-        &mut workspace.toolbar_width,
-        112.0..=400.0,
-    )
-    .labelled_by(label.id);
+    let before = workspace
+        .prefs_path
+        .as_ref()
+        .map(|_| (workspace.areas.clone(), workspace.rail_spacing.clone()));
+    ui.heading("Workspace toolbar");
+    ui.scope(|ui| {
+        ui.set_width(ui.available_width().min(400.0));
+        let label = ui.label(format!("Toolbar width · {:.0} pt", workspace.toolbar_width));
+        continuous_slider(
+            ui,
+            Surface::Card,
+            &mut workspace.toolbar_width,
+            96.0..=400.0,
+        )
+        .labelled_by(label.id);
+    });
     ui.scope(|ui| {
         ui.set_width(workspace.toolbar_width.min(ui.available_width()));
-        layout::toolbar(ui, tokens, |ui| toolbar(ui, &mut workspace));
+        layout::toolbar(ui, tokens, |ui| {
+            ui.set_min_width(ui.available_width());
+            toolbar(ui, tokens, id, workspace);
+        });
     });
-    ui.label(workspace.active.map_or("No command selected", Item::label));
-    vertical_toolbar(ui, tokens, id, &mut workspace);
+    ui.weak(workspace.active.map_or_else(
+        || "Resize the preview to try overflow.".to_owned(),
+        |item| format!("Last command · {}", item.label()),
+    ));
+    vertical_toolbar(ui, tokens, id, workspace);
     let reorder = drag_feedback::Reorder::new(id);
     let mut zones = [Rect::NOTHING; 2];
     let mut slots = Vec::new();
     let mut pending_move = None;
-    ui.weak("Drag a grip to reorder or move a command. Open a command for keyboard actions.");
+    ui.heading("Customize toolbar");
+    ui.weak("Drag a grip to move a command, or open its menu to move it with the keyboard.");
     ui.columns(2, |columns| {
         for (area, (ui, label)) in columns
             .iter_mut()
@@ -216,64 +305,81 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     if let Some((item, area, before)) = pending_move {
         workspace.move_item(item, area, before);
     }
-    ui.data_mut(|data| data.insert_temp(id, workspace));
+    if let Some((areas, rail)) = before
+        && (areas != workspace.areas || rail != workspace.rail_spacing)
+        && let Some(path) = &workspace.prefs_path
+        && let Err(error) = workspace.save(path)
+    {
+        eprintln!("Gallery toolbar: {error}");
+    }
 }
 
 fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspace) {
     ui.horizontal(|ui| {
-        layout::island(tokens, tokens.theme.radii().radius_md).show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.set_width(32.0);
-                let flex_count = workspace
-                    .rail_spacing
-                    .iter()
-                    .filter(|&&kind| kind == Spacing::Flexible)
-                    .count();
-                let fixed_extent: f32 = workspace
-                    .rail_spacing
-                    .iter()
-                    .map(|kind| kind.extent(0.0))
-                    .sum();
-                let flexible = ((85.0 - fixed_extent) / flex_count.max(1) as f32).max(12.0);
-                for (index, (item, glyph)) in [(Item::Open, '\u{e2c8}'), (Item::Run, '\u{e037}')]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index == 1 {
-                        for &spacing in &workspace.rail_spacing {
-                            let (rect, _) = ui.allocate_exact_size(
-                                vec2(30.0, spacing.extent(flexible)),
-                                Sense::hover(),
-                            );
-                            spacing.paint(ui, rect, Edge::Left);
-                        }
-                    }
-                    let button = bars::rail_button(
-                        ui,
-                        id.with(item),
-                        workspace.active == Some(item),
-                        None,
-                        Sense::click(),
-                        |ui, rect, ink| {
-                            orange_ui_controls::icons::paint_centered(
-                                ui.painter(),
-                                rect.center(),
-                                glyph,
-                                16.0,
-                                ink,
+        let width = 32.0 + 2.0 * tokens.density.spacing().sm;
+        ui.allocate_ui_with_layout(
+            vec2(width, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                layout::island(tokens, tokens.theme.radii().radius_md).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.set_width(32.0);
+                        let flex_count = workspace
+                            .rail_spacing
+                            .iter()
+                            .filter(|&&kind| kind == Spacing::Flexible)
+                            .count();
+                        let fixed_extent: f32 = workspace
+                            .rail_spacing
+                            .iter()
+                            .map(|kind| kind.extent(0.0))
+                            .sum();
+                        let flexible = ((85.0 - fixed_extent) / flex_count.max(1) as f32).max(12.0);
+                        let items = [Item::Open, Item::Fit, Item::Run];
+                        let ids = items.map(|item| id.with(item));
+                        let mut focus =
+                            layout::ToolbarFocus::for_items(ui, id.with("rail-focus"), &ids);
+                        let mut responses = Vec::with_capacity(items.len());
+                        for (index, item) in items.into_iter().enumerate() {
+                            if index == 2 {
+                                for &spacing in &workspace.rail_spacing {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        vec2(30.0, spacing.extent(flexible)),
+                                        Sense::hover(),
+                                    );
+                                    spacing.paint(ui, rect, Edge::Left);
+                                }
+                            }
+                            let button = bars::rail_button(
+                                ui,
+                                ids[index],
+                                workspace.active == Some(item),
+                                None,
+                                focus.sense(true),
+                                |ui, rect, ink| {
+                                    orange_ui_controls::icons::paint_centered(
+                                        ui.painter(),
+                                        rect.center(),
+                                        item.glyph(),
+                                        16.0,
+                                        ink,
+                                    )
+                                },
                             )
-                        },
-                    )
-                    .accessible_name(item.label())
-                    .on_hover_text(item.label());
-                    if button.clicked() {
-                        workspace.active = Some(item);
-                    }
-                }
-            });
-        });
+                            .accessible_name(item.label())
+                            .on_hover_text(item.label());
+                            if button.clicked() {
+                                workspace.active = Some(item);
+                            }
+                            responses.push(button);
+                        }
+                        focus.finish_vertical(ui, &responses);
+                    });
+                });
+            },
+        );
         ui.vertical(|ui| {
-            ui.strong("Vertical toolbar");
+            ui.strong("Dock rail");
             let add = super::action(ui, "Add spacing");
             if let Some(spacing) = bars::spacing_menu(
                 ui,
@@ -308,80 +414,302 @@ fn grip_dots(ui: &Ui, rect: Rect, ink: egui::Color32) {
     }
 }
 
-fn toolbar(ui: &mut Ui, workspace: &mut Workspace) {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let size = ui.spacing().interact_size;
+fn toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspace) {
+    ui.spacing_mut().button_padding = vec2(3.0, 2.0);
+    let size = ui.spacing().interact_size.y;
     let gap = ui.spacing().item_spacing.x;
-    let padding = ui.spacing().button_padding.x * 2.0;
+    let caret_width = (size * 0.75).max(20.0);
     let items = &workspace.areas[0];
-    let widths = ui.fonts_mut(|fonts| {
-        items
-            .iter()
-            .map(|item| {
-                if *item == Item::Divider {
-                    return Spacing::Divider.extent(0.0) + gap;
-                }
-                let title = fonts.layout_no_wrap(
-                    item.label().to_owned(),
-                    font.clone(),
-                    egui::Color32::WHITE,
-                );
-                (title.size().x + padding).max(size.x) + gap
-            })
-            .collect::<Vec<_>>()
-    });
     let priorities = items
         .iter()
         .copied()
         .map(Item::priority)
         .collect::<Vec<_>>();
-    let visible = layout::fit_toolbar(ui.available_width(), size.y + gap, &priorities, |show| {
-        widths
+    let visible = layout::fit_toolbar(ui.available_width(), size + gap, &priorities, |shown| {
+        items
             .iter()
-            .zip(show)
-            .filter_map(|(&width, &show)| show.then_some(width))
+            .zip(shown)
+            .filter_map(|(&item, &shown)| {
+                shown.then_some(match item {
+                    Item::Divider => Spacing::Divider.extent(0.0) + gap,
+                    Item::Save => size + caret_width + 2.0 * gap,
+                    _ => size + gap,
+                })
+            })
             .sum()
     });
     let mut active = None;
+    let mut responses = Vec::new();
     let mut overflow = Vec::new();
+    let enabled_count = items
+        .iter()
+        .zip(&visible)
+        .filter(|&(&item, &shown)| shown && item != Item::Divider && workspace.enabled(item))
+        .map(|(&item, _)| if item == Item::Save { 2 } else { 1 })
+        .sum::<usize>();
+    let has_overflow = items
+        .iter()
+        .zip(&visible)
+        .any(|(&item, &shown)| !shown && item != Item::Divider);
+    let mut focus = layout::ToolbarFocus::new(
+        ui,
+        id.with("toolbar-focus"),
+        enabled_count + usize::from(has_overflow),
+    );
     for (&item, shown) in items.iter().zip(visible) {
         if item == Item::Divider {
             if shown {
-                let (rect, _) = ui.allocate_exact_size(
-                    vec2(Spacing::Divider.extent(0.0), size.y),
-                    Sense::hover(),
-                );
+                let (rect, _) = ui
+                    .allocate_exact_size(vec2(Spacing::Divider.extent(0.0), size), Sense::hover());
                 Spacing::Divider.paint(ui, rect, Edge::Top);
             }
-            continue;
-        }
-        if shown {
-            if ui
-                .add_sized(vec2(0.0, size.y), Button::new(item.label()))
-                .clicked()
-            {
-                active = Some(item);
-            }
+        } else if shown {
+            ui.push_id(item, |ui| {
+                let enabled = workspace.enabled(item);
+                let (style, tone) = match item {
+                    Item::Run => (ButtonStyle::Tonal, ButtonTone::Success),
+                    Item::Save => (ButtonStyle::Tonal, ButtonTone::Secondary),
+                    _ => (ButtonStyle::Ghost, ButtonTone::Secondary),
+                };
+                let command = button_with(
+                    ui,
+                    Surface::Panel,
+                    ButtonSpec::new(style, tone).enabled(enabled),
+                    icon(item.glyph(), size).sense(focus.sense(enabled)),
+                )
+                .accessible_name(item.label())
+                .on_hover_text(item.label());
+                if command.clicked() {
+                    active = Some(item);
+                }
+                responses.push(command);
+                if item == Item::Save {
+                    let trigger = button_with(
+                        ui,
+                        Surface::Panel,
+                        ButtonSpec::new(style, tone),
+                        icon('\u{e5cf}', size)
+                            .min_size(vec2(caret_width, size))
+                            .sense(focus.sense(true)),
+                    )
+                    .accessible_name("Save options")
+                    .on_hover_text("Save options");
+                    let choices = [MenuItem {
+                        id: Item::SaveAs,
+                        label: Item::SaveAs.label(),
+                        icon: None,
+                        shortcut: None,
+                        enabled: true,
+                    }];
+                    if let Some(item) = menu::show(
+                        ui,
+                        tokens,
+                        &trigger,
+                        MenuTrigger::Button,
+                        MenuLayout::List,
+                        &choices,
+                    ) {
+                        active = Some(item);
+                    }
+                    responses.push(trigger);
+                }
+            });
         } else {
             overflow.push(item);
+            if item == Item::Save {
+                overflow.push(Item::SaveAs);
+            }
         }
     }
-    if !overflow.is_empty() {
-        layout::toolbar_overflow(ui, "More commands", |ui| {
-            for item in overflow {
-                if super::menu_action(ui, item.label()).clicked() {
-                    active = Some(item);
-                    orange_ui_controls::overlay::close(
-                        ui,
-                        orange_ui_controls::overlay::MenuCloseBehavior::CloseAll,
-                    );
-                }
-            }
-        });
-    }
+    let trigger = (!overflow.is_empty()).then(|| {
+        ui.push_id("overflow", |ui| {
+            layout::toolbar_overflow_with_sense(
+                ui,
+                "More commands",
+                focus.sense(true),
+                |ui, keyboard| {
+                    let choices: Vec<Response> = overflow
+                        .iter()
+                        .copied()
+                        .map(|item| {
+                            let enabled = workspace.enabled(item);
+                            let response = ui
+                                .push_id(item, |ui| {
+                                    orange_ui_controls::button(
+                                        ui,
+                                        Surface::Dialog,
+                                        orange_ui_controls::Action::Menu,
+                                        enabled,
+                                        Button::new(item.label()),
+                                    )
+                                })
+                                .inner;
+                            if response.clicked() {
+                                active = Some(item);
+                                orange_ui_controls::overlay::close(
+                                    ui,
+                                    orange_ui_controls::overlay::MenuCloseBehavior::CloseAll,
+                                );
+                            }
+                            response
+                        })
+                        .collect();
+                    if keyboard {
+                        if let Some(first) = choices.iter().find(|choice| choice.enabled()) {
+                            first.request_focus();
+                        }
+                    } else {
+                        layout::move_group_focus(ui, &choices, true);
+                    }
+                },
+            )
+        })
+        .inner
+    });
+    bars::retain_overflow_focus(ui, id.with("overflow-focus"), &responses, trigger.as_ref());
+    responses.extend(trigger);
+    focus.finish(ui, &responses);
     if let Some(item) = active {
         workspace.active = Some(item);
     }
+}
+
+fn icon(glyph: char, size: f32) -> Button<'static> {
+    Button::new(egui::Atom::paint(vec2(14.0, 14.0), move |ui, args| {
+        icons::paint_centered(
+            ui.painter(),
+            args.rect.center(),
+            glyph,
+            17.0,
+            args.fallback_text_color,
+        );
+    }))
+    .min_size(vec2(size, size))
+}
+
+#[test]
+fn gallery_restores_toolbar_and_rail_customization_on_restart() {
+    let path =
+        std::env::temp_dir().join(format!("orange-gallery-toolbar-{}.txt", std::process::id()));
+    let mut workspace = Workspace::default();
+    workspace.move_item(Item::Run, 0, Some(Item::Open));
+    workspace.move_item(Item::Undo, 1, None);
+    workspace.move_item(Item::Fit, 1, Some(Item::Undo));
+    workspace.rail_spacing.clear();
+    workspace.save(&path).unwrap();
+    let restored = Workspace::load(path.clone());
+    assert_eq!(restored.areas, workspace.areas);
+    assert_eq!(restored.rail_spacing, workspace.rail_spacing);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn keyboard_enters_toolbar_overflow_and_returns_to_its_trigger() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    icons::install(&ctx);
+    UiTokens::install(
+        &ctx,
+        orange_ui_controls::ThemeMode::Dark,
+        orange_ui_controls::Density::Compact,
+    );
+    let id = egui::Id::unique("gallery-toolbar-keyboard");
+    let mut workspace = Workspace::default();
+    let mut names = std::collections::HashMap::new();
+    let mut frame = |width, key: Option<egui::Key>| {
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let tokens = UiTokens::resolve(&ctx);
+                ui.set_width(width);
+                ui.horizontal(|ui| toolbar(ui, tokens, id, &mut workspace));
+            },
+        );
+        let update = output
+            .platform_output
+            .accesskit_update
+            .take()
+            .expect("accessibility tree");
+        for (id, node) in update.nodes {
+            if let Some(label) = node.label() {
+                names.insert(id, label.to_owned());
+            }
+        }
+        output.drop_without_applying_deltas();
+        names.get(&update.focus).cloned()
+    };
+    use egui::Key;
+    frame(300.0, None::<Key>);
+    assert_eq!(frame(300.0, Some(Key::Tab)).as_deref(), Some("Open"));
+    assert_eq!(frame(100.0, None).as_deref(), Some("More commands"));
+    assert_eq!(
+        frame(100.0, Some(Key::End)).as_deref(),
+        Some("More commands")
+    );
+    frame(100.0, Some(Key::Enter));
+    assert_eq!(frame(100.0, None).as_deref(), Some("Open"));
+    assert_eq!(
+        frame(100.0, Some(Key::Escape)).as_deref(),
+        Some("More commands")
+    );
+    assert_eq!(frame(300.0, None).as_deref(), Some("Open"));
+}
+
+#[cfg(test)]
+#[test]
+fn dock_rail_uses_one_tab_stop_and_vertical_arrows() {
+    use egui::Key;
+
+    let ctx = egui::Context::default();
+    icons::install(&ctx);
+    let rail = egui::Id::unique("gallery-rail-focus");
+    let mut workspace = Workspace::default();
+    let mut frame = |key: Option<Key>| {
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                vertical_toolbar(ui, UiTokens::resolve(&ctx), rail, &mut workspace);
+            },
+        )
+        .drop_without_applying_deltas();
+        ctx.memory(|memory| memory.focused())
+    };
+    frame(None);
+    assert_eq!(frame(Some(Key::Tab)), Some(rail.with(Item::Open)));
+    assert_eq!(frame(Some(Key::ArrowDown)), Some(rail.with(Item::Fit)));
+    assert_eq!(frame(Some(Key::End)), Some(rail.with(Item::Run)));
+    let outside = frame(Some(Key::Tab)).expect("Tab focuses the spacing controls");
+    assert!(
+        [Item::Open, Item::Fit, Item::Run]
+            .iter()
+            .all(|&item| outside != rail.with(item))
+    );
 }
 
 #[cfg(test)]

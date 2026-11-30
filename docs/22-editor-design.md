@@ -46,6 +46,11 @@ line for the destination. Fixed spacers use paired ticks, flexible spacers use
 three dots when there is room, and dividers span the cross-axis with small insets. These
 marks match the toolbar, customization rows and drag previews. Flexible command gaps share the available room
 and are capped at 96 UI points per gap.
+The Gallery shows an icon toolbar with a resizable width, a Save menu, command
+overflow, and a separate dock rail. Tab enters each bar once. Arrow keys move
+between enabled controls. Keyboard activation of overflow focuses its first
+enabled command and Escape returns focus to the trigger.
+Gallery toolbar order and rail spacers are restored across launches.
 Keyboard shortcuts has its own action and key search, collapsible groups, and
 a destructive confirmation before restoring defaults. The recorder reserves bare
 Enter to accept and bare Escape to cancel. Manage packages and graph bundles in
@@ -471,15 +476,20 @@ Click either connector, then click the opposite endpoint to wire without draggin
   the bar fades after three seconds without pointer movement; it stays while
   paused or while one of its controls has focus. The focused player answers
   Space or K, J and L (10 s), Left and Right (5 s), Home, End, Up, Down, M and
-  F. `voice::VoiceRecorder` records while the microphone is held. Gesture
-  progress shows how far to slide left to cancel or up to lock. Enter or an
+  F. `voice::VoiceRecorder` records while the microphone is held. The mic follows
+  the pointer without moving the composer or adjacent controls. Slide left to
+  preview cancellation, or slide up to preview the lock. Releasing at a target
+  commits it, and moving back clears the preview. Enter or an
   optional hands-free button starts a locked recording. Escape cancels, a
   short hold is discarded with a hint, and an optional limit stops for review.
   During capture the composer shows elapsed time and live levels alongside
-  pause, resume, review, discard and send actions. `voice::VoiceMessage` plays
-  a take back in a bubble with a seekable
-  waveform that fills as it plays, the time left, a 1×, 1.5× and 2× speed chip
-  and an unheard dot. `media::CameraCapture` wraps `CameraPreview` with a
+  pause, resume, stop and discard actions. Send is available after the take
+  enters review, when the host can also surface an interrupted capture with
+  usable audio. `voice::VoiceMessage` plays a take back in a bubble with a
+  seekable waveform, time left, a 1×, 1.5× and 2× speed chip and an unheard dot.
+  The voice and video seek controls expose current and total time, use
+  Left and Right for five-second steps, and Home and End for the endpoints.
+  `media::CameraCapture` wraps `CameraPreview` with a
   source picker, mirror, an off, 3 s or 10 s timer, a shutter flash and a
   retake or use review. All of these take host-localized labels.
 
@@ -498,7 +508,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   these policies with confirmation, form, settings and preview dialogs.
   Data-table headers and cells share column widths and alignment. Column filters
   keep validated applied conditions separate from the draft and group identical
-  values by stable keys. Numeric duration input accepts seconds, M:SS and H:MM:SS.
+  values by stable keys. The Gallery caches the track order by sort state and
+  uses stable track identities for focus and activation. Numeric duration input
+  accepts seconds, M:SS and H:MM:SS.
   `NumericField<T>` holds a text draft through incomplete edits. It applies a
   valid integer or decimal on Enter or focus loss and discards the draft on
   Escape. Hosts can require a value, set bounds or allowed values, and supply
@@ -508,8 +520,15 @@ Click either connector, then click the opposite endpoint to wire without draggin
   supports adjacent linked pages or independent navigation. Hosts supply
   date labels and the current date. The gallery includes an agenda, whole-month
   presets and an alarm that runs while the gallery is open. Clock wheels
-  support keyboard arrows, scrolling and vertical dragging. The popup publishes
-  the typed time when confirmed, and repeating intervals carry their own unit.
+  support keyboard arrows, scrolling and vertical dragging. Scrolling over a
+  wheel changes its value without scrolling the surrounding form. Keyboard activation
+  of the clock picker focuses the hour wheel. Confirming publishes the draft
+  and returns focus to the launcher. Escape returns focus and discards the
+  draft. Repeating intervals carry their own unit.
+
+  A range slider keeps both bounds independently focusable even when they meet.
+  A pointer drag starting at coincident bounds chooses the bound in the drag
+  direction and keeps that bound for the gesture.
 
   Color pickers can render inline, from a swatch, or as a compact editable
   input. The square and standalone triangle select saturation and value with
@@ -547,17 +566,21 @@ Click either connector, then click the opposite endpoint to wire without draggin
   speed, volume, mute and a sample detail window. Its built-in example is
   generated percussion PCM. The gallery audio
   recorder captures up to 30 seconds of mono audio from the default input.
-  Its elapsed display follows captured frames and includes tenths of a second.
-  If the microphone sends no frames within three seconds the recording stops
-  and the gallery offers a retry. The gallery plays generated calibration frames and
-  can use FFmpeg on PATH or a user-selected FFmpeg executable to preview the
-  first 30 seconds of a local video with audio. The inline controls include
-  seeking, volume, mute and an expanded view. Transport icons sit over the
-  preview and ease to a less prominent state during playback.
-  FFmpeg also discovers and opens desktop cameras through
-  DirectShow on Windows, AVFoundation on macOS and Video4Linux on Linux. The
-  camera picker also offers an off state and a generated test feed. Live
-  camera startup times out if it receives no frames.
+  Its elapsed display follows captured frames.
+  If active input stops delivering frames for three seconds, the Gallery
+  stops capture and keeps usable audio for review. It offers a retry when
+  capture failed before audio arrived. The Gallery header shows hands-free
+  microphone and camera capture status and offers a stop action across pages.
+  The Gallery plays generated calibration frames and uses the native
+  `orange-media` backend to preview up to 30 seconds of a local video with
+  audio. The inline controls include seeking, volume, mute and an expanded
+  view. Playback and seeking map audio to elapsed seconds and the picture
+  continues when the audio ends early. Transport icons ease during playback.
+  The native video and camera backend uses Windows Media Foundation. The
+  camera picker also offers Off and a generated test feed, with a retry
+  action when device capture fails or is interrupted. Device transitions run
+  off the UI thread and release the previous source before opening another.
+  Live camera startup times out if it receives no frames.
   Product hosts can supply decoded video textures and attach
   a platform adapter to `CameraFrameSource`, which provides nonblocking frames
   to the shared camera preview. The shared preview supports mirroring and

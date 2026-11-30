@@ -158,6 +158,7 @@ pub fn toolbar_overflow_with_sense(
     .on_hover_text(label);
     let id = trigger.id.with("toolbar-overflow");
     let pending_focus = id.with("pending-focus");
+    let child_focus = id.with("child-focus");
     if trigger.clicked() {
         let keyboard = !trigger.clicked_by(egui::PointerButton::Primary);
         ui.data_mut(|data| data.insert_temp(pending_focus, keyboard));
@@ -166,9 +167,20 @@ pub fn toolbar_overflow_with_sense(
         let enter = !ui.is_sizing_pass()
             && ui.data_mut(|data| data.remove_temp::<bool>(pending_focus).unwrap_or(false));
         show(ui, enter);
+        if !ui.is_sizing_pass() {
+            let owned = ui
+                .memory(|memory| memory.focused())
+                .and_then(|id| ui.ctx().read_response(id))
+                .filter(|response| response.layer_id == ui.layer_id())
+                .map(|response| response.id);
+            ui.data_mut(|data| data.insert_temp(child_focus, owned));
+        }
     });
-    if popup.is_some() && !crate::overlay::is_open(ui.ctx(), id) {
-        trigger.request_focus();
+    if !crate::overlay::is_open(ui.ctx(), id) {
+        ui.data_mut(|data| data.remove::<Option<egui::Id>>(child_focus));
+        if popup.is_some() {
+            trigger.request_focus();
+        }
     }
     trigger
 }

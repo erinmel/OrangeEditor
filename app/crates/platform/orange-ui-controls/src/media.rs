@@ -182,17 +182,28 @@ impl MediaGlyph {
                 }
             }
             Self::Microphone => {
-                painter.rect_stroke(
-                    egui::Rect::from_min_max(at(-2.5, -7.0), at(2.5, 2.0)),
-                    (2.5 * unit) as u8,
-                    stroke,
-                    egui::StrokeKind::Middle,
+                painter.rect_filled(
+                    egui::Rect::from_min_max(at(-2.7, -7.0), at(2.7, 2.0)),
+                    (2.7 * unit).round() as u8,
+                    ink,
                 );
-                line((-5.0, -1.0), (-5.0, 1.0));
-                line((5.0, -1.0), (5.0, 1.0));
-                line((-5.0, 1.0), (0.0, 5.0));
-                line((5.0, 1.0), (0.0, 5.0));
-                line((0.0, 5.0), (0.0, 7.0));
+                painter.add(Shape::line(
+                    [
+                        (-5.0, -1.0),
+                        (-5.0, 0.5),
+                        (-4.0, 3.0),
+                        (-2.0, 4.6),
+                        (0.0, 5.0),
+                        (2.0, 4.6),
+                        (4.0, 3.0),
+                        (5.0, 0.5),
+                        (5.0, -1.0),
+                    ]
+                    .map(|(x, y)| at(x, y))
+                    .to_vec(),
+                    stroke,
+                ));
+                line((0.0, 5.0), (0.0, 7.5));
             }
             Self::Trash => {
                 line((-6.0, -4.0), (6.0, -4.0));
@@ -324,6 +335,11 @@ impl std::fmt::Debug for CameraCapture {
 }
 
 impl CameraCapture {
+    /// Cancels a pending shutter when the host stops or replaces the source.
+    pub fn cancel_countdown(&mut self) {
+        self.deadline = None;
+    }
+
     /// Whether a captured photo is waiting to be retaken or used.
     pub fn reviewing(&self) -> bool {
         self.review.is_some()
@@ -357,12 +373,13 @@ impl CameraCapture {
                 .accessible_name(labels.source);
                 if selected != before {
                     preview.clear();
-                    self.deadline = None;
+                    self.cancel_countdown();
                     event = Some(CameraEvent::Source(selected));
                 }
             }
             crate::components::switch(ui, tokens, &mut preview.mirrored, labels.mirror);
-            ui.add_space(tokens.density.spacing().md);
+        });
+        ui.horizontal_wrapped(|ui| {
             let timer = ui.label(labels.timer);
             crate::pill_segmented(
                 ui,
@@ -536,4 +553,16 @@ fn capture_reviews_a_mirrored_snapshot_and_counts_down() {
     assert_eq!(image.pixels[0], egui::Color32::WHITE);
     assert_eq!(Countdown::Three.seconds(), 3.0);
     assert_eq!(Countdown::Off.seconds(), 0.0);
+}
+
+#[test]
+fn cancelling_a_camera_timer_preserves_the_selected_delay() {
+    let mut capture = CameraCapture {
+        countdown: Countdown::Ten,
+        deadline: Some(10.0),
+        ..CameraCapture::default()
+    };
+    capture.cancel_countdown();
+    assert_eq!(capture.deadline, None);
+    assert_eq!(capture.countdown, Countdown::Ten);
 }

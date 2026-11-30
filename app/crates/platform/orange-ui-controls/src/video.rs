@@ -338,6 +338,36 @@ fn keyboard(ui: &Ui, player: &VideoPlayer, position: f32, duration: f32) -> Opti
     }
 }
 
+pub(crate) fn seek_input(
+    ui: &Ui,
+    response: &Response,
+    position: f32,
+    duration: f32,
+    label: &str,
+) -> Option<f32> {
+    const STEP: f32 = 5.0;
+    response
+        .widget_info(|| egui::WidgetInfo::slider(response.enabled(), f64::from(position), label));
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(f64::from(duration));
+        node.set_numeric_value_step(f64::from(STEP));
+        node.set_value(format!("{} / {}", timestamp(position), timestamp(duration)));
+    });
+    if !response.has_focus() {
+        return None;
+    }
+    let [left, right, home, end] =
+        crate::consume_plain_keys(ui, [Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End]);
+    match (left, right, home, end) {
+        (_, _, true, _) => Some(0.0),
+        (_, _, _, true) => Some(duration),
+        (true, _, _, _) => Some((position - STEP).clamp(0.0, duration)),
+        (_, true, _, _) => Some((position + STEP).clamp(0.0, duration)),
+        _ => None,
+    }
+}
+
 /// A seek bar with a played fill, a hover time and keyboard steps. Returns the bar
 /// and the seconds to seek to.
 pub(crate) fn scrubber(
@@ -349,26 +379,12 @@ pub(crate) fn scrubber(
 ) -> (Response, Option<f32>) {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::click_and_drag());
-    response.widget_info(|| {
-        let mut info = egui::WidgetInfo::slider(true, f64::from(position), label);
-        info.label = Some(label.to_owned());
-        info
-    });
     let fraction = |x: f32| ((x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
-    let mut seek = None;
+    let mut seek = seek_input(ui, &response, position, duration, label);
     if (response.clicked() || response.dragged())
         && let Some(pointer) = response.interact_pointer_pos()
     {
         seek = Some(fraction(pointer.x) * duration);
-    }
-    if response.has_focus() {
-        let step = (duration / 20.0).max(1.0);
-        let [left, right] = crate::consume_plain_keys(ui, [Key::ArrowLeft, Key::ArrowRight]);
-        if left {
-            seek = Some((position - step).max(0.0));
-        } else if right {
-            seek = Some((position + step).min(duration));
-        }
     }
     let shown = seek.unwrap_or(position);
     let played = if duration > 0.0 {
@@ -442,6 +458,46 @@ mod tests {
         assert_eq!(timestamp(125.0), "2:05");
         assert_eq!(timestamp(3725.0), "1:02:05");
         assert_eq!(timestamp(f32::NAN), "0:00");
+    }
+
+    #[test]
+    fn focused_seek_bar_steps_and_jumps_to_endpoints() {
+        let ctx = egui::Context::default();
+        let render = |events| {
+            let mut seek = None;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (response, target) =
+                        scrubber(ui, 12.0, 60.0, UiTokens::resolve(ui.ctx()), "Position");
+                    response.request_focus();
+                    seek = target;
+                },
+            )
+            .drop_without_applying_deltas();
+            seek
+        };
+        assert_eq!(render(Vec::new()), None);
+        for (key, expected) in [
+            (Key::ArrowRight, 17.0),
+            (Key::ArrowLeft, 7.0),
+            (Key::Home, 0.0),
+            (Key::End, 60.0),
+        ] {
+            assert_eq!(
+                render(vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }]),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

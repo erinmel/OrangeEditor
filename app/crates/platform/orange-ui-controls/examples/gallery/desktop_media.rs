@@ -28,7 +28,15 @@ impl CameraStream {
             ctx.request_repaint();
         })
         .map(Self)
-        .map_err(|error| format!("{}: {error}.", device.name))
+        .map_err(|error| {
+            let detail = match &error {
+                orange_media::MediaError::System { .. } => {
+                    " Check camera access for desktop apps in Windows Privacy & security, then retry."
+                }
+                _ => "",
+            };
+            format!("{}: {error}.{detail}", device.name)
+        })
     }
 
     pub(super) fn failure(&self) -> Option<String> {
@@ -78,6 +86,10 @@ impl VideoClip {
 
     pub(super) fn seconds(&self) -> f32 {
         self.clip.seconds()
+    }
+
+    pub(super) fn audio_seconds(&self) -> f32 {
+        self.audio.len() as f32 / AUDIO_RATE as f32
     }
 
     pub(super) fn frame(&self, index: usize) -> ColorImage {

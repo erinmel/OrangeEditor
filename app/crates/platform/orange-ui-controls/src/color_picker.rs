@@ -250,15 +250,20 @@ impl ColorPickerConfig<'_> {
                     let mut text = ui
                         .data(|data| data.get_temp::<String>(id.with("edit")))
                         .unwrap_or_else(|| format.encode(*color, self.allow_alpha));
-                    let width = (ui.available_width() - 12.0).clamp(35.0, 152.0);
+                    let radius = super::control_radius(ui.ctx());
+                    let frame = super::input_frame(ui, super::Surface::Dialog, radius);
+                    let width =
+                        (ui.available_width().min(170.0) - frame.inner_margin.sum().x).max(1.0);
                     let field = ui
                         .add(
                             egui::TextEdit::singleline(&mut text)
                                 .id(id.with("compact-value"))
                                 .char_limit(96)
+                                .frame(frame)
                                 .desired_width(width),
                         )
                         .accessible_name(labels.value);
+                    super::paint_input_focus(ui, &field, radius);
                     if field.changed()
                         && let Some(mut edited) = parse(&text)
                     {
@@ -1747,6 +1752,91 @@ mod tests {
             frame(events);
         });
         assert!(PaletteHistory::read(&ctx).favorites.is_empty());
+    }
+
+    #[test]
+    fn compact_color_field_at_narrow_width_keeps_focus_selection_and_transparency() {
+        for mode in [crate::ThemeMode::Light, crate::ThemeMode::Dark] {
+            let ctx = egui::Context::default();
+            crate::UiTokens::install(&ctx, mode, crate::Density::Compact);
+            crate::UiTokens::set_radii(
+                &ctx,
+                Some(crate::theme::RadiusTokens {
+                    radius_sm: 5,
+                    radius_md: 11,
+                    radius_lg: 14,
+                    radius_pill: 24,
+                }),
+            );
+            let id = Id::unique("narrow-compact-color");
+            let field = id.with("compact-value");
+            let mut color = [20, 140, 190, 0];
+            let mut render = |events| {
+                ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(152.0, 180.0))),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ColorPickerConfig {
+                            mode: Mode::CompactInput,
+                            ..Default::default()
+                        }
+                        .show(
+                            ui,
+                            id,
+                            &mut color,
+                            Labels {
+                                channels: ["R", "G", "B", "A"],
+                                hue: "Hue",
+                                saturation_value: "Saturation and brightness",
+                                recent: "Recent",
+                                value: "Color value",
+                                invalid_value: "Invalid color",
+                                apply: "Apply",
+                                cancel: "Cancel",
+                            },
+                        );
+                    },
+                )
+            };
+            render(vec![]).drop_without_applying_deltas();
+            ctx.memory_mut(|memory| memory.request_focus(field));
+            let output = render(vec![
+                egui::Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+                egui::Event::Copy,
+            ]);
+            let rect = ctx.read_response(field).expect("compact color field").rect;
+            assert!(rect.right() <= ctx.content_rect().right());
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(r) if r.rect == rect && r.corner_radius.nw == 11 && r.stroke.width == 2.0
+            )), "focus ring must follow the custom radius in {mode:?}");
+            assert!(
+                output
+                    .platform_output
+                    .commands
+                    .iter()
+                    .any(|command| matches!(command,
+                        egui::OutputCommand::CopyText(text) if text == "#148CBE00"
+                    )),
+                "select-all must copy the entire value in {mode:?}"
+            );
+            assert!(
+                output.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Mesh(mesh) if mesh.vertices.first().zip(mesh.vertices.get(4))
+                        .is_some_and(|(a, b)| crate::theme::contrast(a.color, b.color) >= 1.5)
+                )),
+                "transparent swatch must show both checker shades in {mode:?}"
+            );
+            output.drop_without_applying_deltas();
+        }
     }
 
     #[test]

@@ -1975,6 +1975,13 @@ fn render_calendar_month(
     });
     let treatment = |day: u8| day_styles[usize::from(day - 1)];
     let day_id = |day| id.with((month.year, month.month, day));
+    let focus_day = focus_day.and_then(|day| {
+        if (1..=count).contains(&day) && !treatment(day).disabled {
+            Some(day)
+        } else {
+            (1..=count).find(|&day| !treatment(day).disabled)
+        }
+    });
     let focused = ui.memory(|memory| (1..=count).find(|day| memory.has_focus(day_id(*day))));
     let arrow_target = focused.and_then(|day| {
         let keys = crate::consume_plain_keys(
@@ -2213,6 +2220,117 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clock_wheel_steps_without_scrolling_its_form() {
+        let ctx = egui::Context::default();
+        let mut time = [9, 30, 0];
+        let mut frame = |events| {
+            let mut wheel_bounds = egui::Rect::NOTHING;
+            let mut offset = 0.0;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(390.0, 360.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let form = egui::ScrollArea::vertical()
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            wheel_bounds = clock_wheels(
+                                ui,
+                                UiTokens::resolve(ui.ctx()),
+                                &mut time,
+                                ["Hours", "Minutes", "Seconds"],
+                            )
+                            .rect;
+                            ui.add_space(450.0);
+                        });
+                    offset = form.state.clamped_offset().y;
+                },
+            )
+            .drop_without_applying_deltas();
+            (wheel_bounds, offset, time)
+        };
+        let (bounds, _, _) = frame(vec![]);
+        let over_hour = bounds.min + egui::vec2(20.0, 20.0);
+        let scroll = || egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -48.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(over_hour)]);
+        let (_, offset, time) = frame(vec![scroll()]);
+        assert_eq!(time, [10, 30, 0]);
+        assert_eq!(offset, 0.0);
+        frame(vec![egui::Event::PointerMoved(egui::pos2(
+            bounds.left() + 20.0,
+            140.0,
+        ))]);
+        let (_, offset, time) = frame(vec![scroll()]);
+        assert_eq!(time, [10, 30, 0]);
+        assert!(offset > 0.0);
+    }
+
+    #[test]
+    fn keyboard_clock_open_focuses_hour_and_escape_discards_the_pending_edit() {
+        let ctx = egui::Context::default();
+        let mut time = TimeOfDay::new(9, 30, 0);
+        let mut frame = |events| {
+            let mut launcher = egui::Id::NULL;
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    launcher = time
+                        .show_picker(
+                            ui,
+                            UiTokens::resolve(ui.ctx()),
+                            ClockPickerConfig {
+                                units: ["Hours", "Minutes", "Seconds"],
+                                period: None,
+                                edit: "Edit time",
+                                confirm: "Apply time",
+                            },
+                        )
+                        .0
+                        .id;
+                },
+            )
+            .drop_without_applying_deltas();
+            (launcher, time)
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (launcher, original) = frame(vec![]);
+        ctx.memory_mut(|memory| memory.request_focus(launcher));
+        frame(vec![key(egui::Key::Enter)]);
+        frame(vec![]);
+        assert!(
+            ctx.memory(|memory| memory.focused())
+                .is_some_and(|id| id != launcher)
+        );
+        assert_eq!(frame(vec![key(egui::Key::ArrowDown)]).1, original);
+        assert_eq!(
+            ctx.data(|data| data.get_temp::<TimeOfDay>(launcher.with("clock").with("draft"))),
+            Some(TimeOfDay::new(10, 30, 0))
+        );
+        assert_eq!(frame(vec![key(egui::Key::Escape)]).1, original);
+        assert!(ctx.memory(|memory| memory.has_focus(launcher)));
+    }
+
+    #[test]
     fn a_calendar_day_tints_its_custom_fill_without_adding_a_pointer_outline() {
         let ctx = egui::Context::default();
         UiTokens::install(&ctx, crate::ThemeMode::Dark, crate::Density::Compact);
@@ -2298,6 +2416,12 @@ mod tests {
                         "Next",
                     );
                     launcher = Some(response.id);
+                    let (_, behind) =
+                        ui.allocate_exact_size(egui::vec2(440.0, 400.0), egui::Sense::click());
+                    assert!(
+                        !behind.clicked(),
+                        "the calendar must own clicks over the form"
+                    );
                 },
             );
             let shapes = output.shapes.clone();
@@ -2526,19 +2650,27 @@ impl TimeOfDay {
             .accessible_name(config.edit);
         let popup_id = response.id.with("clock");
         let draft_id = popup_id.with("draft");
+        let focus_id = popup_id.with("enter");
         if !crate::overlay::is_open(ui.ctx(), popup_id) && response.clicked() {
-            ui.data_mut(|data| data.insert_temp(draft_id, *self));
+            let keyboard = !response.clicked_by(egui::PointerButton::Primary);
+            ui.data_mut(|data| {
+                data.insert_temp(draft_id, *self);
+                data.insert_temp(focus_id, keyboard);
+            });
         }
-        let width = if config.period.is_some() {
+        let preferred: f32 = if config.period.is_some() {
             248.0
         } else {
             196.0
         };
+        let width = preferred.min((ui.ctx().content_rect().width() - 16.0).max(1.0));
         let mut event = None;
         crate::overlay::show(ui, &response, popup_id, Some(width), |ui| {
             ui.set_width(width);
             let mut draft = ui.data(|data| data.get_temp(draft_id)).unwrap_or(*self);
-            if clock_wheels_with_period(ui, tokens, &mut draft.0, config.units, config.period)
+            let enter = !ui.is_sizing_pass()
+                && ui.data_mut(|data| data.remove_temp::<bool>(focus_id).unwrap_or(false));
+            if clock_wheels_impl(ui, tokens, &mut draft.0, config.units, config.period, enter)
                 .changed()
             {
                 ui.data_mut(|data| data.insert_temp(draft_id, draft));
@@ -2704,6 +2836,17 @@ pub fn clock_wheels_with_period(
     units: [&str; 3],
     period: Option<DayPeriodLabels<'_>>,
 ) -> Response {
+    clock_wheels_impl(ui, tokens, time, units, period, false)
+}
+
+fn clock_wheels_impl(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    time: &mut [u8; 3],
+    units: [&str; 3],
+    period: Option<DayPeriodLabels<'_>>,
+    focus_first: bool,
+) -> Response {
     let original = *time;
     let [hour, minute, second] = *time;
     let hour = hour % 24;
@@ -2745,7 +2888,7 @@ pub fn clock_wheels_with_period(
                             egui::vec2(width, row * 2.65),
                             egui::Sense::click_and_drag(),
                         );
-                        if wheel.clicked() || wheel.drag_started() {
+                        if wheel.clicked() || wheel.drag_started() || (focus_first && index == 0) {
                             wheel.request_focus();
                         }
                         let drag_id = wheel.id.with("clock-drag");

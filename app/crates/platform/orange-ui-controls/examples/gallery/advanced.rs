@@ -148,6 +148,117 @@ enum TrackValue {
     Duration(u16),
 }
 
+const TRACKS: [(&str, u16); 5] = [
+    ("Room", 42),
+    ("Brass", 106),
+    ("Bass", 72),
+    ("Voice", 61),
+    ("Piano", 72),
+];
+
+struct TrackOrder {
+    sort: TableSort,
+    rows: [usize; TRACKS.len()],
+}
+
+impl Default for TrackOrder {
+    fn default() -> Self {
+        Self {
+            sort: TableSort::default(),
+            rows: std::array::from_fn(|index| index),
+        }
+    }
+}
+
+impl TrackOrder {
+    fn rows(&mut self, sort: TableSort) -> [usize; TRACKS.len()] {
+        if self.sort != sort {
+            self.rows = std::array::from_fn(|index| index);
+            sort.order(&mut self.rows, |column, &a, &b| match column {
+                0 => TRACKS[a].0.cmp(TRACKS[b].0),
+                _ => TRACKS[a].1.cmp(&TRACKS[b].1),
+            });
+            self.sort = sort;
+        }
+        self.rows
+    }
+}
+
+fn track_action(
+    ui: &mut Ui,
+    key: (&'static str, usize),
+    size: egui::Vec2,
+    button: Button<'_>,
+) -> Response {
+    let id = ui.scope_id().with(key);
+    orange_ui_controls::layout::slot(ui, size, egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
+            ui.add_sized(size, button)
+        })
+        .inner
+    })
+    .inner
+}
+
+#[cfg(test)]
+#[test]
+fn sorted_and_filtered_track_buttons_keep_identity_for_keyboard_activation() {
+    let ctx = egui::Context::default();
+    let mut order = TrackOrder::default();
+    let mut focused_track = None;
+    let mut frame = |sort, filter, events| {
+        let mut activated = None;
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::Grid::new("tracks").show(ui, |ui| {
+                    for index in order.rows(sort) {
+                        if filter == Some(index) {
+                            continue;
+                        }
+                        let row = track_action(
+                            ui,
+                            ("track", index),
+                            egui::vec2(100.0, 24.0),
+                            Button::new(TRACKS[index].0),
+                        );
+                        if index == 2 {
+                            assert_eq!(*focused_track.get_or_insert(row.id), row.id);
+                        }
+                        if row.clicked() {
+                            activated = Some(index);
+                        }
+                        ui.end_row();
+                    }
+                });
+            },
+        )
+        .drop_without_applying_deltas();
+        (focused_track, activated)
+    };
+    let mut sort = TableSort::default();
+    let (focus, _) = frame(sort, None, vec![]);
+    ctx.memory_mut(|memory| memory.request_focus(focus.unwrap()));
+    sort.set(1, true);
+    frame(sort, Some(1), vec![]);
+    assert!(ctx.memory(|memory| memory.has_focus(focus.unwrap())));
+    let (_, activated) = frame(
+        sort,
+        Some(4),
+        vec![egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert_eq!(activated, Some(2));
+}
+
 pub(super) struct Catalog {
     radio: [usize; 3],
     checks: [bool; 3],
@@ -159,6 +270,7 @@ pub(super) struct Catalog {
     page_size: usize,
     month_only: CalendarDate,
     sort: TableSort,
+    track_order: TrackOrder,
     table_variant: TableVariant,
     active_track: Option<usize>,
     track_filters: [AppliedColumnFilter<TrackValue>; 2],
@@ -217,6 +329,7 @@ impl Default for Catalog {
             page_size: 20,
             month_only: local_day(),
             sort: TableSort::default(),
+            track_order: TrackOrder::default(),
             table_variant: TableVariant::Striped,
             active_track: None,
             track_filters: Default::default(),
@@ -609,13 +722,6 @@ impl Catalog {
     }
 
     fn track_table(&mut self, ui: &mut Ui) {
-        const TRACKS: [(&str, u16); 5] = [
-            ("Room", 42),
-            ("Brass", 106),
-            ("Bass", 72),
-            ("Voice", 61),
-            ("Piano", 72),
-        ];
         if self.track_filters.iter().any(AppliedColumnFilter::active) {
             ui.horizontal_wrapped(|ui| {
                 for (filter, label) in self.track_filters.iter_mut().zip(["Track", "Duration"]) {
@@ -710,13 +816,8 @@ impl Catalog {
                     );
                 }
                 ui.end_row();
-                let mut order: [usize; TRACKS.len()] = std::array::from_fn(|index| index);
-                self.sort.order(&mut order, |column, &a, &b| match column {
-                    0 => TRACKS[a].0.cmp(TRACKS[b].0),
-                    _ => TRACKS[a].1.cmp(&TRACKS[b].1),
-                });
                 let mut visible_count = 0;
-                for index in order {
+                for index in self.track_order.rows(self.sort) {
                     let (name, seconds) = TRACKS[index];
                     if !(self.track_filters[0].matches_text(&TrackValue::Name(name), name)
                         && self.track_filters[1]
@@ -726,14 +827,15 @@ impl Catalog {
                     }
                     visible_count += 1;
                     if actions {
-                        if ui
-                            .add_sized(
-                                [width, height],
-                                Button::new((name, egui::Atom::grow()))
-                                    .selected(self.active_track == Some(index))
-                                    .truncate(),
-                            )
-                            .clicked()
+                        if track_action(
+                            ui,
+                            ("track", index),
+                            egui::vec2(width, height),
+                            Button::new((name, egui::Atom::grow()))
+                                .selected(self.active_track == Some(index))
+                                .truncate(),
+                        )
+                        .clicked()
                         {
                             self.active_track = Some(index);
                         }
@@ -769,9 +871,13 @@ impl Catalog {
                         },
                     );
                     if let Some(width) = widths.trailing()
-                        && ui
-                            .add_sized([width, height], Button::new("Cue").truncate())
-                            .clicked()
+                        && track_action(
+                            ui,
+                            ("cue", index),
+                            egui::vec2(width, height),
+                            Button::new("Cue").truncate(),
+                        )
+                        .clicked()
                     {
                         self.active_track = Some(index);
                         self.timestamp = Some(f32::from(seconds));
