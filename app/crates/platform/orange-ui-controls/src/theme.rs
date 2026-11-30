@@ -563,48 +563,24 @@ impl UiTokens {
     /// Overrides container outlines independently of the selected palette.
     pub fn set_container_outlines(ctx: &Context, policy: Option<BorderPolicy>) {
         let id = Self::id().with("border-policy");
-        ctx.data_mut(|data| match policy {
-            Some(policy) => {
-                data.insert_temp(id, policy);
-            }
-            None => data.remove::<BorderPolicy>(id),
-        });
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, id, policy);
     }
 
     /// High Contrast retains its stronger input boundaries with either setting.
     pub fn set_control_outlines(ctx: &Context, outlines: Option<bool>) {
         let id = Self::id().with("control-outlines");
-        ctx.data_mut(|data| match outlines {
-            Some(value) => {
-                data.insert_temp(id, value);
-            }
-            None => data.remove::<bool>(id),
-        });
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, id, outlines);
     }
 
     pub fn set_radii(ctx: &Context, radii: Option<RadiusTokens>) {
         let id = Self::id().with("radii");
-        ctx.data_mut(|data| match radii {
-            Some(value) => {
-                data.insert_temp(id, value);
-            }
-            None => data.remove::<RadiusTokens>(id),
-        });
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, id, radii);
     }
 
     /// Overrides the radius of the default rounded scrollbar thumb in points.
     pub fn set_scrollbar_thumb_radius(ctx: &Context, radius: Option<u8>) {
         let id = Self::id().with("scrollbar-thumb-radius");
-        ctx.data_mut(|data| match radius {
-            Some(radius) => {
-                data.insert_temp(id, radius);
-            }
-            None => data.remove::<u8>(id),
-        });
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, id, radius);
     }
 
     pub fn scrollbar_thumb_radius(self, ctx: &Context) -> u8 {
@@ -704,7 +680,9 @@ pub(crate) const UI_CONTRAST: f32 = 3.0;
 /// Text on a selected toggle, held above [`TEXT_CONTRAST`].
 pub(crate) const SELECTED_TEXT_CONTRAST: f32 = 5.3;
 
-pub(crate) fn ensure_contrast(ink: Color32, background: Color32, minimum: f32) -> Color32 {
+/// Adjusts foreground ink against an opaque background. If the requested
+/// ratio cannot be reached, returns whichever of black or white contrasts more.
+pub fn ensure_contrast(ink: Color32, background: Color32, minimum: f32) -> Color32 {
     if contrast(ink, background) >= minimum {
         return ink;
     }

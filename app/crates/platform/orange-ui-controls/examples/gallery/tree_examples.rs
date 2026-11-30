@@ -205,7 +205,8 @@ pub(super) fn show(
             }
         }),
         Variant::Large => {
-            let response = view.show_virtualized(ui, &*LARGE_TREE, state.selected, height);
+            let response =
+                view.show_virtualized_cached(ui, &*LARGE_TREE, state.selected, height, 0);
             if let Some(selected) = response.activated {
                 state.selected = Some(selected);
             }

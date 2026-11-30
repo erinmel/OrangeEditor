@@ -343,6 +343,8 @@ fn progress_track(
     if ui.is_rect_visible(rect) {
         let range = if let Some(value) = value {
             0.0..=value.clamp(0.0, 1.0)
+        } else if crate::AnimationConfig::is_disabled(ui) {
+            0.35..=0.65
         } else {
             let t = ui.input(|input| input.time).rem_euclid(1.5) as f32 / 1.5;
             ui.ctx()

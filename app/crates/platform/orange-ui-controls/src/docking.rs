@@ -27,7 +27,15 @@ fn narrow_workspace_keeps_center_space_with_all_docks_open() {
                         112.0,
                         [Some(0); 4],
                         [400.0; 3],
-                        |_, _| {},
+                        |ui, region| {
+                            if matches!(region, Region::Tool(_)) {
+                                assert!(ui.clip_rect().expand(0.5).contains_rect(ui.max_rect()));
+                                ui.allocate_exact_size(
+                                    egui::vec2(800.0, 800.0),
+                                    egui::Sense::hover(),
+                                );
+                            }
+                        },
                     );
                     let center = ui.available_rect_before_wrap();
                     assert!(
@@ -134,8 +142,7 @@ pub fn show<T: Copy>(
                             let column = &mut columns[index];
                             let bounds = column.max_rect().intersect(column.clip_rect());
                             targets[index + 2] = targets[index + 2].union(bounds);
-                            column.set_clip_rect(column.clip_rect().intersect(bounds));
-                            show(column, Region::Tool(tool));
+                            show_tool(column, bounds, tool, &mut show);
                         }
                     });
                 } else if let Some(tool) = bottom[0].or(bottom[1]) {
@@ -149,7 +156,7 @@ pub fn show<T: Copy>(
                         egui::pos2(center, bounds.top()),
                         bounds.max,
                     ));
-                    show(ui, Region::Tool(tool));
+                    show_tool(ui, bounds, tool, &mut show);
                 }
             });
         let rect = panel.response.rect;
@@ -177,7 +184,10 @@ pub fn show<T: Copy>(
                         .inner_margin(egui::Margin::symmetric(3, 4)),
                 )
                 .exact_size(sizes[area].clamp(side_min, side_max))
-                .show(ui, |ui| show(ui, Region::Tool(tool)));
+                .show(ui, |ui| {
+                    let bounds = ui.max_rect().intersect(ui.clip_rect());
+                    show_tool(ui, bounds, tool, &mut show);
+                });
             *target = panel.response.rect;
             let rect = panel.response.rect;
             let x = if area == 0 { rect.right() } else { rect.left() };
@@ -194,4 +204,16 @@ pub fn show<T: Copy>(
         rails,
         splitters,
     }
+}
+
+fn show_tool<T>(ui: &mut Ui, bounds: Rect, tool: T, show: &mut impl FnMut(&mut Ui, Region<T>)) {
+    let bounds = Rect::from_min_max(bounds.min, bounds.max.max(bounds.min));
+    let layout = *ui.layout();
+    let mut content = crate::layout::clipped_child(
+        ui,
+        egui::UiBuilder::new().id_salt("dock-tool").layout(layout),
+        bounds,
+        bounds,
+    );
+    show(&mut content, Region::Tool(tool));
 }

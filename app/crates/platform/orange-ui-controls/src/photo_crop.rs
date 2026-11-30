@@ -423,11 +423,18 @@ impl PhotoCrop {
         diameter: f32,
         label: &str,
     ) {
-        if !image.size.is_finite() || image.size.min_elem() <= 0.0 || diameter <= 0.0 {
+        if !image.size.is_finite() || image.size.min_elem() <= 0.0 || !diameter.is_finite() {
+            return;
+        }
+        let diameter = crate::layout::fill_width(ui, Some(diameter));
+        if diameter <= 0.0 {
             return;
         }
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::hover());
         response.accessible_name(label).on_hover_text(label);
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
         let (min, extent) = self.window(image.size);
         ui.painter()
             .add(self.image_mesh(image, rect, min, extent, true));

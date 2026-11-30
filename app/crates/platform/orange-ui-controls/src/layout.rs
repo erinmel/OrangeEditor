@@ -7,6 +7,18 @@ pub fn flex<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> egui::InnerR
     ui.horizontal_wrapped(contents)
 }
 
+// A fill control needs a natural width in an unbounded scrolling or sizing pass.
+// The paint clip can move independently of the parent's layout.
+pub(crate) fn fill_width(ui: &Ui, preferred: Option<f32>) -> f32 {
+    let available = ui.available_size_before_wrap().x;
+    let preferred = preferred.filter(|width| width.is_finite());
+    if available.is_finite() {
+        preferred.unwrap_or(available).min(available).max(0.0)
+    } else {
+        preferred.unwrap_or(ui.spacing().text_edit_width).max(0.0)
+    }
+}
+
 /// Reserves a fixed-size slot. Child painting and hit tests are clipped to the slot.
 pub fn slot<R>(
     ui: &mut Ui,
@@ -41,13 +53,22 @@ pub fn bounded_width<R>(
     max_width: f32,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<R> {
-    let width = ui.available_size_before_wrap().x.min(max_width).max(0.0);
+    bounded_column(ui, max_width, UiBuilder::new(), contents)
+}
+
+pub(crate) fn bounded_column<R>(
+    ui: &mut Ui,
+    max_width: f32,
+    builder: UiBuilder,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let width = fill_width(ui, Some(max_width));
     ui.allocate_ui_with_layout(
         vec2(width, 0.0),
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             let bounds = ui.available_rect_before_wrap();
-            let mut child = column(ui, UiBuilder::new(), bounds, width);
+            let mut child = column(ui, builder, bounds, width);
             let inner = contents(&mut child);
             ui.advance_cursor_after_rect(Rect::from_min_size(
                 bounds.min,
@@ -93,9 +114,13 @@ impl ResponsiveGrid {
         gap: egui::Vec2,
         mut cell: impl FnMut(&mut Ui, usize),
     ) {
+        if count == 0 {
+            return;
+        }
+        let grid_id = ui.next_auto_id();
         let spacing = ui.spacing().item_spacing;
         let gap = gap.max(egui::Vec2::ZERO);
-        let width = ui.available_size_before_wrap().x;
+        let width = fill_width(ui, None);
         let columns = (1..=self.max_columns.min(count))
             .rev()
             .find(|&n| n as f32 * (self.min_cell_width + gap.x) - gap.x <= width)
@@ -113,7 +138,7 @@ impl ResponsiveGrid {
                         let bounds = Rect::from_min_max(pos2(left, bounds.top()), bounds.max);
                         let mut child = column(
                             ui,
-                            UiBuilder::new().id_salt(("grid-cell", first + offset)),
+                            UiBuilder::new().scope_id(grid_id.with(first + offset)),
                             bounds,
                             cell_width,
                         );
@@ -576,6 +601,39 @@ mod tests {
             });
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn grid_reflow_preserves_control_ids_and_focused_widget() {
+        let ctx = egui::Context::default();
+        let mut first = Vec::new();
+        for width in [340.0, 125.0] {
+            let mut ids = Vec::new();
+            ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(width);
+                ResponsiveGrid {
+                    min_cell_width: 100.0,
+                    max_columns: 3,
+                }
+                .show(ui, 4, |ui, index| {
+                    let button = ui.button("Action");
+                    ids.push(button.id);
+                    if index == 2 {
+                        if first.is_empty() {
+                            button.request_focus();
+                        } else {
+                            assert!(button.has_focus());
+                        }
+                    }
+                });
+            })
+            .drop_without_applying_deltas();
+            if first.is_empty() {
+                first = ids;
+            } else {
+                assert_eq!(ids, first);
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Input composition for hosts that provide labels and validation.
-use egui::{Atom, AtomExt as _, Id, Response, Ui, WidgetAtom};
+use egui::{Atom, AtomExt as _, Id, Rect, Response, Ui, WidgetAtom};
 
 use crate::{Surface, UiTokens};
 
@@ -67,7 +67,8 @@ pub struct TextField<'a> {
     pub secret: Option<Secret<'a>>,
     /// The surface the field sits on; `None` is a panel.
     pub surface: Option<Surface>,
-    /// The field's width; `None` fills the available width.
+    /// Preferred width, capped by the parent. `None` fills a bounded row and
+    /// uses the host's text-edit width in an unbounded layout.
     pub width: Option<f32>,
     /// Fully rounded ends, as search fields use.
     pub pill: bool,
@@ -80,7 +81,6 @@ impl TextField<'_> {
     }
 
     /// Validates the edited value in the same frame, including clear actions.
-    #[allow(clippy::too_many_lines)]
     pub fn show_with_validation<'a>(
         self,
         ui: &mut Ui,
@@ -88,18 +88,28 @@ impl TextField<'_> {
         value: &mut String,
         validate: impl FnOnce(&str, &Response) -> Validation<'a>,
     ) -> Response {
+        let width = crate::layout::fill_width(ui, self.width);
+        crate::layout::bounded_width(ui, width, |ui| {
+            self.show_column(ui, id, value, validate, width)
+        })
+        .inner
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn show_column<'a>(
+        self,
+        ui: &mut Ui,
+        id: Id,
+        value: &mut String,
+        validate: impl FnOnce(&str, &Response) -> Validation<'a>,
+        width: f32,
+    ) -> Response {
         let surface = self.surface.unwrap_or(Surface::Panel);
         let tokens = UiTokens::for_surface(ui, surface);
         let palette = tokens.theme;
         let colors = crate::ControlColors::of(ui);
         let height = crate::single_line_height(ui);
         let gap = tokens.density.spacing().sm;
-        let available = (ui.clip_rect().right() - ui.next_widget_position().x - 2.0)
-            .min(ui.available_width())
-            .max(0.0);
-        let width = self
-            .width
-            .map_or(available, |width| width.clamp(0.0, available));
         let radius = if self.pill {
             palette.radii().radius_pill
         } else {
@@ -257,7 +267,7 @@ impl TextField<'_> {
                 || format!("{characters} {unit}"),
                 |limit| format!("{characters}/{limit} {unit}"),
             );
-            ui.weak(text);
+            ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
         }
         field
     }
@@ -466,29 +476,41 @@ impl NumberField<'_> {
     pub fn show(self, ui: &mut Ui, value: &mut f64) -> Response {
         let before = *value;
         let (lower, upper) = (*self.range.start(), *self.range.end());
+        let height = crate::single_line_height(ui);
+        let width = crate::layout::fill_width(ui, Some(height * 2.0 + 72.0));
         let mut row = ui
-            .horizontal(|ui| {
-                ui.label(self.label);
-                let height = ui.spacing().interact_size.y;
-                let width = (height * 2.0 + 72.0).min(ui.available_width());
+            .horizontal_wrapped(|ui| {
+                let label = ui.add(egui::Label::new(self.label).wrap());
+                if width <= 0.0 {
+                    return;
+                }
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
                 let id = ui.make_persistent_id(("number-field", self.label));
-                if let Some(sign) =
-                    crate::step_buttons(ui, rect, id, Surface::Panel, 1.0, self.step_labels)
+                let side = height.min(((width - 28.0) * 0.5).max(0.0));
+                let buttons = Rect::from_center_size(rect.center(), egui::vec2(width, side));
+                let has_buttons = side >= 12.0;
+                if has_buttons
+                    && let Some(sign) =
+                        crate::step_buttons(ui, buttons, id, Surface::Panel, 1.0, self.step_labels)
                 {
                     *value = (*value + f64::from(sign) * self.step).clamp(lower, upper);
                 }
-                let side = rect.height().min(rect.width() * 0.5);
-                let middle = rect.shrink2(egui::vec2(side + 2.0, 0.0));
-                ui.put(
-                    middle,
-                    egui::DragValue::new(value)
-                        .range(self.range.clone())
-                        .speed(self.step)
-                        .update_while_editing(false),
-                )
-                .accessible_name(self.label);
+                let inset = if has_buttons { side + 2.0 } else { 0.0 };
+                let middle = rect.shrink2(egui::vec2(inset, 0.0));
+                let builder = egui::UiBuilder::new().id_salt("number-editor").layout(
+                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                );
+                let mut editor = crate::layout::clipped_child(ui, builder, middle, middle);
+                editor.spacing_mut().interact_size.x = middle.width();
+                editor
+                    .add(
+                        egui::DragValue::new(value)
+                            .range(self.range.clone())
+                            .speed(self.step)
+                            .update_while_editing(false),
+                    )
+                    .labelled_by(label.id);
             })
             .response;
         if *value != before {
@@ -671,6 +693,60 @@ mod tests {
             })
             .drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn clipping_a_field_keeps_its_full_layout_and_inline_feedback() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |ui| {
+            ui.horizontal_top(|ui| {
+                let origin = ui.next_widget_position();
+                let clip = ui.clip_rect();
+                ui.set_clip_rect(egui::Rect::from_min_max(
+                    origin + egui::vec2(30.0, 0.0),
+                    egui::pos2(origin.x + 58.0, clip.bottom()),
+                ));
+                let field = TextField {
+                    width: Some(120.0),
+                    validation: Validation::Error("El nombre introducido ya está en uso."),
+                    counter_label: Some("caracteres"),
+                    ..Default::default()
+                }
+                .show(ui, Id::unique("partly-visible"), &mut String::new());
+                assert!(field.rect.width() >= 100.0);
+                assert!(field.interact_rect.width() < field.rect.width());
+                assert!(ui.min_rect().height() > 2.0 * field.rect.height());
+                ui.set_clip_rect(clip);
+                let next = ui.button("Next");
+                assert!(
+                    (next.rect.left() - origin.x - 120.0 - ui.spacing().item_spacing.x).abs() < 0.5
+                );
+                assert!(next.rect.top() < field.rect.bottom());
+            });
+        })
+        .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn number_field_adapts_to_a_narrow_column_with_a_long_label() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |ui| {
+            for width in [28.0, 70.0, 300.0] {
+                ui.scope(|ui| {
+                    ui.set_width(width);
+                    let bounds = ui.available_rect_before_wrap();
+                    let field = NumberField {
+                        label: "Resolución de la vista previa",
+                        range: 0.0..=100.0,
+                        step: 1.0,
+                        step_labels: ["Reducir", "Aumentar"],
+                    }
+                    .show(ui, &mut 30.0);
+                    assert!(bounds.expand(0.5).contains_rect(field.rect));
+                });
+            }
+        })
+        .drop_without_applying_deltas();
     }
 
     #[test]

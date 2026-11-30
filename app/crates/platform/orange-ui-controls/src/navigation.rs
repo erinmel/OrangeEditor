@@ -817,8 +817,9 @@ impl SearchDropdown {
                                     })
                                     .collect();
                                 if search_hint.is_some() && !self.query.trim().is_empty() {
+                                    let query = self.query.to_lowercase();
                                     visible.sort_by_cached_key(|(_, option)| {
-                                        search_rank(&self.query, option).unwrap_or(usize::MAX)
+                                        search_rank_folded(&query, option).unwrap_or(usize::MAX)
                                     });
                                 }
                                 if search_hint.is_some() {
@@ -873,11 +874,21 @@ impl SearchDropdown {
 
 /// Prefix, substring and ordered-character matching. Lower values rank first.
 pub fn search_rank(query: &str, caption: &str) -> Option<usize> {
+    search_rank_folded(&query.to_lowercase(), caption)
+}
+
+pub(crate) fn search_rank_folded(query: &str, caption: &str) -> Option<usize> {
     let word = |c: char| c.is_alphanumeric();
-    let query = query.to_lowercase();
+    let mut terms = query
+        .split(|c| !word(c))
+        .filter(|term| !term.is_empty())
+        .peekable();
+    if terms.peek().is_none() {
+        return Some(0);
+    }
     let caption = caption.to_lowercase();
     let mut rank: usize = 0;
-    for term in query.split(|c| !word(c)).filter(|term| !term.is_empty()) {
+    for term in terms {
         if caption.starts_with(term) {
             continue;
         }

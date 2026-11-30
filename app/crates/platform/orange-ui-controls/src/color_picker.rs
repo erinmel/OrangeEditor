@@ -7,6 +7,8 @@ use egui::{
     pos2, vec2,
 };
 
+mod eyedropper;
+
 /// Labels supplied by the calling application's locale.
 #[derive(Debug, Clone, Copy)]
 pub struct Labels<'a> {
@@ -623,7 +625,11 @@ fn picker_body(
         super::paint_input_focus(ui, &response, radius);
         response
     };
-    let sample_button = |ui: &mut Ui| config.eyedropper.and_then(|tool| eyedropper(ui, id, tool));
+    let sample_button = |ui: &mut Ui| {
+        config
+            .eyedropper
+            .and_then(|tool| eyedropper::show_native_trigger(ui, id, tool))
+    };
     let (format_picker, response, sample) = if width < 182.0 {
         let (format_picker, sample) = ui
             .horizontal_wrapped(|ui| (format_button(ui), sample_button(ui)))
@@ -657,6 +663,11 @@ fn picker_body(
     if response.lost_focus() && !draft.invalid {
         draft.refresh_text(show_alpha);
     }
+    let sample = sample.or_else(|| {
+        config
+            .eyedropper
+            .and_then(|labels| eyedropper::show_viewport_fallback(ui, id, labels))
+    });
     if let Some(mut color) = sample {
         if !show_alpha {
             color[3] = 255;
@@ -665,10 +676,7 @@ fn picker_body(
         draft.refresh_text(show_alpha);
     }
     if let Some(tool) = config.eyedropper
-        && ui.data(|data| {
-            data.get_temp::<crate::screen_picker::Session>(id.with("desktop-sample"))
-                .is_some()
-        })
+        && eyedropper::native_active(ui, id)
     {
         ui.weak(tool.select_pixel);
     }
@@ -1277,208 +1285,6 @@ impl SvTriangle {
         ui.painter().add(mesh);
     }
 }
-#[derive(Clone)]
-struct PixelCapture {
-    image: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<egui::ColorImage>>>,
-    texture: Option<egui::TextureHandle>,
-}
-
-fn eyedropper_trigger(ui: &mut Ui, label: &str, active: bool) -> Response {
-    let icon = egui::Atom::paint(Vec2::splat(16.0), |ui, args| {
-        let p = args.rect.min;
-        let point = |x, y| p + vec2(x, y);
-        let stroke = Stroke::new(1.4, args.fallback_text_color);
-        let painter = ui.painter();
-        painter.add(egui::Shape::line(
-            vec![
-                point(2.0, 14.0),
-                point(3.4, 10.5),
-                point(9.0, 4.9),
-                point(11.1, 7.0),
-                point(5.5, 12.6),
-                point(2.0, 14.0),
-            ],
-            stroke,
-        ));
-        painter.line_segment([point(7.6, 3.6), point(12.4, 8.4)], stroke);
-        painter.add(egui::Shape::line(
-            vec![
-                point(9.1, 4.0),
-                point(11.0, 2.1),
-                point(12.6, 1.8),
-                point(14.2, 3.4),
-                point(13.9, 5.0),
-                point(12.0, 6.9),
-            ],
-            stroke,
-        ));
-    });
-    super::button(
-        ui,
-        super::Surface::Dialog,
-        super::Action::Toggle(active),
-        true,
-        egui::Button::new(icon)
-            .min_size(Vec2::splat(super::CONTROL_HEIGHT))
-            .selected(active),
-    )
-    .accessible_name(label)
-    .on_hover_text(label)
-}
-
-fn eyedropper(ui: &mut Ui, id: Id, labels: EyedropperLabels<'_>) -> Option<[u8; 4]> {
-    use crate::screen_picker::Outcome;
-    use std::sync::mpsc::TryRecvError;
-    let session_id = id.with("desktop-sample");
-    let unavailable_id = id.with("desktop-sample-unavailable");
-    let session = ui.data(|data| data.get_temp::<crate::screen_picker::Session>(session_id));
-    let trigger = eyedropper_trigger(ui, labels.trigger, session.is_some());
-    if let Some(session) = session {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-        return match session.try_recv() {
-            Err(TryRecvError::Empty) => {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(16));
-                None
-            }
-            result => {
-                ui.data_mut(|data| data.remove::<crate::screen_picker::Session>(session_id));
-                match result {
-                    Ok(Outcome::Sample(color)) => Some(color),
-                    Ok(Outcome::Cancelled) => None,
-                    Ok(Outcome::Unavailable) | Err(_) => {
-                        ui.data_mut(|data| data.insert_temp(unavailable_id, true));
-                        None
-                    }
-                }
-            }
-        };
-    }
-    if trigger.clicked() {
-        if let Some(session) = crate::screen_picker::start() {
-            ui.data_mut(|data| {
-                data.insert_temp(session_id, session);
-                data.remove::<bool>(unavailable_id);
-            });
-            ui.ctx().request_repaint();
-            return None;
-        }
-        ui.data_mut(|data| data.insert_temp(unavailable_id, true));
-    }
-    if ui
-        .data(|data| data.get_temp::<bool>(unavailable_id))
-        .unwrap_or(false)
-    {
-        let viewport = ui
-            .button(labels.viewport_fallback)
-            .on_hover_text(labels.desktop_unavailable);
-        return show_viewport_eyedropper(
-            ui,
-            id,
-            EyedropperLabels {
-                select_pixel: labels.viewport_fallback,
-                ..labels
-            },
-            &viewport,
-            viewport.clicked(),
-        );
-    }
-    None
-}
-
-#[cfg(test)]
-fn viewport_eyedropper(
-    ui: &mut Ui,
-    id: Id,
-    labels: EyedropperLabels<'_>,
-    trigger: &Response,
-) -> Option<[u8; 4]> {
-    show_viewport_eyedropper(ui, id, labels, trigger, trigger.clicked())
-}
-
-fn show_viewport_eyedropper(
-    ui: &mut Ui,
-    id: Id,
-    labels: EyedropperLabels<'_>,
-    trigger: &Response,
-    toggled: bool,
-) -> Option<[u8; 4]> {
-    let id = id.with("eyedropper");
-    if toggled && !overlay::is_open(ui.ctx(), id) {
-        let image = std::sync::Arc::new(std::sync::OnceLock::new());
-        let reply = image.clone();
-        let ctx = ui.ctx().clone();
-        ui.ctx().request_screenshot(move |pixels| {
-            let _ = reply.set(pixels);
-            ctx.request_repaint();
-        });
-        ui.data_mut(|data| {
-            data.insert_temp(
-                id,
-                PixelCapture {
-                    image,
-                    texture: None,
-                },
-            )
-        });
-    }
-    let result = overlay::show_toggled(ui, trigger, id, None, toggled, |ui| {
-        let mut capture = ui.data(|data| data.get_temp::<PixelCapture>(id))?;
-        let Some(image) = capture.image.get() else {
-            ui.label(labels.loading);
-            return None;
-        };
-        if image.size.contains(&0) {
-            return None;
-        }
-        ui.label(labels.select_pixel);
-        if capture.texture.is_none() {
-            capture.texture = Some(ui.ctx().load_texture(
-                "color-eyedropper",
-                image.clone(),
-                egui::TextureOptions::NEAREST,
-            ));
-            ui.data_mut(|data| data.insert_temp(id, capture.clone()));
-        }
-        let texture = capture.texture.as_ref()?;
-        let bounds = ui.ctx().content_rect().size() * 0.68;
-        let size = texture.size_vec2();
-        let scale = (bounds.x / size.x).min(bounds.y / size.y).min(1.0);
-        let (rect, _) = ui.allocate_exact_size(size * scale, Sense::hover());
-        ui.painter().image(
-            texture.id(),
-            rect,
-            Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
-        let response = ui
-            .interact(rect, id.with("pixels"), Sense::click())
-            .accessible_name(labels.select_pixel)
-            .on_hover_cursor(egui::CursorIcon::Crosshair);
-        let at = pointer(&response).filter(|_| response.clicked())?;
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the normalized pointer is clamped to the image"
-        )]
-        let point = [
-            ((at.x * size.x) as usize).min(image.size[0] - 1),
-            ((at.y * size.y) as usize).min(image.size[1] - 1),
-        ];
-        let color = image
-            .pixels
-            .get(point[1] * image.size[0] + point[0])?
-            .to_srgba_unmultiplied();
-        overlay::close(ui, MenuCloseBehavior::CloseSelf);
-        Some(color)
-    })
-    .and_then(|response| response.inner);
-    if !overlay::is_open(ui.ctx(), id) {
-        ui.data_mut(|data| data.remove::<PixelCapture>(id));
-    }
-    result
-}
-
 fn target(ui: &mut Ui, size: Vec2, help: &str) -> Response {
     ui.allocate_exact_size(size, Sense::click_and_drag())
         .1
@@ -2004,73 +1810,4 @@ fn hsv_triangle_markers_round_trip_and_drags_project_to_edges() {
             assert!((selected.s - 1.0).abs() < 1e-6);
         }
     }
-}
-#[cfg(test)]
-#[test]
-fn eyedropper_samples_a_captured_viewport_pixel() {
-    use orange_testkit::ui::click;
-    let ctx = egui::Context::default();
-    let id = Id::unique("pixel-capture-test");
-    let expected = [41, 131, 229, 255];
-    let trigger = std::cell::Cell::new(Pos2::ZERO);
-    let frame = |events| {
-        let mut picked = None;
-        let output = ctx.run_ui(
-            egui::RawInput {
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                let button = eyedropper_trigger(ui, "Sample viewport", false);
-                trigger.set(button.rect.center());
-                picked = viewport_eyedropper(
-                    ui,
-                    id,
-                    EyedropperLabels {
-                        trigger: "Sample viewport",
-                        loading: "Capturing",
-                        select_pixel: "Choose pixel",
-                        desktop_unavailable: "Desktop sampling unavailable",
-                        viewport_fallback: "Sample viewport",
-                    },
-                    &button,
-                );
-            },
-        );
-        for viewport in output.viewport_output.values() {
-            for command in &viewport.commands {
-                if let egui::ViewportCommand::Screenshot(callback) = command {
-                    let pixels = egui::ColorImage::filled(
-                        [100, 60],
-                        Color32::from_rgba_unmultiplied(
-                            expected[0],
-                            expected[1],
-                            expected[2],
-                            expected[3],
-                        ),
-                    );
-                    callback.clone().complete(std::sync::Arc::new(pixels));
-                }
-            }
-        }
-        let shapes = output.shapes.clone();
-        output.drop_without_applying_deltas();
-        (shapes, picked)
-    };
-    frame(vec![]);
-    click(trigger.get(), egui::PointerButton::Primary, |events| {
-        frame(events);
-    });
-    frame(vec![]);
-    let center = ctx
-        .read_response(id.with("eyedropper").with("pixels"))
-        .expect("viewport sample image")
-        .rect
-        .center();
-    let mut picked = None;
-    click(center, egui::PointerButton::Primary, |events| {
-        picked = frame(events).1.or(picked);
-    });
-    assert_eq!(picked, Some(expected));
-    assert!(!overlay::is_open(&ctx, id.with("eyedropper")));
 }

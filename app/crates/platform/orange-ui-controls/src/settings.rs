@@ -5,7 +5,7 @@
 //! The host owns its sections, search ranking and page contents; this module owns the
 //! geometry, the clipped panes and the label-and-control rows inside a page.
 use crate::{CONTROL_HEIGHT, ControlColors, SPACE_LARGE, SPACE_MEDIUM, SPACE_SMALL};
-use egui::{Rect, Response, Ui, pos2, vec2};
+use egui::{Id, Rect, Response, Ui, UiBuilder, pos2, vec2};
 
 /// Sizes of the settings shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,45 +63,66 @@ impl std::fmt::Debug for ShellPanes {
 
 impl Shell {
     pub fn layout(&self, content: Rect) -> ShellLayout {
+        self.layout_with_row_height(content, CONTROL_HEIGHT)
+    }
+
+    fn layout_with_row_height(&self, content: Rect, row_height: f32) -> ShellLayout {
         let compact = content.width() < self.compact_below;
-        let strip = CONTROL_HEIGHT + SPACE_MEDIUM * 2.0;
-        let footer_y = content.bottom() - if self.footer { strip } else { 0.0 };
-        let width =
-            (content.width() * self.sidebar_fraction).clamp(self.sidebar_min, self.sidebar_max);
+        let strip = row_height + SPACE_MEDIUM * 2.0;
+        let header_bottom = (content.top() + strip).min(content.bottom());
+        let footer_y = if self.footer {
+            (content.bottom() - strip).max(header_bottom)
+        } else {
+            content.bottom()
+        };
+        let min = self.sidebar_min.max(0.0);
+        let max = self.sidebar_max.max(min);
+        let width = (content.width() * self.sidebar_fraction)
+            .max(min)
+            .min(max)
+            .min(content.width());
+        let pane = |bounds: Rect, start: egui::Pos2, end: egui::Pos2| {
+            let start = bounds.clamp(start);
+            Rect::from_min_max(start, bounds.clamp(end).max(start))
+        };
         let sidebar = Rect::from_min_max(
             content.min,
             if compact {
-                pos2(content.right(), content.top() + strip)
+                pos2(content.right(), header_bottom)
             } else {
                 pos2(content.left() + width, content.bottom())
             },
         );
-        let search = Rect::from_min_max(
+        let left = sidebar.left() + SPACE_MEDIUM;
+        let right = (sidebar.right() - SPACE_MEDIUM).max(left);
+        let split = left + (right - left) * 0.55;
+        let search = pane(
+            sidebar,
             sidebar.min + vec2(SPACE_MEDIUM, SPACE_MEDIUM),
             pos2(
-                if compact {
-                    sidebar.center().x + 18.0
-                } else {
-                    sidebar.right() - SPACE_MEDIUM
-                },
-                sidebar.top() + SPACE_MEDIUM + CONTROL_HEIGHT,
+                if compact { split } else { right },
+                (sidebar.top() + SPACE_MEDIUM + row_height).min(header_bottom),
             ),
         );
         let navigation = if compact {
-            Rect::from_min_max(
-                pos2(sidebar.center().x + 24.0, sidebar.top() + SPACE_MEDIUM),
+            pane(
+                sidebar,
                 pos2(
-                    sidebar.right() - SPACE_MEDIUM,
-                    sidebar.bottom() - SPACE_SMALL,
+                    (split + SPACE_SMALL).min(right),
+                    sidebar.top() + SPACE_MEDIUM,
                 ),
+                pos2(right, sidebar.bottom() - SPACE_SMALL),
             )
         } else {
-            Rect::from_min_max(
-                sidebar.min + vec2(SPACE_MEDIUM, strip),
-                pos2(sidebar.right() - SPACE_MEDIUM, footer_y - SPACE_SMALL),
+            pane(
+                sidebar,
+                pos2(left, header_bottom),
+                pos2(right, footer_y - SPACE_SMALL),
             )
         };
-        let page = Rect::from_min_max(
+        let page_bottom = if compact { footer_y } else { content.bottom() };
+        let page = pane(
+            Rect::from_min_max(content.min, pos2(content.right(), page_bottom)),
             if compact {
                 pos2(
                     content.left() + SPACE_MEDIUM,
@@ -110,13 +131,14 @@ impl Shell {
             } else {
                 pos2(sidebar.right() + SPACE_LARGE, content.top() + SPACE_MEDIUM)
             },
-            pos2(
-                content.right() - SPACE_MEDIUM,
-                if compact { footer_y } else { content.bottom() } - SPACE_MEDIUM,
-            ),
+            pos2(content.right() - SPACE_MEDIUM, page_bottom - SPACE_MEDIUM),
         );
         let footer = self.footer.then(|| {
-            Rect::from_min_max(
+            pane(
+                Rect::from_min_max(
+                    pos2(sidebar.left(), footer_y),
+                    pos2(sidebar.right(), content.bottom()),
+                ),
                 pos2(content.left() + SPACE_MEDIUM, footer_y + SPACE_MEDIUM),
                 pos2(
                     sidebar.right() - SPACE_MEDIUM,
@@ -136,7 +158,8 @@ impl Shell {
 
     /// Paints the sidebar with the panel fill and returns its clipped panes.
     pub fn show(&self, ui: &mut Ui, content: Rect, sidebar_radius: u8) -> ShellPanes {
-        let layout = self.layout(content);
+        let row_height = CONTROL_HEIGHT.max(crate::single_line_height(ui));
+        let layout = self.layout_with_row_height(content, row_height);
         ui.painter()
             .rect_filled(layout.sidebar, sidebar_radius, ControlColors::of(ui).panel);
         ShellPanes {
@@ -174,23 +197,53 @@ pub fn row(
     control_width: f32,
     contents: impl FnOnce(&mut Ui, &Response),
 ) {
-    if ui.available_size_before_wrap().x
-        >= LABEL_WIDTH + ui.spacing().item_spacing.x + control_width
-    {
-        ui.horizontal_top(|ui| {
-            let label = crate::layout::slot(
-                ui,
-                vec2(LABEL_WIDTH, CONTROL_HEIGHT),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| ui.add(egui::Label::new(title).truncate()),
-            )
-            .inner;
-            crate::layout::bounded_width(ui, control_width, |ui| contents(ui, &label));
-        });
+    row_with_id(ui, ui.next_auto_id(), title, control_width, contents);
+}
+
+/// A settings row with a host-owned ID. This preserves the control's widget IDs
+/// when the row moves or switches between horizontal and stacked layouts.
+pub fn row_with_id(
+    ui: &mut Ui,
+    id: Id,
+    title: &str,
+    control_width: f32,
+    contents: impl FnOnce(&mut Ui, &Response),
+) {
+    let control_width = if control_width.is_finite() {
+        control_width.max(0.0)
     } else {
-        let label = ui.label(title);
-        crate::layout::bounded_width(ui, control_width, |ui| contents(ui, &label));
-    }
+        crate::layout::fill_width(ui, None)
+    };
+    let inline = ui.available_size_before_wrap().x
+        >= LABEL_WIDTH + ui.spacing().item_spacing.x + control_width;
+    ui.scope(|ui| {
+        let control = |ui: &mut Ui, label: &Response| {
+            crate::layout::bounded_column(
+                ui,
+                control_width,
+                UiBuilder::new().scope_id(id.with("control")),
+                |ui| contents(ui, label),
+            );
+        };
+        if inline {
+            ui.horizontal_top(|ui| {
+                let label = crate::layout::slot(
+                    ui,
+                    vec2(
+                        LABEL_WIDTH,
+                        CONTROL_HEIGHT.max(ui.spacing().interact_size.y),
+                    ),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| ui.add(egui::Label::new(title).truncate()),
+                )
+                .inner;
+                control(ui, &label);
+            });
+        } else {
+            let label = ui.add(egui::Label::new(title).wrap());
+            control(ui, &label);
+        }
+    });
 }
 
 /// A setting that turns on or off: its label, then a switch at the row's end that
@@ -246,6 +299,56 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_settings_row_across_the_breakpoint_preserves_control_focus() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("stable-setting");
+        let mut first = None;
+        for width in [320.0, 125.0, 320.0] {
+            ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(width);
+                if width < 200.0 {
+                    ui.label("Other setting");
+                }
+                row_with_id(ui, id, "Ajuste de la vista previa", 100.0, |ui, _| {
+                    let response = ui.button("Preview");
+                    if let Some(first) = first {
+                        assert_eq!(response.id, first);
+                        assert!(response.has_focus());
+                    } else {
+                        first = Some(response.id);
+                        response.request_focus();
+                    }
+                });
+            })
+            .drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn settings_panes_fit_even_when_the_viewport_is_smaller_than_the_chrome() {
+        for size in [vec2(0.0, 0.0), vec2(23.0, 42.0), vec2(610.0, 48.0)] {
+            let content = Rect::from_min_size(pos2(17.0, 19.0), size);
+            let layout = Shell::default().layout(content);
+            let footer = layout.footer.unwrap();
+            for pane in [
+                layout.sidebar,
+                layout.search,
+                layout.navigation,
+                layout.page,
+                footer,
+            ] {
+                assert!(pane.width() >= 0.0 && pane.height() >= 0.0);
+                assert!(content.contains_rect(pane));
+            }
+            assert!(layout.navigation.bottom() <= footer.top());
+            if layout.compact {
+                assert!(layout.search.right() <= layout.navigation.left());
+                assert!(layout.page.bottom() <= footer.top());
+            }
+        }
+    }
+
+    #[test]
     fn wide_content_places_the_sidebar_beside_the_page_with_its_footer() {
         let content = Rect::from_min_size(pos2(0.0, 0.0), vec2(840.0, 600.0));
         let layout = Shell::default().layout(content);
@@ -254,6 +357,20 @@ mod tests {
         let footer = layout.footer.expect("footer slot");
         assert!(footer.right() <= layout.sidebar.right());
         assert!(layout.navigation.bottom() < footer.top());
+    }
+
+    #[test]
+    fn settings_shell_reserves_the_host_control_height() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |ui| {
+            ui.spacing_mut().interact_size.y = 40.0;
+            let content = Rect::from_min_size(ui.next_widget_position(), vec2(420.0, 300.0));
+            let panes = Shell::default().show(ui, content, 6);
+            assert_eq!(panes.layout.search.height(), 40.0);
+            assert_eq!(panes.layout.footer.unwrap().height(), 40.0);
+            assert!(panes.layout.page.top() > panes.layout.search.bottom());
+        })
+        .drop_without_applying_deltas();
     }
 
     #[test]

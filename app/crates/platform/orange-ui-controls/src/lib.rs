@@ -110,7 +110,7 @@ fn single_line_height(ui: &Ui) -> f32 {
 /// Control roles resolved from the installed [`theme::Theme`] palette, or from egui
 /// visuals when no palette is installed. A host override set with [`ControlColors::set`]
 /// also applies to shared controls drawn inside popups of the same egui context.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlColors {
     pub panel: egui::Color32,
     pub dialog: egui::Color32,
@@ -132,13 +132,7 @@ impl ControlColors {
     /// Applies an override to this context. Pass `None` to follow egui visuals.
     pub fn set(ctx: &egui::Context, theme: Option<Self>) {
         let id = egui::Id::unique("orange-ui-controls-theme");
-        ctx.data_mut(|data| match theme {
-            Some(theme) => {
-                data.insert_temp(id, theme);
-            }
-            None => data.remove::<Self>(id),
-        });
-        ctx.request_repaint();
+        set_visual_override(ctx, id, theme);
     }
 
     pub fn of(ui: &Ui) -> Self {
@@ -226,6 +220,26 @@ impl ControlColors {
 
     fn selected_fill(self, surface: Surface) -> egui::Color32 {
         self.background(surface).lerp_to_gamma(self.primary, 0.65)
+    }
+}
+
+fn set_visual_override<T>(ctx: &egui::Context, id: egui::Id, value: Option<T>)
+where
+    T: Clone + PartialEq + Send + Sync + 'static,
+{
+    let changed = ctx.data_mut(|data| {
+        if data.get_temp::<T>(id) == value {
+            return false;
+        }
+        if let Some(value) = value {
+            data.insert_temp(id, value);
+        } else {
+            data.remove::<T>(id);
+        }
+        true
+    });
+    if changed {
+        ctx.request_repaint();
     }
 }
 

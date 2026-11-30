@@ -67,8 +67,7 @@ impl AnimationConfig {
     }
 
     pub fn install(ctx: &Context, config: Self) {
-        ctx.data_mut(|data| data.insert_temp(Self::id(), config));
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, Self::id(), Some(config));
     }
 
     pub fn from_ui(ui: &Ui) -> Self {
@@ -78,8 +77,7 @@ impl AnimationConfig {
 
     /// Enables or disables shared motion in the whole context.
     pub fn set_enabled(ctx: &Context, enabled: bool) {
-        ctx.data_mut(|data| data.insert_temp(Self::id().with("disabled"), !enabled));
-        ctx.request_repaint();
+        crate::set_visual_override(ctx, Self::id().with("disabled"), (!enabled).then_some(true));
     }
 
     /// Overrides the easing of shared transitions. The curve receives progress in 0..=1.
@@ -219,4 +217,24 @@ fn a_context_curve_applies_to_existing_callers_and_can_be_disabled() {
     AnimationConfig::set_enabled(&ctx, true);
     AnimationConfig::set_curve(&ctx, None);
     assert_eq!(frame(1.5, 1.0), 1.0);
+}
+
+#[cfg(test)]
+#[test]
+fn resubmitting_host_appearance_does_not_keep_the_viewport_awake() {
+    let ctx = Context::default();
+    let config = AnimationConfig::default();
+    for _ in 0..4 {
+        ctx.run_ui(Default::default(), |ui| {
+            AnimationConfig::install(&ctx, config);
+            AnimationConfig::set_enabled(&ctx, false);
+            crate::UiTokens::set_scrollbar_thumb_radius(&ctx, Some(3));
+            crate::overlay::close_id(&ctx, Id::unique("already-closed"));
+            crate::patterns::progress(ui, crate::UiTokens::resolve(&ctx), None, "Loading");
+        })
+        .drop_without_applying_deltas();
+    }
+    assert!(!ctx.has_requested_repaint());
+    AnimationConfig::set_enabled(&ctx, true);
+    assert!(ctx.has_requested_repaint());
 }

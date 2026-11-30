@@ -191,6 +191,14 @@ pub struct ChartStyle {
     pub border: Option<Color32>,
 }
 
+fn normalized_sample(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
 pub fn chart_styled(
     ui: &mut Ui,
     surface: Surface,
@@ -205,13 +213,6 @@ pub fn chart_styled(
         let theme = ControlColors::of(ui);
         let painter = ui.painter_at(rect);
         let color = style.data.unwrap_or(theme.primary);
-        let normalize = |value: f32| {
-            if value.is_nan() {
-                0.0
-            } else {
-                value.clamp(0.0, 1.0)
-            }
-        };
         painter.rect(
             rect,
             3,
@@ -221,27 +222,31 @@ pub fn chart_styled(
             Stroke::new(1.0, style.border.unwrap_or(theme.border)),
             egui::StrokeKind::Inside,
         );
-        let points: Vec<_> = values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let fraction = normalize(*value);
-                match orientation {
-                    ChartOrientation::Horizontal => egui::pos2(
-                        egui::lerp(rect.x_range(), (index as f32 + 0.5) / values.len() as f32),
-                        egui::lerp(rect.y_range(), 1.0 - fraction),
-                    ),
-                    ChartOrientation::Vertical => egui::pos2(
-                        egui::lerp(rect.x_range(), fraction),
-                        egui::lerp(rect.y_range(), (index as f32 + 0.5) / values.len() as f32),
-                    ),
-                }
-            })
-            .collect();
+        let points = || {
+            values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    let fraction = normalized_sample(*value);
+                    let along = (index as f32 + 0.5) / values.len() as f32;
+                    match orientation {
+                        ChartOrientation::Horizontal => egui::pos2(
+                            egui::lerp(rect.x_range(), along),
+                            egui::lerp(rect.y_range(), 1.0 - fraction),
+                        ),
+                        ChartOrientation::Vertical => egui::pos2(
+                            egui::lerp(rect.x_range(), fraction),
+                            egui::lerp(rect.y_range(), along),
+                        ),
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
         match representation {
             ChartRepresentation::Bars => {
+                let fill = color.gamma_multiply(0.85);
                 for (index, value) in values.iter().enumerate() {
-                    let fraction = normalize(*value);
+                    let fraction = normalized_sample(*value);
                     let bar = match orientation {
                         ChartOrientation::Horizontal => Rect::from_min_max(
                             egui::pos2(
@@ -270,13 +275,17 @@ pub fn chart_styled(
                             ),
                         ),
                     };
-                    painter.rect_filled(bar, 1, color.gamma_multiply(0.85));
+                    if painter.clip_rect().intersects(bar) {
+                        painter.rect_filled(bar, 1, fill);
+                    }
                 }
             }
             ChartRepresentation::Line => {
-                painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
+                painter.add(egui::Shape::line(points(), Stroke::new(1.5, color)));
             }
             ChartRepresentation::Area => {
+                let points = points();
+                let fill = color.gamma_multiply(0.35);
                 let baseline = |point: egui::Pos2| match orientation {
                     ChartOrientation::Horizontal => egui::pos2(point.x, rect.bottom()),
                     ChartOrientation::Vertical => egui::pos2(rect.left(), point.y),
@@ -285,7 +294,7 @@ pub fn chart_styled(
                     let (first, next) = (pair[0], pair[1]);
                     painter.add(egui::Shape::convex_polygon(
                         vec![first, next, baseline(next), baseline(first)],
-                        color.gamma_multiply(0.35),
+                        fill,
                         Stroke::NONE,
                     ));
                 }
@@ -299,18 +308,8 @@ pub fn chart_styled(
 /// Paints a line chart over an existing plot without replacing its frame or background.
 pub fn line_overlay(ui: &mut Ui, rect: Rect, values: &[f32], stroke: Stroke) -> Response {
     let response = ui.allocate_rect(rect, Sense::hover());
-    if ui.is_rect_visible(rect) && values.len() > 1 {
-        let points: Vec<_> = values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                egui::pos2(
-                    egui::lerp(rect.x_range(), (index as f32 + 0.5) / values.len() as f32),
-                    egui::lerp(rect.y_range(), 1.0 - value.clamp(0.0, 1.0)),
-                )
-            })
-            .collect();
-        ui.painter().add(egui::Shape::line(points, stroke));
+    if ui.is_rect_visible(rect) {
+        paint_line(ui.painter(), rect, values, stroke);
     }
     response
 }
@@ -337,7 +336,7 @@ pub fn paint_line_iter(
         .map(|(index, value)| {
             egui::pos2(
                 egui::lerp(rect.x_range(), (index as f32 + 0.5) / len as f32),
-                egui::lerp(rect.y_range(), 1.0 - value.clamp(0.0, 1.0)),
+                egui::lerp(rect.y_range(), 1.0 - normalized_sample(value)),
             )
         })
         .collect();

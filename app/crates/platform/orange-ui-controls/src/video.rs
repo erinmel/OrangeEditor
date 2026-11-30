@@ -102,10 +102,13 @@ impl VideoPlayer {
         } else {
             1.0
         };
-        let width = ui.available_width().max(1.0);
+        let width = crate::layout::fill_width(ui, None);
         let size = vec2(width, (width * 9.0 / 16.0).min(max_height.max(1.0)));
         let (viewport, response) = ui.allocate_exact_size(size, Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Video, true, labels.player));
+        if !viewport.is_positive() || !ui.is_rect_visible(viewport) {
+            return (response, None);
+        }
         let scope_id = response.id.with("keyboard-scope");
         let (bar_focus, menu_open) = ui
             .data(|data| data.get_temp::<(Option<Id>, bool)>(scope_id))
@@ -554,6 +557,24 @@ mod tests {
         assert_eq!(timestamp(125.0), "2:05");
         assert_eq!(timestamp(3725.0), "1:02:05");
         assert_eq!(timestamp(f32::NAN), "0:00");
+    }
+
+    #[test]
+    fn a_clipped_video_reserves_its_size_without_scheduling_idle_controls() {
+        let ctx = egui::Context::default();
+        for _ in 0..4 {
+            ctx.run_ui(Default::default(), |ui| {
+                ui.set_width(240.0);
+                ui.set_clip_rect(Rect::from_min_size(pos2(0.0, 200.0), vec2(240.0, 80.0)));
+                let (response, event) =
+                    player(true).show(ui, UiTokens::resolve(&ctx), 120.0, labels());
+                assert_eq!(response.rect.size(), vec2(240.0, 120.0));
+                assert!(event.is_none());
+                assert!(response.interact_rect.is_negative());
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(!ctx.has_requested_repaint());
     }
 
     #[test]

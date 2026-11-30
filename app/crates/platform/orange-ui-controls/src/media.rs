@@ -427,7 +427,7 @@ impl CameraCapture {
             self.update_countdown(ui.ctx(), preview, now);
         }
 
-        let width = ui.available_width().max(1.0);
+        let width = crate::layout::fill_width(ui, None);
         let size = Vec2::new(
             width,
             (width * 9.0 / 16.0).min(ui.ctx().content_rect().height() * 0.6),
@@ -464,28 +464,39 @@ impl CameraCapture {
             painter.galley(viewport.center() - text.size() * 0.5, text, ink);
         }
         if let Some(deadline) = self.deadline {
-            let left = (deadline - now).ceil().max(1.0);
-            painter.text(
-                viewport.center(),
-                egui::Align2::CENTER_CENTER,
-                format!("{left:.0}"),
-                egui::FontId::proportional((viewport.height() * 0.65).clamp(1.0, 56.0)),
-                egui::Color32::WHITE,
-            );
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(100));
+            let remaining = deadline - now;
+            let left = remaining.ceil().max(1.0);
+            let visible = ui.is_rect_visible(viewport);
+            if visible {
+                painter.text(
+                    viewport.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{left:.0}"),
+                    egui::FontId::proportional((viewport.height() * 0.65).clamp(1.0, 56.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            if !ui.is_sizing_pass() {
+                let delay = if visible {
+                    remaining - (left - 1.0)
+                } else {
+                    remaining
+                };
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(delay.max(0.0)));
+            }
         }
         if let Some(from) = self.flash_from {
             let fade = 1.0 - ((now - from) / 0.25) as f32;
-            if fade > 0.0 {
+            if fade <= 0.0 || crate::AnimationConfig::is_disabled(ui) {
+                self.flash_from = None;
+            } else if ui.is_rect_visible(viewport) {
                 painter.rect_filled(
                     viewport,
                     0,
                     egui::Color32::WHITE.gamma_multiply(fade * 0.85),
                 );
                 ui.ctx().request_repaint();
-            } else {
-                self.flash_from = None;
             }
         }
 
@@ -526,7 +537,10 @@ impl CameraCapture {
                 if shutter.clicked() {
                     match self.countdown {
                         Countdown::Off => self.capture(ui.ctx(), preview, now),
-                        countdown => self.deadline = Some(now + countdown.seconds()),
+                        countdown => {
+                            self.deadline = Some(now + countdown.seconds());
+                            ui.request_repaint();
+                        }
                     }
                 }
             }
@@ -616,4 +630,62 @@ fn losing_the_camera_frame_cancels_a_pending_shutter() {
     capture.update_countdown(&Context::default(), &CameraPreview::default(), 1.0);
     assert!(capture.deadline.is_none());
     assert!(!capture.reviewing());
+}
+
+#[cfg(test)]
+#[test]
+fn a_clipped_camera_timer_wakes_for_capture_without_polling() {
+    use egui::{Color32, RawInput, ViewportId, pos2, vec2};
+
+    let ctx = Context::default();
+    let mut preview = CameraPreview {
+        frame: Some(Arc::new(ColorImage::new([1, 1], vec![Color32::BLACK]))),
+        ..Default::default()
+    };
+    let mut capture = CameraCapture {
+        deadline: Some(3.0),
+        ..Default::default()
+    };
+    let labels = CameraLabels {
+        source: "Source",
+        mirror: "Mirror",
+        timer: "Timer",
+        timer_off: "Off",
+        capture: "Capture",
+        retake: "Retake",
+        use_photo: "Use photo",
+        no_camera: "No camera",
+    };
+    let mut frame = |time, visible: bool| {
+        let output = ctx.run_ui(
+            RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(240.0);
+                if !visible {
+                    ui.set_clip_rect(Rect::from_min_size(pos2(0.0, 700.0), vec2(240.0, 100.0)));
+                }
+                capture.show(
+                    ui,
+                    crate::UiTokens::resolve(&ctx),
+                    &mut preview,
+                    &[],
+                    0,
+                    labels,
+                );
+            },
+        );
+        let delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+        output.drop_without_applying_deltas();
+        delay.as_secs_f64()
+    };
+    for _ in 0..3 {
+        frame(0.25, true);
+    }
+    assert!((0.6..0.8).contains(&frame(0.25, true)));
+    assert!((2.6..2.8).contains(&frame(0.25, false)));
+    frame(3.0, false);
+    assert!(capture.reviewing());
 }

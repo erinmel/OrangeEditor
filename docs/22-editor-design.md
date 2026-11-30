@@ -317,6 +317,10 @@ Click either connector, then click the opposite endpoint to wire without draggin
   navigation across visible rows, and `TreeView`, a data-driven tree that
   filters by label, keywords and ancestors and opens matching branches while
   searching. `menu` owns item-list menus, menu rows and owned menu content.
+  Comment and group context commands use the shared flat dialog menu rows.
+  Comment group membership appears at the first menu level alongside Properties.
+  A canvas card uses the same rounding for its body, header and focus outline.
+  Text on tinted canvas headers adjusts to the actual fill for contrast.
   `crate::modal` is the only modal builder: it applies the shared scrim and
   overlay surface. `patterns::dialog` adds a title, body, footer and a typed
   close reason. `settings` owns the searchable settings shell: a sidebar with a
@@ -581,7 +585,15 @@ Click either connector, then click the opposite endpoint to wire without draggin
   its per-user application state. The eyedropper samples a desktop pixel using
   the Windows desktop API, macOS AppKit, or a Linux desktop portal that supports
   color picking. The picker offers a separately labelled viewport action if
-  system sampling is unavailable. File pickers accept host browse, path
+  system sampling is unavailable. Each pick belongs to the viewport and control
+  that started it. Removing that control drops the pending result and the
+  viewport texture. The Windows hook checks for owner loss before pumping
+  more mouse input. Native waits stop refreshing the control after 30 seconds.
+  Viewport captures expire after five seconds without a reply and accept up to
+  16,777,216 pixels within the renderer's texture size limit. The gallery validates
+  file and pixel limits and decodes PNG or JPEG profile photos on a worker.
+  It applies image orientation before displaying the crop and publishes the
+  cropped texture on confirmation. File pickers accept host browse, path
   classification and reveal hooks. Drop-zone dimensions are configurable. The
   drop zone centers a selection-specific icon, wrapping prompt and browse
   actions. Its drag highlight and icon use shared motion settings. The gallery
@@ -952,6 +964,17 @@ public `orange_editor_ui::controls` module supplies its localized labels and
 icon defaults. Applications embedding the editor can reuse the controls with
 their own egui theme.
 
+For text fields and notebook tabs, the parent assigns the available layout
+width. Scrolling and partial clipping constrain painting and hit testing while
+the assigned geometry stays fixed. In an unbounded layout these controls use
+the host's text-edit width as their natural width. Field validation and character
+counters wrap inside the same column and increase its measured height. The fixed
+dock panes give each tool its own layout bounds and clip. Settings controls can
+use `settings::row_with_id` with a unique host-owned ID to retain keyboard focus
+and edit state when a row moves or switches between inline and stacked layouts.
+Reapplying the same appearance overrides leaves the viewport idle. The
+indeterminate progress indicator remains visible with motion disabled.
+
 The searchable multi-select uses stable choice values so reordering or
 localizing options preserves the selection. Its popup and inline checklist
 share checkbox rendering. The host supplies the trigger, filter and remove
@@ -973,7 +996,9 @@ Shift+F10. Narrow rails keep their icons centered, and the side and bottom
 panes shrink with the viewport to keep room for the central workspace.
 The command palette shows unavailable matches with their reasons,
 uses the current shortcut from the workspace or a focused bar, and returns
-focus to its launcher when it closes. Escape from Quick Add restores workspace
+focus to its launcher when it closes. Results without inline explanations
+use fixed-height virtualization. Inline explanations wrap at their natural
+height. Escape from Quick Add restores workspace
 focus. The spectrum band
 range picker uses two independently focusable handles. Dragging previews
 the bounds and releasing commits the range together.
@@ -985,7 +1010,11 @@ editor owns graph data, command preferences, parsing, and localization.
 Tree hosts own checked state and asynchronous child loading. A tree reports
 check, child-load, drag, and context-menu events to the host. Use fixed-height
 virtualized rows when large expanded trees would otherwise allocate too
-many widgets for the viewport.
+many widgets for the viewport. `TreeView::show_virtualized_cached` keeps its
+expanded row index between frames. Increment the supplied revision for changes
+to the hierarchy, order, keys, lazy state or default expansion. User
+expand and collapse actions invalidate the index internally. Selection, text,
+icons and checked state are read from the host's live rows.
 
 Choose `Surface::Panel` in a dock or toolbar, `Surface::Dialog` in a window or
 modal, and `Surface::Card` for fields drawn on the canvas. Fills and borders are

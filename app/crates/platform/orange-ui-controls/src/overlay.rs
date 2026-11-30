@@ -69,24 +69,32 @@ fn truncate(stack: &mut Vec<OpenOverlay>, owner: Option<Id>) {
 
 /// Applies an item's close behavior to the currently owned popup chain.
 pub fn close(ui: &mut Ui, behavior: MenuCloseBehavior) {
+    if behavior == MenuCloseBehavior::KeepOpen {
+        return;
+    }
     let ctx = ui.ctx();
     let key = stack_id(ctx);
     let Some(owner) = owner(ui) else {
         return;
     };
-    ctx.data_mut(|data| {
+    let changed = ctx.data_mut(|data| {
         let chains = data.get_temp_mut_or_default::<Chains>(key);
-        if let Some(stack) = chains.get_mut(&owner.scope)
-            && let Some(index) = stack.iter().position(|entry| entry.id == owner.id)
-        {
-            match behavior {
-                MenuCloseBehavior::CloseAll => stack.clear(),
-                MenuCloseBehavior::CloseSelf => stack.truncate(index),
-                MenuCloseBehavior::KeepOpen => {}
-            }
-        }
+        let Some(stack) = chains.get_mut(&owner.scope) else {
+            return false;
+        };
+        let Some(index) = stack.iter().position(|entry| entry.id == owner.id) else {
+            return false;
+        };
+        stack.truncate(if behavior == MenuCloseBehavior::CloseAll {
+            0
+        } else {
+            index
+        });
+        true
     });
-    ctx.request_repaint();
+    if changed {
+        ctx.request_repaint();
+    }
 }
 
 /// Draws a toggle-anchored popup. Call from its parent's content to make it a child.
@@ -360,14 +368,19 @@ fn show_popup<R>(
 /// Closes the identified overlay and its descendants.
 pub fn close_id(ctx: &Context, id: Id) {
     let key = stack_id(ctx);
-    ctx.data_mut(|data| {
+    let changed = ctx.data_mut(|data| {
+        let mut changed = false;
         for chain in data.get_temp_mut_or_default::<Chains>(key).values_mut() {
             if let Some(index) = chain.iter().position(|entry| entry.id == id) {
                 chain.truncate(index);
+                changed = true;
             }
         }
+        changed
     });
-    ctx.request_repaint();
+    if changed {
+        ctx.request_repaint();
+    }
 }
 
 pub fn is_open(ctx: &Context, id: Id) -> bool {

@@ -642,7 +642,6 @@ pub fn notebook_sized<T: Copy + PartialEq>(
     value: &mut T,
     options: &[(T, &str)],
 ) -> Response {
-    let padded_width = ui.available_width();
     ui.scope(|ui| match orientation {
         NotebookOrientation::Horizontal => {
             let compact = padding == NotebookPadding::Compact;
@@ -652,9 +651,7 @@ pub fn notebook_sized<T: Copy + PartialEq>(
                 ControlSize::Standard.height()
             };
             let inset = if compact { 3.0 } else { 5.0 };
-            let width = (ui.clip_rect().right() - ui.next_widget_position().x - 1.0)
-                .min(padded_width)
-                .max(0.0);
+            let width = crate::layout::fill_width(ui, None);
             let (outer, mut group) =
                 ui.allocate_exact_size(vec2(width, height + 2.0 * inset), egui::Sense::hover());
             if options.is_empty() || !ui.is_rect_visible(outer) {
@@ -791,7 +788,7 @@ pub fn notebook_sized<T: Copy + PartialEq>(
             group
         }
         NotebookOrientation::Vertical => {
-            ui.set_width(padded_width);
+            ui.set_width(crate::layout::fill_width(ui, None));
             let theme = ControlColors::of(ui);
             let width = ui.available_width();
             let mut response = None;
@@ -3158,9 +3155,15 @@ mod tests {
         for visible_width in [243.0, 180.0, 110.0, 265.0] {
             let mut bounds = None;
             let output = ctx.run_ui(input(280.0, vec![]), |ui| {
-                let mut clip = ui.clip_rect();
-                clip.max.x = visible_width;
-                ui.set_clip_rect(clip);
+                let mut pane = ui.available_rect_before_wrap();
+                pane.max.x = pane.left() + visible_width;
+                let mut dock = crate::layout::clipped_child(
+                    ui,
+                    egui::UiBuilder::new().id_salt("dock"),
+                    pane,
+                    pane,
+                );
+                let ui = &mut dock;
                 let notebook = notebook_flex(
                     ui,
                     Surface::Panel,
@@ -3194,6 +3197,7 @@ mod tests {
                 );
             }
             assert!(search.top() >= notebook.bottom());
+            assert!((notebook.width() - visible_width).abs() < 0.5);
             assert_eq!(selected, 2);
         }
     }
