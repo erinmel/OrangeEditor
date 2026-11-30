@@ -4,9 +4,9 @@
 #![allow(unsafe_code)]
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use windows::Win32::Media::MediaFoundation::{
@@ -15,7 +15,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_HW_MFT_FAILED_START_STREAMING,
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_DEFAULT_STRIDE,
-    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+    MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_PD_DURATION,
     MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SOURCE_READER_ALL_STREAMS,
     MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
@@ -25,13 +25,17 @@ use windows::Win32::Media::MediaFoundation::{
     MFSTARTUP_FULL, MFShutdown, MFStartup, MFVideoFormat_MJPG, MFVideoFormat_NV12,
     MFVideoFormat_RGB32, MFVideoFormat_YUY2,
 };
+use windows::Win32::Media::MediaFoundation::{
+    MF_MT_GEOMETRIC_APERTURE, MF_MT_MINIMUM_DISPLAY_APERTURE, MF_SOURCE_READER_MEDIASOURCE,
+};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows_core::{GUID, HSTRING, PWSTR};
 
 use crate::convert::{bgrx_to_rgba, fit_into, mono_resampled};
-use crate::{CameraInfo, CameraOptions, DecodeOptions, Feed, Frame, MediaError};
+use crate::{CameraInfo, CameraOptions, DecodeOptions, Feed, Frame, MediaError, VideoPreview};
 
 const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const FIRST_AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
@@ -195,10 +199,13 @@ fn select_only(reader: &IMFSourceReader, stream: u32) -> windows_core::Result<()
 }
 
 /// The size and row stride of RGB32 frames from `reader`'s first video stream.
+#[derive(Clone, Copy)]
 struct Layout {
     width: usize,
     height: usize,
     stride: isize,
+    storage_height: usize,
+    origin: [usize; 2],
 }
 
 fn rgb32(reader: &IMFSourceReader) -> windows_core::Result<Layout> {
@@ -227,7 +234,57 @@ fn layout(reader: &IMFSourceReader) -> windows_core::Result<Layout> {
         width,
         height,
         stride,
+        storage_height: height,
+        origin: [0, 0],
     })
+}
+
+fn display_layout(reader: &IMFSourceReader, mut layout: Layout) -> Layout {
+    // SAFETY: both queries use the valid first video stream selector.
+    let types = unsafe {
+        [
+            reader.GetCurrentMediaType(FIRST_VIDEO),
+            reader.GetNativeMediaType(FIRST_VIDEO, 0),
+        ]
+    };
+    for media_type in types.iter().filter_map(|result| result.as_ref().ok()) {
+        for key in [&MF_MT_GEOMETRIC_APERTURE, &MF_MT_MINIMUM_DISPLAY_APERTURE] {
+            // MFVideoArea stores two four-byte MFOffsets followed by a Win32 SIZE.
+            let mut area = [0_u8; 16];
+            // SAFETY: the key is static and the output buffer is live and sized for MFVideoArea.
+            if unsafe { media_type.GetBlob(key, &mut area, None) }.is_err() {
+                continue;
+            }
+            let x = i16::from_le_bytes([area[2], area[3]]);
+            let y = i16::from_le_bytes([area[6], area[7]]);
+            let width = i32::from_le_bytes(area[8..12].try_into().unwrap());
+            let height = i32::from_le_bytes(area[12..16].try_into().unwrap());
+            if x >= 0
+                && y >= 0
+                && width > 0
+                && height > 0
+                && x as usize + width as usize <= layout.width
+                && y as usize + height as usize <= layout.height
+            {
+                layout.origin = [x as usize, y as usize];
+                layout.width = width as usize;
+                layout.height = height as usize;
+                return layout;
+            }
+        }
+    }
+    if let Ok(native) = types[1].as_ref() {
+        // SAFETY: the GUID is static. The source can report a smaller visible frame
+        // size than the decoder's padded RGB surface.
+        if let Ok(size) = unsafe { native.GetUINT64(&MF_MT_FRAME_SIZE) } {
+            let (width, height) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
+            if width > 0 && height > 0 && width <= layout.width && height <= layout.height {
+                layout.width = width;
+                layout.height = height;
+            }
+        }
+    }
+    layout
 }
 
 /// Copies one RGB32 sample out as an RGBA frame.
@@ -239,18 +296,21 @@ fn frame(sample: &IMFSample, layout: &Layout) -> Option<Frame> {
     // SAFETY: the out pointers refer to live locals; the buffer stays locked until the
     // matching Unlock below and is not used after it.
     unsafe { buffer.Lock(&mut data, None, Some(&mut length)) }.ok()?;
-    let frame = if data.is_null() {
-        None
-    } else {
-        // SAFETY: while locked, `data` points to `length` readable bytes.
-        let bytes = unsafe { std::slice::from_raw_parts(data, length as usize) };
-        let top = if layout.stride < 0 {
-            layout.height.saturating_sub(1) * layout.stride.unsigned_abs()
-        } else {
-            0
-        };
-        bgrx_to_rgba(bytes, layout.width, layout.height, top, layout.stride)
-    };
+    let frame = (!data.is_null())
+        .then(|| {
+            // SAFETY: while locked, `data` points to `length` readable bytes.
+            let bytes = unsafe { std::slice::from_raw_parts(data, length as usize) };
+            let top = if layout.stride < 0 {
+                layout.storage_height.saturating_sub(1) * layout.stride.unsigned_abs()
+            } else {
+                0
+            };
+            let top = top
+                .checked_add_signed(layout.stride.checked_mul(layout.origin[1] as isize)?)?
+                .checked_add(layout.origin[0].checked_mul(4)?)?;
+            bgrx_to_rgba(bytes, layout.width, layout.height, top, layout.stride)
+        })
+        .flatten();
     // SAFETY: balances the successful Lock above.
     let _ = unsafe { buffer.Unlock() };
     frame
@@ -403,6 +463,157 @@ fn open_file(url: &HSTRING) -> Result<IMFSourceReader, MediaError> {
         .map_err(system("Opening the video file"))
 }
 
+pub(crate) fn preview(
+    path: &Path,
+    max_seconds: f32,
+    audio_rate: u32,
+    on_frame: impl Fn() + Send + 'static,
+) -> Result<VideoPreview, MediaError> {
+    let url = HSTRING::from(path.as_os_str());
+    let (wake, requests) = mpsc::sync_channel(1);
+    let (ready, opened) = mpsc::sync_channel(1);
+    let request = Arc::new(Mutex::new(f32::NAN));
+    let latest = Arc::new(Mutex::new(None));
+    let seek = Arc::clone(&request);
+    let output = Arc::clone(&latest);
+    std::thread::spawn(move || {
+        let open = || {
+            let session = Session::start()?;
+            let reader = open_file(&url)?;
+            select_only(&reader, FIRST_VIDEO).map_err(|_| MediaError::NoVideo)?;
+            let layout = display_layout(&reader, rgb32(&reader).map_err(|_| MediaError::NoVideo)?);
+            // SAFETY: the media-source selector queries a static attribute on this reader.
+            let duration = unsafe {
+                reader.GetPresentationAttribute(
+                    MF_SOURCE_READER_MEDIASOURCE.0 as u32,
+                    &MF_PD_DURATION,
+                )
+            }
+            .map_err(system("Reading video duration"))?;
+            let duration = ((u64::try_from(&duration).map_err(system("Reading video duration"))?
+                as f64
+                / TICKS_PER_SECOND) as f32)
+                .min(max_seconds.max(0.0));
+            let audio = decode_audio(
+                &url,
+                DecodeOptions {
+                    max_seconds: duration,
+                    audio_rate,
+                    fps: 1.0,
+                    width: 0,
+                    height: 0,
+                },
+            )
+            .unwrap_or_default();
+            Ok((session, reader, layout, duration, audio))
+        };
+        let (_session, reader, layout, duration, audio) = match open() {
+            Ok(state) => state,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        };
+        if ready.send(Ok((duration, audio))).is_err() {
+            return;
+        }
+        let mut cursor = PreviewCursor {
+            layout,
+            previous: None,
+            next: None,
+            ended: false,
+        };
+        while requests.recv().is_ok() {
+            let Ok(seconds) = seek.lock().map(|time| f64::from(*time)) else {
+                break;
+            };
+            match cursor.show(&reader, seconds) {
+                Ok(None) => continue,
+                result => {
+                    if let Ok(mut slot) = output.lock() {
+                        *slot = result.transpose();
+                    }
+                    on_frame();
+                }
+            }
+        }
+    });
+    let (duration, audio) = opened.recv().map_err(|_| MediaError::Stopped)??;
+    Ok(VideoPreview {
+        duration,
+        audio,
+        audio_rate,
+        request,
+        wake,
+        latest,
+    })
+}
+
+type VideoSample = (f64, IMFSample, Layout);
+
+struct PreviewCursor {
+    layout: Layout,
+    previous: Option<VideoSample>,
+    next: Option<VideoSample>,
+    ended: bool,
+}
+
+impl PreviewCursor {
+    fn show(
+        &mut self,
+        reader: &IMFSourceReader,
+        seconds: f64,
+    ) -> Result<Option<Frame>, MediaError> {
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|(time, _, _)| seconds < *time || seconds > *time + 1.0)
+        {
+            let position = PROPVARIANT::from((seconds * TICKS_PER_SECOND) as i64);
+            // SAFETY: GUID_NULL selects presentation time, and position is a live VT_I8 value.
+            unsafe { reader.SetCurrentPosition(&GUID::default(), &position) }
+                .map_err(system("Seeking the video"))?;
+            self.previous = None;
+            self.next = None;
+            self.ended = false;
+        }
+        let mut changed = self.previous.is_none();
+        loop {
+            if let Some((time, _, _)) = &self.next {
+                if *time > seconds && self.previous.is_some() {
+                    break;
+                }
+                self.previous = self.next.take();
+                changed = true;
+            }
+            if self.ended {
+                break;
+            }
+            let (flags, time, sample) =
+                read(reader, FIRST_VIDEO).map_err(system("Decoding the video"))?;
+            if flags & MF_SOURCE_READERF_ERROR.0 != 0 {
+                return Err(MediaError::NoVideo);
+            }
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 != 0 {
+                self.layout = display_layout(
+                    reader,
+                    layout_of(reader).map_err(system("Decoding the video"))?,
+                );
+            }
+            self.ended = flags & MF_SOURCE_READERF_ENDOFSTREAM.0 != 0;
+            self.next = sample.map(|sample| (time, sample, self.layout));
+        }
+        if !changed {
+            return Ok(None);
+        }
+        self.previous
+            .as_ref()
+            .and_then(|(_, sample, layout)| frame(sample, layout))
+            .map(Some)
+            .ok_or(MediaError::NoVideo)
+    }
+}
+
 fn decode_video(url: &HSTRING, options: DecodeOptions) -> Result<Vec<u8>, MediaError> {
     let reader = open_file(url)?;
     select_only(&reader, FIRST_VIDEO).map_err(|_| MediaError::NoVideo)?;
@@ -451,12 +662,7 @@ fn decode_video(url: &HSTRING, options: DecodeOptions) -> Result<Vec<u8>, MediaE
             emit(&mut frames, &previous, &mut converted);
             target += 1;
         }
-        let copy = Layout {
-            width: layout.width,
-            height: layout.height,
-            stride: layout.stride,
-        };
-        previous = Some((time, sample, copy));
+        previous = Some((time, sample, layout));
         converted = None;
         if ended || time >= limit {
             break;
@@ -567,7 +773,16 @@ fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> windows_co
             modes.push((camera_mode_rank(options, width, height, rate, kind), native));
         }
     }
-    modes.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
+    modes.sort_by_key(|(rank, _)| {
+        std::cmp::Reverse((
+            if options == CameraOptions::NATIVE {
+                rank.3
+            } else {
+                0
+            },
+            *rank,
+        ))
+    });
     for (_, native) in modes {
         // SAFETY: this is one of the stream's native types.
         if unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native) }.is_ok()
@@ -622,4 +837,29 @@ fn camera_mode_ranking_prefers_motion_and_then_hd_detail() {
     assert!(rank(1280, 720, 30, 1, 2) > rank(1280, 720, 30, 1, 1));
     assert!(rank(1280, 720, 30, 1, 1) > rank(1920, 1080, 30, 1, 1));
     assert!(rank(1920, 1080, 30, 1, 1) > rank(1280, 720, 5, 1, 2));
+}
+
+#[test]
+#[ignore = "requires an ORANGE_VIDEO_SMOKE_FILE 1920×1080 H.264 file at 30 fps"]
+fn native_video_preview_keeps_resolution_and_frame_time_when_seeking() {
+    let path = std::env::var_os("ORANGE_VIDEO_SMOKE_FILE").expect("smoke-test video file");
+    let (send, wake) = mpsc::channel();
+    let preview = VideoPreview::open(Path::new(&path), 2.0, 48_000, move || {
+        let _ = send.send(());
+    })
+    .unwrap();
+    let take = |time| {
+        preview.request(time);
+        wake.recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let frame = preview.take_frame().unwrap().unwrap();
+        assert_eq!([frame.width, frame.height], [1920, 1080]);
+        frame
+    };
+    let first = take(0.0);
+    let second = take(0.04);
+    assert_ne!(first.rgba, second.rgba);
+    let later = take(1.5);
+    assert_ne!(first.rgba, later.rgba);
+    assert_eq!(take(0.0).rgba, first.rgba);
 }

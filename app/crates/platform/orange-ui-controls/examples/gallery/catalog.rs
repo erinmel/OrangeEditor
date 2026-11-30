@@ -5,7 +5,7 @@ use orange_ui_controls::{
     Action, ButtonGeometry, ButtonSpec, ButtonStyle, ButtonTone, CheckStyle, DialFace, KnobStyle,
     NotchPlacement, NotchStyle, NotebookOrientation, RadioStyle, SliderBehavior, SliderGuide,
     SliderMarks, SliderStyle, StepLabels, Surface, ThumbStyle, UiTokens, button, button_with,
-    checkbox, components, dial, guided_slider, knob, logarithmic_slider,
+    checkbox, components, dial, guided_slider, knob,
     menu::{MenuItem, MenuTrigger},
     note::{Note, NoteState, NoteTone},
     notebook, pill_segmented, radio, rotary, stepped_slider,
@@ -280,7 +280,7 @@ fn render(
             )
         }
         Widget::Text => {
-            use orange_ui_controls::fields::{TextField, Validation};
+            use orange_ui_controls::fields::{TextField, TextRule, Validation, validate_text};
             let label = ui.label("Name");
             let id = ui.scope_id().with("name");
             TextField {
@@ -293,24 +293,29 @@ fn render(
             .show(ui, id, &mut fixture.text)
             .labelled_by(label.id);
             let label = ui.label("Contact email");
-            let invalid = !fixture.email.is_empty()
-                && !fixture.email.split_once('@').is_some_and(|(name, domain)| {
-                    !name.is_empty()
-                        && domain.contains('.')
-                        && !domain.ends_with('.')
-                        && !fixture.email.contains(char::is_whitespace)
-                });
             TextField {
                 placeholder: "name@example.com",
                 leading: Some(super::advanced::Glyph::Edit.atom()),
-                validation: if invalid {
-                    Validation::Error("Enter an address like name@example.com.")
-                } else {
-                    Validation::Default
-                },
                 ..Default::default()
             }
-            .show(ui, id.with("email"), &mut fixture.email)
+            .show_with_validation(ui, id.with("email"), &mut fixture.email, |value, _| {
+                validate_text(
+                    value,
+                    &[TextRule {
+                        accepts: |value| {
+                            value.is_empty()
+                                || value.split_once('@').is_some_and(|(name, domain)| {
+                                    !name.is_empty()
+                                        && domain.contains('.')
+                                        && !domain.ends_with('.')
+                                        && !domain.contains('@')
+                                        && !value.contains(char::is_whitespace)
+                                })
+                        },
+                        failure: Validation::Error("Enter an address like name@example.com."),
+                    }],
+                )
+            })
             .labelled_by(label.id);
             orange_ui_controls::fields::NumberField {
                 label: "Count",
@@ -744,6 +749,25 @@ fn numeric_examples(ui: &mut Ui, fixture: &mut Fixture, id: Id) {
 }
 
 fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
+    ui.strong("Button sizes");
+    use orange_ui_controls::ControlSize;
+    let sizes = [
+        ("Compact", ControlSize::Compact),
+        ("Standard", ControlSize::Standard),
+        ("Comfortable", ControlSize::Comfortable),
+    ];
+    super::card_grid(ui, sizes.len(), 112.0, 3, |ui, index| {
+        let (label, size) = sizes[index];
+        size.apply(ui.spacing_mut());
+        button(
+            ui,
+            Surface::Card,
+            Action::Primary,
+            true,
+            Button::new(label).truncate(),
+        );
+    });
+    ui.strong("Button states");
     ui.horizontal_wrapped(|ui| {
         button_with(
             ui,
@@ -779,6 +803,7 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
         ("Link", ButtonStyle::Link, ButtonGeometry::NO_BORDER),
     ];
     ui.add_space(4.0);
+    ui.strong("Button roles by style");
     egui::ScrollArea::horizontal()
         .id_salt("button-variants-scroll")
         .auto_shrink([false, true])
@@ -798,25 +823,40 @@ fn buttons(ui: &mut Ui, fixture: &mut Fixture) {
                         ("Tertiary", ButtonTone::Tertiary),
                         ("Cancel", ButtonTone::Cancel),
                         ("Menu", ButtonTone::Menu),
+                    ] {
+                        button_variant_row(ui, label, tone, &styles);
+                    }
+                    ui.weak("Status");
+                    ui.end_row();
+                    for (label, tone) in [
                         ("Info", ButtonTone::Info),
                         ("Success", ButtonTone::Success),
                         ("Warning", ButtonTone::Warning),
                         ("Danger", ButtonTone::Danger),
                     ] {
-                        ui.label(label);
-                        for (name, style, geometry) in styles {
-                            button_with(
-                                ui,
-                                Surface::Card,
-                                ButtonSpec::new(style, tone).geometry(geometry),
-                                Button::new(name).min_size(egui::vec2(52.0, 0.0)),
-                            )
-                            .accessible_name(format!("{label} {name}"));
-                        }
-                        ui.end_row();
+                        button_variant_row(ui, label, tone, &styles);
                     }
                 });
         });
+}
+
+fn button_variant_row(
+    ui: &mut Ui,
+    label: &str,
+    tone: ButtonTone,
+    styles: &[(&str, ButtonStyle, ButtonGeometry)],
+) {
+    ui.label(label);
+    for &(name, style, geometry) in styles {
+        button_with(
+            ui,
+            Surface::Card,
+            ButtonSpec::new(style, tone).geometry(geometry),
+            Button::new(name).min_size(egui::vec2(52.0, 0.0)),
+        )
+        .accessible_name(format!("{label} {name}"));
+    }
+    ui.end_row();
 }
 
 fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
@@ -937,8 +977,9 @@ fn sliders(ui: &mut Ui, fixture: &mut Fixture) {
         ],
     )
     .labelled_by(label.id);
-    let label = ui.label(format!("Log cutoff · {:.0} Hz", fixture.cutoff_hz));
-    logarithmic_slider(ui, Surface::Card, &mut fixture.cutoff_hz, 20.0..=20_000.0)
+    let label = ui.label(format!("Logarithmic cutoff · {:.0} Hz", fixture.cutoff_hz));
+    orange_ui_controls::SliderScale::Logarithmic
+        .show(ui, Surface::Card, &mut fixture.cutoff_hz, 20.0..=20_000.0)
         .labelled_by(label.id);
     let label = ui.label(format!("Dense steps · {} frames", fixture.dense_steps));
     stepped_slider(

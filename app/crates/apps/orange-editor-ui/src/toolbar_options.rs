@@ -282,7 +282,8 @@ impl Toolbar {
         let mut width = 0.0;
         for &action in actions {
             if let Some(kind) = action.spacing() {
-                width += kind.extent(0.0) + button - icons::BUTTON_WIDTH;
+                width +=
+                    kind.extent(0.0).max(Spacing::MIN_DRAG_EXTENT) + button - icons::BUTTON_WIDTH;
                 continue;
             }
             let category = action.details().3;
@@ -760,6 +761,10 @@ impl Editor {
             enabled_count + trailing_count,
         );
         let mut commands = Vec::new();
+        let mut slots = Vec::new();
+        let mut zones = Vec::new();
+        let top = ui.cursor().top();
+        let height = ui.spacing().interact_size.y;
         for (index, actions) in groups.iter().enumerate() {
             if actions.is_empty() {
                 continue;
@@ -768,15 +773,36 @@ impl Editor {
             if distance > gap {
                 ui.add_space(distance - gap);
             }
-            commands.extend(self.toolbar_edit_commands(
-                ui,
-                host,
-                open,
-                actions,
-                spacer,
-                Some(&mut focus),
-            ));
+            let (group_commands, group_slots) =
+                self.toolbar_edit_commands(ui, host, open, actions, spacer, Some(&mut focus));
+            let bounds = group_slots
+                .iter()
+                .fold(egui::Rect::NOTHING, |rect, &(_, slot)| rect.union(slot));
+            zones.push((index, bounds.expand2(egui::vec2(gap * 0.5, 3.0))));
+            slots.extend(
+                group_slots
+                    .into_iter()
+                    .map(|(action, rect)| (index, action, rect)),
+            );
+            commands.extend(group_commands);
         }
+        for (index, actions) in groups.iter().enumerate() {
+            if actions.is_empty() {
+                let x = starts[index];
+                let left = (x - 12.0).max(0.0);
+                let right = (x + 12.0).min(command_width);
+                if right > left {
+                    zones.push((
+                        index,
+                        egui::Rect::from_min_max(
+                            egui::pos2(origin + left, top),
+                            egui::pos2(origin + right, top + height),
+                        ),
+                    ));
+                }
+            }
+        }
+        self.toolbar_drop_live(ui, &zones, &slots);
         let overflow_button = if overflow.is_empty() {
             None
         } else {
@@ -791,7 +817,7 @@ impl Editor {
                         t("toolbar-more-commands"),
                         focus.sense(true),
                         |ui, keyboard| {
-                            let commands =
+                            let (commands, _) =
                                 self.toolbar_edit_commands(ui, host, open, &overflow, 0.0, None);
                             if keyboard {
                                 if let Some(first) =
@@ -816,6 +842,50 @@ impl Editor {
         );
         commands.extend(overflow_button);
         (focus, commands)
+    }
+
+    fn toolbar_drop_live(
+        &mut self,
+        ui: &mut egui::Ui,
+        zones: &[(usize, egui::Rect)],
+        slots: &[(usize, Action, egui::Rect)],
+    ) {
+        let reorder = toolbar_reorder(ui);
+        let Some((action, pointer)) = reorder.hover::<Action>(ui) else {
+            return;
+        };
+        self.toolbar_drag_preview(ui, *action, pointer);
+        let Some((group, zone)) = toolbar::target_at(ui, pointer, zones.iter().copied()) else {
+            return;
+        };
+        let before = toolbar::insertion(
+            slots
+                .iter()
+                .filter_map(|&(index, action, rect)| (index == group).then_some((action, rect))),
+            egui::Direction::LeftToRight,
+            pointer,
+        );
+        let x = before.map_or_else(
+            || {
+                slots
+                    .iter()
+                    .rev()
+                    .find(|(index, _, _)| *index == group)
+                    .map_or(zone.center().x, |(_, _, rect)| rect.right())
+            },
+            |(_, rect)| rect.left(),
+        );
+        toolbar::Marker::CappedLine.paint(
+            ui,
+            ui.scope_id().with("live-toolbar-drop"),
+            ui.clip_rect(),
+            egui::Rect::from_x_y_ranges(x..=x, (zone.top() + 3.0)..=(zone.bottom() - 3.0)),
+        );
+        if let Some(action) = reorder.release::<Action>(ui, zone) {
+            self.toolbar_options
+                .place(*action, group, before.map(|(action, _)| action));
+            ui.request_repaint();
+        }
     }
 
     fn toolbar_open_space(
@@ -933,18 +1003,29 @@ impl Editor {
         actions: &[Action],
         spacer: f32,
         mut focus: Option<&mut ToolbarFocus>,
-    ) -> Vec<egui::Response> {
+    ) -> (Vec<egui::Response>, Vec<(Action, egui::Rect)>) {
         let in_menu = focus.is_none();
+        let reorder = toolbar_reorder(ui);
         let mut previous = None;
         let mut commands = Vec::new();
+        let mut slots = Vec::new();
         let mut actions = actions.iter().copied().peekable();
         while let Some(action) = actions.next() {
             if let Some(kind) = action.spacing() {
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(kind.extent(spacer), ui.spacing().interact_size.y),
-                    egui::Sense::hover(),
-                );
-                kind.paint(ui, rect, Edge::Top);
+                let height = ui.spacing().interact_size.y;
+                let response = ui
+                    .push_id(action.details().0, |ui| {
+                        kind.drag_handle(
+                            ui,
+                            Edge::Top,
+                            height,
+                            Spacing::MIN_DRAG_EXTENT + spacer,
+                            action.title(),
+                        )
+                    })
+                    .inner;
+                reorder.source(&response, action);
+                slots.push((action, response.rect));
                 continue;
             }
             let (label, icon, key, category) = action.details();
@@ -1009,16 +1090,19 @@ impl Editor {
                     self.execute_toolbar_command(ui, host, Action::SaveAs);
                 }
                 commands.extend([main, menu]);
+                slots.push((action, commands[commands.len() - 2].rect));
+                slots.push((Action::SaveAs, commands[commands.len() - 1].rect));
                 continue;
             }
             match action {
                 Action::Run => {
-                    commands.push(
-                        ui.push_id(label, |ui| {
+                    let response = ui
+                        .push_id(label, |ui| {
                             self.toolbar_run(ui, host, open, (!in_menu).then_some(sense))
                         })
-                        .inner,
-                    );
+                        .inner;
+                    slots.push((action, response.rect));
+                    commands.push(response);
                     continue;
                 }
                 Action::Check => {
@@ -1047,6 +1131,7 @@ impl Editor {
                             close_toolbar_overflow(ui);
                         }
                     }
+                    slots.push((action, response.rect));
                     commands.push(response);
                     continue;
                 }
@@ -1087,6 +1172,7 @@ impl Editor {
                         ui.set_width(ui.available_width().min(250.0));
                         self.grid_menu(ui);
                     });
+                slots.push((action, grid.rect));
                 commands.push(grid);
                 continue;
             }
@@ -1120,9 +1206,10 @@ impl Editor {
                 }
                 self.execute_toolbar_command(ui, host, action);
             }
+            slots.push((action, response.rect));
             commands.push(response);
         }
-        commands
+        (commands, slots)
     }
 
     fn toolbar_command_enabled(&self, action: Action, open: bool) -> bool {
@@ -1230,6 +1317,70 @@ fn paint_toolbar_item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_toolbar_divider_can_be_dragged_to_another_group() {
+        let mut editor = Editor::new();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        editor.toolbar_options.place(Action::Divider, 0, None);
+        editor.toolbar_options.set_visible(Action::Divider, true);
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let mut frame = |editor: &mut Editor, events| {
+            let mut end = egui::Pos2::ZERO;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 200.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.spacing_mut().interact_size.y = 28.0;
+                    ui.horizontal(|ui| {
+                        let (_, commands) = editor.toolbar_groups(ui, &mut host, true, (0.0, 0));
+                        end = commands.last().unwrap().rect.center() + egui::vec2(3.0, 0.0);
+                    });
+                },
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            (end, shapes)
+        };
+        let (end, shapes) = frame(&mut editor, vec![]);
+        let start = shapes
+            .iter()
+            .find_map(|clipped| match clipped.shape {
+                egui::Shape::LineSegment { points: [a, b], .. }
+                    if (a.x - b.x).abs() < 0.1 && (a.y - b.y).abs() >= 23.0 =>
+                {
+                    Some(a.lerp(b, 0.5))
+                }
+                _ => None,
+            })
+            .expect("rendered divider");
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(start)],
+            vec![button(start, true)],
+            vec![egui::Event::PointerMoved(end)],
+            vec![button(end, false)],
+        ] {
+            frame(&mut editor, events);
+        }
+        assert_eq!(editor.toolbar_options.group(Action::Divider), 2);
+        assert_eq!(
+            editor.toolbar_options.actions(2, false, false).last(),
+            Some(&Action::Divider)
+        );
+    }
 
     #[test]
     fn narrow_toolbar_overflow_invokes_the_same_command_without_reordering() {

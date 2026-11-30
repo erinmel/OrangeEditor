@@ -17,6 +17,7 @@ struct State {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Variant {
+    Settings,
     Checkable,
     Columns,
     Large,
@@ -43,6 +44,7 @@ pub(super) fn show(
         surface: Surface::Card,
         style,
         ..TreeView::new(match variant {
+            Variant::Settings => "settings-tree",
             Variant::Checkable => "checkable-tree",
             Variant::Columns => "column-tree",
             Variant::Large => "large-tree",
@@ -50,6 +52,56 @@ pub(super) fn show(
     };
     const TASKS: [&str; 3] = ["Room tone", "Voice track", "Music bed"];
     match variant {
+        Variant::Settings => scroll(ui, view.id_salt, height, |ui| {
+            use orange_ui_controls::{icons, navigation, tree::TreeAppearance};
+            let nodes = [
+                TreeNode::branch(
+                    10,
+                    "Appearance",
+                    vec![TreeNode::leaf(0, "Display"), TreeNode::leaf(1, "Panels")],
+                ),
+                TreeNode::branch(
+                    11,
+                    "Workspace",
+                    vec![TreeNode::leaf(2, "Canvas"), TreeNode::leaf(3, "Shortcuts")],
+                ),
+            ];
+            let result = TreeAppearance {
+                indent: style.arrows.then_some(18.0),
+                ..Default::default()
+            }
+            .scope(ui, |ui| {
+                view.show_with(
+                    ui,
+                    &nodes,
+                    state.selected.or(Some(0)),
+                    "",
+                    &Default::default(),
+                    |ui, row| {
+                        let glyph =
+                            ['\u{e40a}', '\u{f114}', '\u{e3ec}', icons::KEYBOARD][row.node.key];
+                        navigation::sidebar_row(
+                            ui,
+                            row.node.label,
+                            row.current,
+                            None,
+                            |ui, rect, ink| {
+                                icons::paint_centered(
+                                    ui.painter(),
+                                    rect.center(),
+                                    glyph,
+                                    15.0,
+                                    ink,
+                                );
+                            },
+                        )
+                    },
+                )
+            });
+            if let Some(selected) = result.activated {
+                state.selected = Some(selected);
+            }
+        }),
         Variant::Checkable => scroll(ui, view.id_salt, height, |ui| {
             let nodes = session_tree(
                 TASKS
@@ -220,6 +272,10 @@ mod tests {
                 (TreePreview::Alphabetical, ["Commands", "A", "Audio Output"]),
                 (TreePreview::Search, ["Audio", "Effects", "Noise Gate"]),
                 (
+                    TreePreview::Variant(Variant::Settings),
+                    ["Appearance", "Display", "Panels"],
+                ),
+                (
                     TreePreview::Variant(Variant::Checkable),
                     ["Session", "Voice", "Room tone"],
                 ),
@@ -229,7 +285,7 @@ mod tests {
                 ),
                 (
                     TreePreview::Variant(Variant::Large),
-                    ["1,000 tracks", "Session 01", "Track 0008"],
+                    ["1,000 tracks", "Session 01", "Track 0006"],
                 ),
             ] {
                 gallery.catalogue_mode = mode;
@@ -251,20 +307,21 @@ mod tests {
                             .height();
                     },
                 );
-                let centers = hierarchy.map(|label| {
-                    output
-                        .shapes
-                        .iter()
-                        .find_map(|item| match &item.shape {
-                            egui::Shape::Text(text) if text.galley.text() == label => {
-                                let center = text.pos + text.galley.mesh_bounds.center().to_vec2();
-                                item.clip_rect.contains(center).then_some(center)
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or_else(|| panic!("{label} should be visible at {width} points"))
+                let positions = hierarchy.map(|label| {
+                    output.shapes.iter().find_map(|item| match &item.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            let center = text.pos + text.galley.mesh_bounds.center().to_vec2();
+                            item.clip_rect.contains(center).then_some(center)
+                        }
+                        _ => None,
+                    })
                 });
                 output.drop_without_applying_deltas();
+                let centers = std::array::from_fn::<_, 3, _>(|index| {
+                    positions[index].unwrap_or_else(|| {
+                        panic!("{} should be visible at {width} points", hierarchy[index])
+                    })
+                });
                 assert!(
                     (height - *reference_height.get_or_insert(height)).abs() < 1.0,
                     "viewport height changed for {} at {width} points",

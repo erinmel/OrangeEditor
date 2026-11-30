@@ -39,13 +39,14 @@ pub fn sidebar_row_styled(
     style: TreeRowStyle,
     icon: impl FnOnce(&Ui, egui::Rect, egui::Color32),
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ui.spacing().interact_size.y.max(28.0)),
+    let response = crate::tree::tree_row(
+        ui,
+        ui.spacing().interact_size.y.max(28.0),
+        label,
+        selected,
         egui::Sense::click(),
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, label)
-    });
+    let rect = response.rect;
     if let Some(open) = expanded {
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_expanded(open));
@@ -383,17 +384,7 @@ pub fn pagination_full(
     *page = (*page).min(pages.saturating_sub(1));
     let mut row = ui
         .horizontal_wrapped(|ui| {
-            if button(
-                ui,
-                Surface::Panel,
-                Action::Tertiary,
-                *page > 0,
-                Button::new("\u{00ab}"),
-            )
-            .accessible_name(labels.first)
-            .on_hover_text(labels.first)
-            .clicked()
-            {
+            if page_arrow(ui, false, true, *page > 0, labels.first).clicked() {
                 *page = 0;
             }
             if arrow_button(ui, false, *page > 0, labels.previous).clicked() {
@@ -465,56 +456,49 @@ pub fn pagination_full(
             if arrow_button(ui, true, page.saturating_add(1) < pages, labels.next).clicked() {
                 *page += 1;
             }
-            if button(
-                ui,
-                Surface::Panel,
-                Action::Tertiary,
-                page.saturating_add(1) < pages,
-                Button::new("\u{00bb}"),
-            )
-            .accessible_name(labels.last)
-            .on_hover_text(labels.last)
-            .clicked()
-            {
+            if page_arrow(ui, true, true, page.saturating_add(1) < pages, labels.last).clicked() {
                 *page = pages - 1;
             }
         })
         .response;
 
-    ui.horizontal_wrapped(|ui| {
-        let mut previous = None;
-        for index in page_window(*page, pages) {
-            if let Some(before) = previous
-                && index > before + 1
-            {
-                ui.weak("…");
-            }
-            let selected = *page == index;
-            let response = button(
-                ui,
-                Surface::Panel,
-                if selected {
-                    Action::Primary
-                } else {
-                    Action::Tertiary
-                },
-                true,
-                Button::new((index + 1).to_string()),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::Role::RadioButton,
+    let numbered = ui
+        .horizontal_wrapped(|ui| {
+            let mut previous = None;
+            for index in page_window(*page, pages) {
+                if let Some(before) = previous
+                    && index > before + 1
+                {
+                    ui.weak("…");
+                }
+                let selected = *page == index;
+                let response = button(
+                    ui,
+                    Surface::Panel,
+                    if selected {
+                        Action::Primary
+                    } else {
+                        Action::Tertiary
+                    },
                     true,
-                    selected,
-                    (index + 1).to_string(),
-                )
-            });
-            if response.clicked() {
-                *page = index;
+                    Button::new((index + 1).to_string()),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::RadioButton,
+                        true,
+                        selected,
+                        (index + 1).to_string(),
+                    )
+                });
+                if response.clicked() {
+                    *page = index;
+                }
+                previous = Some(index);
             }
-            previous = Some(index);
-        }
-    });
+        })
+        .response;
+    row |= numbered;
     if before != *page {
         row.mark_changed();
     }
@@ -609,16 +593,41 @@ fn numbered_pages_stay_bounded_at_both_ends() {
 }
 
 fn arrow_button(ui: &mut Ui, forward: bool, enabled: bool, name: &str) -> Response {
+    page_arrow(ui, forward, false, enabled, name)
+}
+
+fn page_arrow(ui: &mut Ui, forward: bool, boundary: bool, enabled: bool, name: &str) -> Response {
     let atom = egui::Atom::paint(egui::Vec2::splat(14.0), move |ui, args| {
+        #[cfg(feature = "icons")]
+        {
+            use crate::icons::ControlIcon;
+            let role = match (forward, boundary) {
+                (false, false) => ControlIcon::Previous,
+                (true, false) => ControlIcon::Next,
+                (false, true) => ControlIcon::First,
+                (true, true) => ControlIcon::Last,
+            };
+            if role.draw_override(ui, args.rect, args.fallback_text_color) {
+                return;
+            }
+        }
         let center = args.rect.center();
         let x = if forward { -2.0 } else { 2.0 };
+        let stroke = egui::Stroke::new(1.6, args.fallback_text_color);
+        if boundary {
+            let edge = center - egui::vec2(x * 2.5, 0.0);
+            ui.painter().line_segment(
+                [edge - egui::vec2(0.0, 4.0), edge + egui::vec2(0.0, 4.0)],
+                stroke,
+            );
+        }
         ui.painter().add(egui::Shape::line(
             vec![
                 center + egui::vec2(x, -4.0),
                 center + egui::vec2(-x, 0.0),
                 center + egui::vec2(x, 4.0),
             ],
-            egui::Stroke::new(1.6, args.fallback_text_color),
+            stroke,
         ));
     });
     crate::outline_button(ui, Surface::Panel, enabled, Button::new(atom))
@@ -1744,28 +1753,6 @@ impl CalendarDate {
                         month_button
                     })
                     .inner;
-                if let Some((date, label)) = today
-                    && ui
-                        .add_enabled_ui(
-                            !style.day.is_some_and(|decorate| decorate(date).disabled),
-                            |ui| {
-                                ui.add_sized(
-                                    [ui.available_width(), h],
-                                    Button::new(label)
-                                        .truncate()
-                                        .corner_radius(theme.radii().radius_pill),
-                                )
-                            },
-                        )
-                        .inner
-                        .clicked()
-                {
-                    changed = *self != date;
-                    *self = date;
-                    event = Some(CalendarPickerEvent::Selected(date));
-                    response.request_focus();
-                    ui.close();
-                }
                 ui.add_space(1.0);
                 if page == 2 {
                     if let Some(chosen) = calendar_year_list(
@@ -1838,6 +1825,26 @@ impl CalendarDate {
                         ui.close();
                     }
                 }
+                if let Some((date, label)) = today
+                    && ui
+                        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            button(
+                                ui,
+                                Surface::Dialog,
+                                Action::Tertiary,
+                                !style.day.is_some_and(|decorate| decorate(date).disabled),
+                                Button::new(label).truncate(),
+                            )
+                        })
+                        .inner
+                        .clicked()
+                {
+                    changed = *self != date;
+                    *self = date;
+                    event = Some(CalendarPickerEvent::Selected(date));
+                    response.request_focus();
+                    ui.close();
+                }
                 keep_page(ui, (id, jump_id), before, (year, month, page));
             };
             if desired_height > max_height {
@@ -1909,6 +1916,25 @@ pub fn calendar_year_list(
 pub struct CalendarRange {
     pub start: Option<CalendarDate>,
     pub end: Option<CalendarDate>,
+}
+
+/// A boundary to edit independently of the other date.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RangeEndpoint {
+    Start,
+    End,
+}
+
+#[test]
+fn existing_range_endpoints_can_be_edited_independently() {
+    let date = |day| CalendarDate::new(2026, 11, day);
+    let mut range = CalendarRange::between(date(7), date(20));
+    assert!(range.set_endpoint(RangeEndpoint::Start, date(10)));
+    assert_eq!(range.end, Some(date(20)));
+    assert!(!range.set_endpoint(RangeEndpoint::End, date(9)));
+    assert_eq!(range, CalendarRange::between(date(10), date(20)));
+    assert!(range.set_endpoint(RangeEndpoint::End, date(18)));
+    assert_eq!(range, CalendarRange::between(date(10), date(18)));
 }
 
 /// Two ordered month pages for a range picker. Linked pages always stay adjacent.
@@ -2003,6 +2029,20 @@ pub enum CalendarRangeEvent {
 }
 
 impl CalendarRange {
+    /// Changes one endpoint, returning false if it would cross the other one.
+    pub fn set_endpoint(&mut self, endpoint: RangeEndpoint, date: CalendarDate) -> bool {
+        match endpoint {
+            RangeEndpoint::Start if self.end.is_none_or(|end| date <= end) => {
+                self.start = Some(date);
+            }
+            RangeEndpoint::End if self.start.is_none_or(|start| start <= date) => {
+                self.end = Some(date);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn between(a: CalendarDate, b: CalendarDate) -> Self {
         Self {
             start: Some(a.min(b)),

@@ -60,10 +60,16 @@ pub(crate) fn bgrx_to_rgba(
     top: usize,
     stride: isize,
 ) -> Option<Frame> {
-    let mut rgba = Vec::with_capacity(width * height * 4);
+    let row_bytes = width.checked_mul(4)?;
+    let frame_bytes = row_bytes.checked_mul(height)?;
+    if frame_bytes > bytes.len() || row_bytes > stride.unsigned_abs() {
+        return None;
+    }
+    let mut rgba = Vec::new();
+    rgba.try_reserve_exact(frame_bytes).ok()?;
     for row in 0..height {
         let start = top.checked_add_signed(stride.checked_mul(row as isize)?)?;
-        let line = bytes.get(start..start.checked_add(width * 4)?)?;
+        let line = bytes.get(start..start.checked_add(row_bytes)?)?;
         for [blue, green, red, _] in line.as_chunks::<4>().0 {
             rgba.extend_from_slice(&[*red, *green, *blue, 255]);
         }

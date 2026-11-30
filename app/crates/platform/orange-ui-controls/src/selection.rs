@@ -922,6 +922,128 @@ pub fn continuous_slider(
     response
 }
 
+/// Position mapping for an adjustable slider. Power greater than one gives
+/// smaller changes near the minimum. Logarithmic ranges must be positive.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SliderScale {
+    #[default]
+    Linear,
+    Logarithmic,
+    Power(f32),
+    /// Exponential interpolation over any finite range. The signed factor
+    /// controls which end gets finer adjustment. Use a factor in -12..=12.
+    /// Zero is linear.
+    Exponential(f32),
+}
+
+impl SliderScale {
+    /// A finite ascending range and a valid scale are required for editing.
+    pub fn supports(self, range: &RangeInclusive<f32>) -> bool {
+        let (&start, &end) = (range.start(), range.end());
+        start.is_finite()
+            && end.is_finite()
+            && end > start
+            && match self {
+                Self::Linear => true,
+                Self::Logarithmic => start > 0.0,
+                Self::Power(exponent) => exponent.is_finite() && exponent > 0.0,
+                Self::Exponential(factor) => (-12.0..=12.0).contains(&factor),
+            }
+    }
+
+    fn value_fraction(self, position: f64) -> f64 {
+        match self {
+            Self::Power(exponent) => position.powf(f64::from(exponent)),
+            Self::Exponential(factor) if factor != 0.0 => {
+                let factor = f64::from(factor);
+                (position * factor).exp_m1() / factor.exp_m1()
+            }
+            _ => position,
+        }
+    }
+
+    fn position(self, fraction: f64) -> f64 {
+        if fraction == 0.0 || fraction == 1.0 {
+            return fraction;
+        }
+        match self {
+            Self::Power(exponent) => fraction.powf(f64::from(exponent).recip()),
+            Self::Exponential(factor) if factor != 0.0 => {
+                let factor = f64::from(factor);
+                (fraction * factor.exp_m1()).ln_1p() / factor
+            }
+            _ => fraction,
+        }
+    }
+
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        surface: Surface,
+        value: &mut f32,
+        range: RangeInclusive<f32>,
+    ) -> Response {
+        if !self.supports(&range) {
+            return ui
+                .allocate_exact_size(vec2(ui.available_width(), 22.0), egui::Sense::hover())
+                .1;
+        }
+        match self {
+            Self::Linear => continuous_slider(ui, surface, value, range),
+            Self::Logarithmic => logarithmic_slider(ui, surface, value, range),
+            Self::Power(_) | Self::Exponential(_) => {
+                let (&start, &end) = (range.start(), range.end());
+                let (low, high) = (f64::from(start), f64::from(end));
+                let at = |position| egui::lerp(low..=high, self.value_fraction(position));
+                let position = |value: f32| self.position(track_fraction(value, low, high).into());
+                let before = *value;
+                let slider = Slider::from_get_set(0.0..=1.0, |input| {
+                    if let Some(position) = input {
+                        *value = at(position) as f32;
+                    }
+                    position(*value)
+                })
+                .smart_aim(false);
+                let mut response = slider_input(ui, slider, 22.0);
+                let accessible_value = ui.input(|input| {
+                    use egui::accesskit::{Action, ActionData};
+                    input
+                        .accesskit_action_requests(response.id, Action::SetValue)
+                        .filter_map(|request| match request.data {
+                            Some(ActionData::NumericValue(value)) if value.is_finite() => {
+                                Some(value)
+                            }
+                            _ => None,
+                        })
+                        .last()
+                });
+                if let Some(requested) = accessible_value {
+                    *value = requested.clamp(low, high) as f32;
+                    if *value != before {
+                        response.mark_changed();
+                    }
+                }
+                slider_endpoints(ui, &mut response, value, range);
+                let fraction = position(*value) as f32;
+                SliderTrack::new(ui, response.rect, fraction).paint(
+                    ui,
+                    surface,
+                    Some(&response),
+                    |_, _, _| {},
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::slider(response.enabled(), f64::from(*value), "")
+                });
+                ui.ctx().accesskit_node_builder(response.id, |node| {
+                    node.set_min_numeric_value(f64::from(start));
+                    node.set_max_numeric_value(f64::from(end));
+                });
+                response
+            }
+        }
+    }
+}
+
 /// Draws the shared slider on a logarithmic scale for a positive, finite range.
 pub fn logarithmic_slider(
     ui: &mut Ui,
@@ -1014,7 +1136,7 @@ pub fn continuous_marked_slider(
 /// Where `value` sits between `start` and `end`, from 0 to 1; 0 for an empty range.
 #[expect(clippy::cast_possible_truncation, reason = "a fraction from 0 to 1")]
 fn track_fraction(value: f32, start: f64, end: f64) -> f32 {
-    if start == end {
+    if start == end || value.is_nan() {
         0.0
     } else {
         ((f64::from(value) - start) / (end - start)).clamp(0.0, 1.0) as f32
@@ -1241,6 +1363,40 @@ pub fn rotary(
     rotary_with(ui, surface, value, range, step, marks, style, None)
 }
 
+/// Drag distance for a full sweep of the rotary value range, in egui points.
+/// Keyboard and wheel steps are configured independently on the control.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotaryDrag {
+    pub sweep_points: f32,
+}
+
+impl Default for RotaryDrag {
+    fn default() -> Self {
+        Self {
+            sweep_points: 200.0,
+        }
+    }
+}
+
+impl RotaryDrag {
+    pub fn scope<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+        let stack = egui::UiStackInfo::default().with_tag_value(Self::TAG, self);
+        ui.scope_builder(egui::UiBuilder::new().ui_stack_info(stack), contents)
+            .inner
+    }
+
+    const TAG: &str = "orange-rotary-drag";
+
+    fn sweep_points(ui: &Ui) -> f32 {
+        ui.stack()
+            .iter()
+            .find_map(|stack| stack.tags().get_downcast::<Self>(Self::TAG))
+            .map(|config| config.sweep_points)
+            .filter(|points| points.is_finite() && *points > 0.0)
+            .unwrap_or_else(|| Self::default().sweep_points)
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "one rotary control's state and face"
@@ -1316,7 +1472,7 @@ fn rotary_with(
     let mut next = *value;
     if span > 0.0 && response.dragged() {
         let delta = response.drag_delta();
-        // A full sweep takes 200 points; Shift is ten times finer, Ctrl (Command on
+        // Shift is ten times finer, Ctrl (Command on
         // macOS) a hundred times, so a wide range can still be set to its last step.
         let sensitivity = ui.input(|input| {
             if input.modifiers.command {
@@ -1333,7 +1489,9 @@ fn rotary_with(
             } else {
                 data.get_temp(drag_id).unwrap_or(*value)
             };
-            let raw = normalize(previous + span * (delta.x - delta.y) * sensitivity / 200.0);
+            let raw = normalize(
+                previous + span * (delta.x - delta.y) * sensitivity / RotaryDrag::sweep_points(ui),
+            );
             data.insert_temp(drag_id, raw);
             raw
         });
@@ -2354,6 +2512,27 @@ fn slider_input(ui: &mut Ui, slider: Slider<'_>, height: f32) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_curves_round_trip_and_validate_the_range() {
+        let range = -10.0..=10.0;
+        assert!(!SliderScale::Logarithmic.supports(&range));
+        assert!(!SliderScale::Power(0.0).supports(&range));
+        assert!(!SliderScale::Exponential(f32::NAN).supports(&range));
+        assert!(!SliderScale::Linear.supports(&RangeInclusive::new(10.0, -10.0)));
+        assert_eq!(SliderScale::Power(2.0).value_fraction(0.5), 0.25);
+        assert!(SliderScale::Exponential(3.0).value_fraction(0.5) < 0.5);
+        for scale in [
+            SliderScale::Power(2.0),
+            SliderScale::Exponential(3.0),
+            SliderScale::Exponential(-3.0),
+        ] {
+            assert!(scale.supports(&range));
+            for position in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                assert!((scale.position(scale.value_fraction(position)) - position).abs() < 1e-6);
+            }
+        }
+    }
 
     #[test]
     fn slider_notch_placement_paints_on_either_side_and_restores_scope() {

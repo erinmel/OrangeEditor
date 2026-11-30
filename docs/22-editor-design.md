@@ -44,13 +44,17 @@ it between the left, center, and right groups. Toolbar and dock reorder share
 typed drag targets and previews. Customize toolbar shows a capped, tinted insertion
 line for the destination. Fixed spacers use paired ticks, flexible spacers use
 three dots when there is room, and dividers span the cross-axis with small insets. These
-marks match the toolbar, customization rows and drag previews. Flexible command gaps share the available room
-and are capped at 96 UI points per gap.
+marks match the toolbar, customization rows and drag previews. Drag a spacing
+mark directly on the toolbar or rail to move it. Flexible gaps keep a small
+grab area and share the remaining room, with up to 96 additional points per
+toolbar gap.
 The Gallery shows an icon toolbar with a resizable width, a Save menu, command
 overflow, and a separate dock rail. Tab enters each bar once. Arrow keys move
 between enabled controls. Keyboard activation of overflow focuses its first
 enabled command and Escape returns focus to the trigger.
-Gallery toolbar order and rail spacers are restored across launches.
+Gallery toolbar order, dock rail command order and rail spacers are restored across
+launches. Drag a gallery rail command or spacing item vertically. Commands also offer Move up and Move down
+from its context menu. The same menu can hide or restore commands.
 Keyboard shortcuts has its own action and key search, collapsible groups, and
 a destructive confirmation before restoring defaults. The recorder reserves bare
 Enter to accept and bare Escape to cancel. Manage packages and graph bundles in
@@ -301,6 +305,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   glyphs use the same centered renderer and support a host painter. The live
   shortcut is shown when assigned. Dropdowns use the local surface fill, a
   centered chevron and the theme's selection outline on focus or when open.
+  `ControlIcon` resolves per-context glyphs or painters for shared icon roles.
+  `MediaGlyph` accepts per-context painters for media controls.
 
   The private `orange-ui-controls` crate owns button roles, dropdowns, search
   layout, icon button geometry, disclosure rows, notebook tabs, segmented radios,
@@ -421,13 +427,17 @@ Click either connector, then click the opposite endpoint to wire without draggin
   menu provides A-Z page sorting, density, outlines and theme selection. The
   toolbars page exercises toolbar overflow and icon drag handles. The trees page
   shows a `TreeView` command catalogue with grouped, alphabetical and searchable
-  views. The grouped views expose
+  views and a settings example that uses the same row renderer as the editor.
+  `TreeAppearance::scope` customizes indentation, guide ink, branch fill and
+  disclosure painting. The grouped views expose
   separate arrow and guide toggles. A query opens matching groups temporarily.
   Arrow keys move between matches and Enter selects a command. Leaving search
   returns to the previous disclosure state. The
   System tile previews Light and Dark together. `ResponsiveGrid` reflows these
   previews with the available width. Grid cells keep their column width and
-  contribute their measured height to the row. Table cells reserve both
+  contribute their measured height to the row. Nested grids keep their own
+  row direction, and `show_with_gap` configures horizontal and vertical gaps
+  independently. Table cells reserve both
   dimensions so oversized content cannot shift a neighboring column.
   For custom layouts, `layout::slot` reserves both dimensions, and
   `layout::bounded_width` reserves a width and measures the child's height.
@@ -507,6 +517,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   selector or submenu can handle pointer input without dismissing its parent.
   Menu lists measure labels, shortcuts and icon columns. Narrow menus prioritize
   the command label, and tall menus scroll the keyboard selection into view.
+  Scrolling inside an anchored context menu keeps it open. Scrolling outside
+  its popup chain dismisses it on the input frame.
   Custom menu content can
   specify its width. Actions use `CloseSelf`, `CloseAll` or `KeepOpen`.
   Escape dismisses the deepest open overlay. Dropdowns accept an explicit
@@ -521,7 +533,7 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Data-table headers and cells share column widths and alignment. The Gallery
   column popup separates ascending and descending sort, typed conditions, and
   searchable value checkboxes. The values island spans the popup and reserves a
-  wide scrollbar. Select all results changes only the matching values. Filter
+  thin scrollbar on the right. Select all results changes only the matching values. Filter
   changes stay in the draft until Apply, and identical values share stable keys.
   The Gallery caches the track order by sort state and
   uses stable track identities for focus and activation. Numeric duration input
@@ -530,8 +542,13 @@ Click either connector, then click the opposite endpoint to wire without draggin
   valid integer or decimal on Enter or focus loss and discards the draft on
   Escape. Hosts can require a value, set bounds or allowed values, and supply
   a verifier and localized errors.
+  `TextField::show_with_validation` checks the current value after editing.
+  `validate_text` evaluates host-defined rules by severity and uses their order
+  to break ties. Reveal and conceal icons have independent host overrides.
   Calendar range selection stores ordered endpoints and draws one band per week
-  within valid days. `CalendarMonthPair` keeps two month pages ordered and
+  within valid days. The gallery Start and End controls edit either boundary
+  independently. Crossing the opposite boundary leaves the draft intact and
+  shows feedback. Go to today changes the visible months. `CalendarMonthPair` keeps two month pages ordered and
   supports adjacent linked pages or independent navigation. Hosts supply
   date labels and the current date. Inline calendar headers share the width of
   the month grid, and the year chooser scrolls to the selected year. The Gallery
@@ -546,8 +563,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Calendar arrow navigation preserves the weekday when moving by a week.
   Repeating intervals carry their own unit.
   Full pagination includes first and last controls, numbered pages and a
-  validated jump field. The Gallery shows actual page slices and keeps the
-  first visible item in view when the page size changes.
+  validated jump field. The Gallery left-aligns tracks under pagination and keeps
+  the first visible item in view when the page size changes. Workflow steps have
+  their own section.
 
   A range slider keeps both bounds independently focusable even when they meet.
   A pointer drag starting at coincident bounds chooses the bound in the drag
@@ -602,14 +620,17 @@ Click either connector, then click the opposite endpoint to wire without draggin
   audio. The inline controls include seeking, volume, mute and an expanded
   view. Playback and seeking map audio to elapsed seconds and the picture
   continues when the audio ends early. Transport icons ease during playback.
-  The Gallery uploads directly from the decoded clip's borrowed frame pixels.
+  The Gallery requests video frames by source timestamp at the original display
+  dimensions. Its worker keeps adjacent decoded samples and the latest output
+  frame. GIF previews use the bounded sampled path.
   The native video and camera backend uses Windows Media Foundation. The
   camera picker also offers Off and a generated test feed, with a retry
   action when device capture fails or is interrupted. Device transitions run
   off the UI thread and release the previous source before opening another.
   Live camera startup times out if it receives no frames. The Windows camera
-  preview defaults to a 1280 × 720 limit and prefers a nominal 30 fps mode
-  within that limit, then the highest available resolution at that cadence.
+  preview defaults to the highest native resolution in the Gallery and displays
+  the delivered dimensions. Turning off full resolution uses a 1280 × 720
+  budget and prefers a nominal 30 fps mode within that limit.
   If fitting modes cannot deliver smooth capture, an oversized mode can be
   selected and scaled down. A pending shutter cancels when the preview loses
   its frame. Camera review actions wrap on narrow cards, and a short video
@@ -624,10 +645,15 @@ Click either connector, then click the opposite endpoint to wire without draggin
   post-EQ waveform. The plot labels response gain in dB and spectrum level in
   dBFS. Its stereo meters use separate peak, RMS and held
   values, 6 dB ticks, and per-channel clipping latches. Narrow meters retain
-  both channels and clip resets with fewer scale labels. The audio player
+  both channels and clip resets with fewer scale labels. The RMS display
+  supports solid bands, segmented bands, and gradients using configurable dBFS
+  color stops. Its threshold handle supports dragging and arrow keys. Quiet
+  recorded voice previews receive a bounded gain increase with headroom for
+  peaks. The audio player
   places the volume slider on its own line when the action row runs out of
   room. The demonstration runs
   on the UI side and uses a pausable signal. Visible signal displays target 60 Hz and the spectrum targets 30 Hz. Pausing or scrolling all live displays out of view suspends signal processing. EQ response samples are cached by band settings, sample rate and plot resolution.
+  `ChartStyle` supplies host colors for series, backgrounds and borders.
   Continuous and stepped sliders share a thin rail and a thumb. `SliderStyle` sets
   how they look, for the whole application (`install`) or a group of sliders (`scope`):
   notches can be pills, ticks, dots, squares, diamonds or triangles, and the thumb
@@ -640,6 +666,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   below the rail and any marks beneath it. A stepped slider changes by one step
   with the arrow keys. Home and End move the focused slider to the first or last
   selectable value, including the highest aligned stop in a stepped range.
+  `SliderScale` adds checked linear, logarithmic, exponential and power mappings.
+  `RotaryDrag::scope` sets the distance of a full drag sweep for knobs and dials.
   Rotary knobs offer arc, center-detent bipolar, marked stepped and dot-indicator
   styles, plus a repeating encoder whose upper bound wraps to its lower bound.
   A dial (`orange_ui_controls::dial`) is the self-contained form: a ring of fine

@@ -88,6 +88,15 @@ struct VoiceClip {
 
 impl VoiceClip {
     fn new(samples: Arc<[f32]>, rate: u32) -> Self {
+        let peak = samples
+            .iter()
+            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+        let samples = if (0.003..0.75).contains(&peak) {
+            let gain = (0.75 / peak).min(4.0);
+            samples.iter().map(|sample| sample * gain).collect()
+        } else {
+            samples
+        };
         Self {
             peaks: peaks(&samples, 40),
             samples,
@@ -207,6 +216,7 @@ pub(super) struct Media {
     camera: CameraPreview,
     capture: CameraCapture,
     camera_source: CameraSource,
+    full_camera_resolution: bool,
     devices: Vec<CameraDevice>,
     discover: Loading<Vec<CameraDevice>>,
     camera_scan_at: f64,
@@ -287,6 +297,7 @@ impl Media {
         Self {
             video_volume: 0.75,
             video_rate: 1.0,
+            full_camera_resolution: true,
             recorder: VoiceRecorder::default().with_limit(Duration::from_secs(30)),
             ..Self::default()
         }
@@ -658,6 +669,19 @@ impl Media {
         if let Some(source) = chosen {
             self.select_camera(ui.ctx(), source);
         }
+        if let CameraSource::Device(device) = &self.camera_source
+            && super::check(
+                ui,
+                &mut self.full_camera_resolution,
+                "Full camera resolution",
+            )
+            .changed()
+        {
+            self.select_camera(ui.ctx(), CameraSource::Device(device.clone()));
+        }
+        if let Some([width, height]) = self.camera.frame_size() {
+            ui.weak(format!("{width} × {height}"));
+        }
         if let Some(message) = &self.camera_message {
             ui.label(message);
         } else if let Some(message) = &self.camera_scan_message {
@@ -707,6 +731,7 @@ impl Media {
             return;
         }
         let repaint = ctx.clone();
+        let full_resolution = self.full_camera_resolution;
         self.camera_loading = load(ctx, move || {
             drop(stream);
             if let Some(opening) = opening {
@@ -714,7 +739,7 @@ impl Media {
                 drop(opening.recv());
             }
             device
-                .map(|device| CameraStream::start(&device, &repaint))
+                .map(|device| CameraStream::start(&device, &repaint, full_resolution))
                 .transpose()
         });
     }
@@ -732,7 +757,8 @@ impl Media {
                     .pick_file()
             {
                 self.video_error = None;
-                self.video_loading = load(ui.ctx(), move || VideoClip::load(&path));
+                let repaint = ui.ctx().clone();
+                self.video_loading = load(ui.ctx(), move || VideoClip::load(&path, repaint));
             }
             if self.video_clip.is_some() && super::action(ui, "Calibration clip").clicked() {
                 self.reset_video();
@@ -781,16 +807,26 @@ impl Media {
     fn player(&mut self, ui: &mut Ui, tokens: UiTokens, max_height: f32, expanded: bool) {
         let now = ui.input(|input| input.time);
         let seconds = self.seconds();
-        let frame = (self.video_position * self.video_fps()) as u32;
-        if self.last_video_frame != Some(frame) {
-            let next = self.video_clip.as_ref().map_or_else(
-                || {
-                    TestFeed { frame }
-                        .latest_frame()
-                        .expect("calibration frame")
-                },
-                |clip| clip.frame(frame as usize),
-            );
+        let next = if let Some(clip) = &self.video_clip {
+            match clip.frame(self.video_position, &mut self.last_video_frame) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    self.video_playing = false;
+                    self.video_audio = None;
+                    self.video_error = Some(error);
+                    None
+                }
+            }
+        } else {
+            let frame = (self.video_position * FRAME_RATE) as u32;
+            if self.last_video_frame == Some(frame) {
+                None
+            } else {
+                self.last_video_frame = Some(frame);
+                TestFeed { frame }.latest_frame()
+            }
+        };
+        if let Some(next) = next {
             if let Some(texture) = &mut self.video {
                 texture.set(next, egui::TextureOptions::LINEAR);
             } else {
@@ -800,7 +836,6 @@ impl Media {
                     egui::TextureOptions::LINEAR,
                 ));
             }
-            self.last_video_frame = Some(frame);
         }
         let (viewport, event) = VideoPlayer {
             frame: self.video.as_ref().map(Into::into),
@@ -869,14 +904,6 @@ impl Media {
         }
     }
 
-    fn video_fps(&self) -> f32 {
-        if self.video_clip.is_some() {
-            desktop_media::FPS
-        } else {
-            FRAME_RATE
-        }
-    }
-
     fn seconds(&self) -> f32 {
         self.video_clip
             .as_ref()
@@ -911,9 +938,7 @@ impl Media {
                 self.video_playing = false;
                 self.video_audio = None;
             } else {
-                ctx.request_repaint_after(Duration::from_secs_f32(
-                    1.0 / (self.video_fps() * self.video_rate),
-                ));
+                ctx.request_repaint_after(Duration::from_secs_f32(1.0 / 60.0));
             }
         }
     }
@@ -924,6 +949,7 @@ impl Media {
         self.video_position = 0.0;
         self.video_tick = None;
         self.last_video_frame = None;
+        self.video = None;
         self.video_error = None;
     }
 
@@ -1071,6 +1097,16 @@ fn fullscreen_video_receives_and_returns_keyboard_focus() {
 fn voice_peaks_scale_to_the_loudest_bar() {
     let samples = [0.0, 0.5, -0.25, 0.1];
     assert_eq!(peaks(&samples, 2), [1.0, 0.5]);
+}
+
+#[test]
+fn quiet_voice_gets_bounded_gain_and_loud_clips_keep_headroom() {
+    let quiet = VoiceClip::new(Arc::from([0.0, 0.02, -0.04]), 48_000);
+    assert_eq!(&*quiet.samples, &[0.0, 0.08, -0.16]);
+    let loud = VoiceClip::new(Arc::from([0.95, -0.92]), 48_000);
+    assert_eq!(&*loud.samples, &[0.95, -0.92]);
+    let silent = VoiceClip::new(Arc::from([0.0, 0.0]), 48_000);
+    assert_eq!(&*silent.samples, &[0.0, 0.0]);
 }
 
 #[test]

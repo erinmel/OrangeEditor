@@ -531,7 +531,10 @@ impl Scrollbar<'_> {
         let axis = usize::from(!horizontal);
         let cross = 1 - axis;
         let available = ui.available_size_before_wrap().max(Vec2::ZERO);
-        let mut dimensions = egui::Vec2::splat(tokens.density.spacing().md + 4.0).min(available);
+        // A horizontal rail has intrinsic height even below the visible portion
+        // of a vertically scrolling parent.
+        let thickness = tokens.density.spacing().md + 4.0;
+        let mut dimensions = egui::vec2(thickness.min(available.x), thickness);
         dimensions[axis] = length.max(0.0).min(available[axis]);
         let (rect, container) = ui.allocate_exact_size(dimensions, egui::Sense::hover());
         let button_size = dimensions[cross];
@@ -800,6 +803,35 @@ fn scrollbar_thumb_radius_can_be_overridden_and_reset() {
             rounded.corner_radius(ui, tokens),
             tokens.theme.radii().radius_pill
         );
+    })
+    .drop_without_applying_deltas();
+}
+
+#[cfg(test)]
+#[test]
+fn horizontal_rail_reserves_height_below_the_visible_viewport() {
+    let ctx = egui::Context::default();
+    ctx.run_ui(Default::default(), |ui| {
+        let available = ui.available_rect_before_wrap();
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+            available.min,
+            Vec2::new(160.0, 0.0),
+        )));
+        let response = Scrollbar {
+            orientation: Orientation::Horizontal,
+            thumb: ThumbShape::GripPattern,
+            rail: RailStyle::TickMarks,
+            buttons: None,
+        }
+        .show(
+            &mut child,
+            UiTokens::resolve(&ctx),
+            &mut 0.0,
+            0.33,
+            160.0,
+            "Stepped rail",
+        );
+        assert!(response.rect.height() >= 10.0);
     })
     .drop_without_applying_deltas();
 }

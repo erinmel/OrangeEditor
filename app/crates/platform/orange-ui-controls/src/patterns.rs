@@ -135,6 +135,10 @@ fn tri_checkbox_impl(
 }
 
 pub(crate) fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
+    #[cfg(feature = "icons")]
+    if crate::icons::ControlIcon::Check.draw_override(ui, rect, color) {
+        return;
+    }
     let center = rect.center();
     let size = rect.width().min(rect.height());
     let points = [

@@ -21,6 +21,12 @@ enum Item {
     Run,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RailEntry {
+    Command(Item),
+    Spacing(usize),
+}
+
 impl Item {
     const CUSTOMIZABLE: [Self; 6] = [
         Self::Open,
@@ -68,7 +74,9 @@ pub(super) struct Workspace {
     toolbar_width: f32,
     areas: [Vec<Item>; 2],
     active: Option<Item>,
-    rail_spacing: Vec<Spacing>,
+    rail_items: [Item; 3],
+    hidden_rail_items: Vec<Item>,
+    rail_spacing: Vec<(usize, Spacing)>,
     prefs_path: Option<PathBuf>,
 }
 
@@ -78,7 +86,9 @@ impl Default for Workspace {
             toolbar_width: 328.0,
             areas: [Item::CUSTOMIZABLE.to_vec(), Vec::new()],
             active: None,
-            rail_spacing: vec![Spacing::Divider],
+            rail_items: [Item::Open, Item::Fit, Item::Run],
+            hidden_rail_items: Vec::new(),
+            rail_spacing: vec![(2, Spacing::Divider)],
             prefs_path: None,
         }
     }
@@ -94,7 +104,7 @@ impl Workspace {
             .prefs_path
             .as_ref()
             .and_then(|path| std::fs::read_to_string(path).ok())
-            && let ["gallery-toolbar-v1", toolbar, available, rail] =
+            && let ["gallery-toolbar-v1", toolbar, available, rail, extras @ ..] =
                 text.lines().collect::<Vec<_>>().as_slice()
         {
             let mut remaining = Item::CUSTOMIZABLE.to_vec();
@@ -109,13 +119,50 @@ impl Workspace {
             workspace.areas[1].extend(remaining);
             workspace.rail_spacing = rail
                 .split_ascii_whitespace()
-                .filter_map(|label| match label {
-                    "fixed" => Some(Spacing::Fixed),
-                    "flex" => Some(Spacing::Flexible),
-                    "divider" => Some(Spacing::Divider),
-                    _ => None,
+                .filter_map(|entry| {
+                    let (position, label) = entry.split_once(':').unwrap_or(("2", entry));
+                    let position = position
+                        .parse::<usize>()
+                        .ok()?
+                        .min(workspace.rail_items.len());
+                    let kind = match label {
+                        "fixed" => Spacing::Fixed,
+                        "flex" => Spacing::Flexible,
+                        "divider" => Spacing::Divider,
+                        _ => return None,
+                    };
+                    Some((position, kind))
                 })
                 .collect();
+            if let [order, hidden @ ..] = extras {
+                let mut remaining = workspace.rail_items.to_vec();
+                for (target, label) in workspace
+                    .rail_items
+                    .iter_mut()
+                    .zip(order.split_ascii_whitespace())
+                {
+                    if let Some(index) = remaining.iter().position(|item| item.label() == label) {
+                        *target = remaining.remove(index);
+                    } else {
+                        break;
+                    }
+                }
+                if !remaining.is_empty() {
+                    workspace.rail_items = Self::default().rail_items;
+                }
+                if let [hidden] = hidden {
+                    workspace.hidden_rail_items = workspace
+                        .rail_items
+                        .into_iter()
+                        .filter(|item| {
+                            hidden
+                                .split_ascii_whitespace()
+                                .any(|label| label == item.label())
+                        })
+                        .take(workspace.rail_items.len() - 1)
+                        .collect();
+                }
+            }
         }
         workspace
     }
@@ -129,13 +176,21 @@ impl Workspace {
                 }
                 writeln!(file)?;
             }
-            for spacing in &self.rail_spacing {
+            for &(position, spacing) in &self.rail_spacing {
                 let label = match spacing {
                     Spacing::Fixed => "fixed",
                     Spacing::Flexible => "flex",
                     Spacing::Divider => "divider",
                 };
-                write!(file, "{label} ")?;
+                write!(file, "{position}:{label} ")?;
+            }
+            writeln!(file)?;
+            for item in self.rail_items {
+                write!(file, "{} ", item.label())?;
+            }
+            writeln!(file)?;
+            for item in &self.hidden_rail_items {
+                write!(file, "{} ", item.label())?;
             }
             writeln!(file)
         })
@@ -157,14 +212,60 @@ impl Workspace {
     fn enabled(&self, item: Item) -> bool {
         item != Item::Undo || self.active.is_some_and(|last| last != Item::Undo)
     }
+
+    fn rail_entries(&self) -> Vec<RailEntry> {
+        (0..=self.rail_items.len())
+            .flat_map(|position| {
+                self.rail_spacing
+                    .iter()
+                    .enumerate()
+                    .filter(move |&(_, &(before, _))| before == position)
+                    .map(|(index, _)| RailEntry::Spacing(index))
+                    .chain(
+                        self.rail_items
+                            .get(position)
+                            .copied()
+                            .map(RailEntry::Command),
+                    )
+            })
+            .collect()
+    }
+
+    fn move_rail_entry(&mut self, entry: RailEntry, before: Option<RailEntry>) {
+        if before == Some(entry) {
+            return;
+        }
+        let mut order = self.rail_entries();
+        order.retain(|&current| current != entry);
+        let target = before
+            .and_then(|before| order.iter().position(|&current| current == before))
+            .unwrap_or(order.len());
+        order.insert(target, entry);
+        let mut spacing = Vec::with_capacity(self.rail_spacing.len());
+        let mut position = 0;
+        for entry in order {
+            match entry {
+                RailEntry::Command(item) => {
+                    self.rail_items[position] = item;
+                    position += 1;
+                }
+                RailEntry::Spacing(index) => spacing.push((position, self.rail_spacing[index].1)),
+            }
+        }
+        self.rail_spacing = spacing;
+    }
 }
 
 pub(super) fn show(ui: &mut Ui, tokens: UiTokens, workspace: &mut Workspace) {
     let id = ui.scope_id().with("example-workspace");
-    let before = workspace
-        .prefs_path
-        .as_ref()
-        .map(|_| (workspace.areas.clone(), workspace.rail_spacing.clone()));
+    let before = workspace.prefs_path.as_ref().map(|_| {
+        (
+            workspace.areas.clone(),
+            workspace.rail_spacing.clone(),
+            workspace.rail_items,
+            workspace.hidden_rail_items.clone(),
+        )
+    });
     ui.heading("Workspace toolbar");
     ui.scope(|ui| {
         ui.set_width(ui.available_width().min(400.0));
@@ -312,8 +413,11 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens, workspace: &mut Workspace) {
     if let Some((item, area, before)) = pending_move {
         workspace.move_item(item, area, before);
     }
-    if let Some((areas, rail)) = before
-        && (areas != workspace.areas || rail != workspace.rail_spacing)
+    if let Some((areas, rail, items, hidden)) = before
+        && (areas != workspace.areas
+            || rail != workspace.rail_spacing
+            || items != workspace.rail_items
+            || hidden != workspace.hidden_rail_items)
         && let Some(path) = &workspace.prefs_path
         && let Err(error) = workspace.save(path)
     {
@@ -334,38 +438,57 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
                         let flex_count = workspace
                             .rail_spacing
                             .iter()
-                            .filter(|&&kind| kind == Spacing::Flexible)
+                            .filter(|&&(_, kind)| kind == Spacing::Flexible)
                             .count();
                         let fixed_extent: f32 = workspace
                             .rail_spacing
                             .iter()
-                            .map(|kind| kind.extent(0.0))
+                            .map(|(_, kind)| kind.extent(0.0))
                             .sum();
                         let flexible = ((85.0 - fixed_extent) / flex_count.max(1) as f32).max(12.0);
-                        let items = [Item::Open, Item::Fit, Item::Run];
-                        let ids = items.map(|item| id.with(item));
+                        let order = workspace.rail_items;
+                        let items: Vec<_> = order
+                            .into_iter()
+                            .filter(|item| !workspace.hidden_rail_items.contains(item))
+                            .collect();
+                        let reorder = bars::Reorder::new(id.with("vertical-reorder"));
+                        let ids: Vec<_> = items.iter().map(|item| id.with(item)).collect();
                         let mut focus =
                             layout::ToolbarFocus::for_items(ui, id.with("rail-focus"), &ids);
                         let mut responses = Vec::with_capacity(items.len());
-                        for (index, item) in items.into_iter().enumerate() {
-                            if index == 2 {
-                                for &spacing in &workspace.rail_spacing {
-                                    let (rect, _) = ui.allocate_exact_size(
-                                        vec2(
-                                            ui.available_width().clamp(0.0, 30.0),
-                                            spacing.extent(flexible),
-                                        ),
-                                        Sense::hover(),
-                                    );
-                                    spacing.paint(ui, rect, Edge::Left);
+                        let mut slots = Vec::new();
+                        for entry in workspace.rail_entries() {
+                            let item = match entry {
+                                RailEntry::Command(item) => item,
+                                RailEntry::Spacing(index) => {
+                                    let kind = workspace.rail_spacing[index].1;
+                                    let cross = ui.available_width().clamp(0.0, 30.0);
+                                    let response = ui
+                                        .push_id(entry, |ui| {
+                                            kind.drag_handle(
+                                                ui,
+                                                Edge::Left,
+                                                cross,
+                                                flexible,
+                                                rail_spacing_label(kind),
+                                            )
+                                        })
+                                        .inner;
+                                    reorder.source(&response, entry);
+                                    slots.push((entry, response.rect));
+                                    continue;
                                 }
-                            }
+                            };
+                            let Some(index) = items.iter().position(|&visible| visible == item)
+                            else {
+                                continue;
+                            };
                             let button = bars::rail_button(
                                 ui,
                                 ids[index],
                                 workspace.active == Some(item),
                                 None,
-                                focus.sense(true),
+                                focus.sense_for(true, Sense::click_and_drag()),
                                 |ui, rect, ink| {
                                     orange_ui_controls::icons::paint_centered(
                                         ui.painter(),
@@ -378,12 +501,72 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
                             )
                             .accessible_name(item.label())
                             .on_hover_text(item.label());
+                            reorder.source(&button, entry);
+                            slots.push((entry, button.rect));
+                            orange_ui_controls::overlay::secondary_context_menu(
+                                ui,
+                                &button,
+                                ids[index].with("context"),
+                                |ui| {
+                                    rail_context(ui, workspace, &items, index);
+                                },
+                            );
                             if button.clicked() {
                                 workspace.active = Some(item);
                             }
                             responses.push(button);
                         }
                         focus.finish_vertical(ui, &responses);
+                        let bounds = slots
+                            .iter()
+                            .fold(Rect::NOTHING, |rect, &(_, slot)| rect.union(slot));
+                        if let Some((entry, pointer)) = reorder.hover::<RailEntry>(ui) {
+                            let (label, spacing) = match *entry {
+                                RailEntry::Command(item) => (item.label(), None),
+                                RailEntry::Spacing(index) => {
+                                    let Some(&(_, kind)) = workspace.rail_spacing.get(index) else {
+                                        return;
+                                    };
+                                    (rail_spacing_label(kind), Some(kind))
+                                }
+                            };
+                            bars::preview(
+                                ui,
+                                id.with("rail-preview"),
+                                pointer,
+                                tokens.theme.radius,
+                                label,
+                                |ui, rect, ink| match spacing {
+                                    Some(kind) => kind.paint(ui, rect, Edge::Left),
+                                    None => grip_dots(ui, rect, ink),
+                                },
+                            );
+                            let target = bounds.expand2(vec2(6.0, 12.0));
+                            if target.contains(pointer) {
+                                let before = bars::insertion(
+                                    slots.iter().copied(),
+                                    Direction::TopDown,
+                                    pointer,
+                                );
+                                let y = before
+                                    .map_or(bounds.bottom() + 1.0, |(_, rect)| rect.top() - 1.0);
+                                let marker = Rect::from_min_max(
+                                    pos2(bounds.left(), y),
+                                    pos2(bounds.right(), y),
+                                );
+                                bars::Marker::CappedLine.paint(
+                                    ui,
+                                    id.with("rail-marker"),
+                                    ui.clip_rect(),
+                                    marker,
+                                );
+                                if let Some(entry) = reorder.release::<RailEntry>(ui, target) {
+                                    workspace
+                                        .move_rail_entry(*entry, before.map(|(entry, _)| entry));
+                                    ui.request_repaint();
+                                }
+                            }
+                        }
                     });
                 });
             },
@@ -398,7 +581,7 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
                 MenuTrigger::Button,
                 ["Fixed spacer", "Flexible spacer", "Divider"],
             ) {
-                workspace.rail_spacing.push(spacing);
+                workspace.rail_spacing.push((2, spacing));
                 ui.request_repaint();
             }
             if ui
@@ -413,6 +596,54 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
             }
         });
     });
+}
+
+fn rail_spacing_label(kind: Spacing) -> &'static str {
+    match kind {
+        Spacing::Fixed => "Fixed spacer",
+        Spacing::Flexible => "Flexible spacer",
+        Spacing::Divider => "Divider",
+    }
+}
+
+fn rail_context(ui: &mut Ui, workspace: &mut Workspace, visible: &[Item], index: usize) {
+    use orange_ui_controls::overlay::{self, MenuCloseBehavior::CloseSelf};
+    let item = visible[index];
+    for (label, adjacent) in [
+        (
+            "Move up",
+            index
+                .checked_sub(1)
+                .and_then(|previous| visible.get(previous)),
+        ),
+        ("Move down", visible.get(index + 1)),
+    ] {
+        if let Some(adjacent) = adjacent
+            && super::menu_action(ui, label).clicked()
+            && let Some(from) = workspace.rail_items.iter().position(|&entry| entry == item)
+            && let Some(to) = workspace
+                .rail_items
+                .iter()
+                .position(|entry| entry == adjacent)
+        {
+            workspace.rail_items.swap(from, to);
+            overlay::close(ui, CloseSelf);
+        }
+    }
+    if visible.len() > 1 && super::menu_action(ui, "Hide command").clicked() {
+        workspace.hidden_rail_items.push(item);
+        overlay::close(ui, CloseSelf);
+    }
+    let mut restore = None;
+    for &hidden in &workspace.hidden_rail_items {
+        if super::menu_action(ui, format!("Add {}", hidden.label())).clicked() {
+            restore = Some(hidden);
+        }
+    }
+    if let Some(restore) = restore {
+        workspace.hidden_rail_items.retain(|&item| item != restore);
+        overlay::close(ui, CloseSelf);
+    }
 }
 
 fn grip_dots(ui: &Ui, rect: Rect, ink: egui::Color32) {
@@ -450,6 +681,8 @@ fn toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspac
     });
     let mut active = None;
     let mut responses = Vec::new();
+    let mut slots = Vec::new();
+    let reorder = bars::Reorder::new(id.with("horizontal-reorder"));
     let mut overflow = Vec::new();
     let enabled_count = items
         .iter()
@@ -469,11 +702,16 @@ fn toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspac
     for (&item, shown) in items.iter().zip(visible) {
         if item == Item::Divider {
             if shown {
-                let (rect, _) = ui
-                    .allocate_exact_size(vec2(Spacing::Divider.extent(0.0), size), Sense::hover());
-                Spacing::Divider.paint(ui, rect, Edge::Top);
+                let response = ui
+                    .push_id(item, |ui| {
+                        Spacing::Divider.drag_handle(ui, Edge::Top, size, 0.0, item.label())
+                    })
+                    .inner;
+                reorder.source(&response, item);
+                slots.push((item, response.rect));
             }
         } else if shown {
+            let start = responses.len();
             ui.push_id(item, |ui| {
                 let enabled = workspace.enabled(item);
                 let (style, tone) = match item {
@@ -524,6 +762,10 @@ fn toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspac
                     responses.push(trigger);
                 }
             });
+            let rect = responses[start..]
+                .iter()
+                .fold(Rect::NOTHING, |rect, response| rect.union(response.rect));
+            slots.push((item, rect));
         } else {
             overflow.push(item);
             if item == Item::Save {
@@ -579,6 +821,36 @@ fn toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut Workspac
     bars::retain_overflow_focus(ui, id.with("overflow-focus"), &responses, trigger.as_ref());
     responses.extend(trigger);
     focus.finish(ui, &responses);
+    if let Some((item, pointer)) = reorder.hover::<Item>(ui) {
+        bars::preview(
+            ui,
+            id.with("divider-preview"),
+            pointer,
+            tokens.theme.radius,
+            item.label(),
+            |ui, rect, _| Spacing::Divider.paint(ui, rect, Edge::Top),
+        );
+        let bounds = slots
+            .iter()
+            .fold(Rect::NOTHING, |rect, &(_, slot)| rect.union(slot));
+        let target = bounds.expand2(vec2(gap, 4.0));
+        if bars::target_at(ui, pointer, [((), target)]).is_some() {
+            let before = bars::insertion(slots.iter().copied(), Direction::LeftToRight, pointer);
+            let x = before.map_or(bounds.right() + gap * 0.5, |(_, slot)| {
+                slot.left() - gap * 0.5
+            });
+            bars::Marker::CappedLine.paint(
+                ui,
+                id.with("divider-marker"),
+                ui.clip_rect(),
+                Rect::from_min_max(pos2(x, bounds.top()), pos2(x, bounds.bottom())),
+            );
+            if let Some(item) = reorder.release::<Item>(ui, target) {
+                workspace.move_item(*item, 0, before.map(|(item, _)| item));
+                ui.request_repaint();
+            }
+        }
+    }
     if let Some(item) = active {
         workspace.active = Some(item);
     }
@@ -606,10 +878,14 @@ fn gallery_restores_toolbar_and_rail_customization_on_restart() {
     workspace.move_item(Item::Undo, 1, None);
     workspace.move_item(Item::Fit, 1, Some(Item::Undo));
     workspace.rail_spacing.clear();
+    workspace.rail_items.swap(0, 2);
+    workspace.hidden_rail_items.push(Item::Fit);
     workspace.save(&path).unwrap();
     let restored = Workspace::load(path.clone());
     assert_eq!(restored.areas, workspace.areas);
     assert_eq!(restored.rail_spacing, workspace.rail_spacing);
+    assert_eq!(restored.rail_items, workspace.rail_items);
+    assert_eq!(restored.hidden_rail_items, workspace.hidden_rail_items);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -676,6 +952,124 @@ fn keyboard_enters_toolbar_overflow_and_returns_to_its_trigger() {
         Some("More commands")
     );
     assert_eq!(frame(300.0, None).as_deref(), Some("Open"));
+}
+
+#[cfg(test)]
+#[test]
+fn live_gallery_dividers_can_be_dragged_in_both_orientations() {
+    for vertical in [false, true] {
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let id = egui::Id::unique("gallery-divider-drag");
+        let mut workspace = Workspace::default();
+        let frame = |workspace: &mut Workspace, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let tokens = UiTokens::resolve(&ctx);
+                    if vertical {
+                        vertical_toolbar(ui, tokens, id, workspace);
+                    } else {
+                        ui.set_width(340.0);
+                        ui.horizontal(|ui| toolbar(ui, tokens, id, workspace));
+                    }
+                },
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let shapes = frame(&mut workspace, vec![]);
+        let start = shapes
+            .iter()
+            .find_map(|clipped| match clipped.shape {
+                egui::Shape::LineSegment { points: [a, b], .. } => {
+                    let delta = (a - b).abs();
+                    (if vertical {
+                        delta.y < 0.1 && delta.x > 22.0
+                    } else {
+                        delta.x < 0.1 && delta.y > 10.0
+                    })
+                    .then_some(a.lerp(b, 0.5))
+                }
+                _ => None,
+            })
+            .expect("divider mark");
+        let target = if vertical {
+            let open = ctx.read_response(id.with(Item::Open)).unwrap().rect;
+            pos2(open.center().x, open.top() + 3.0)
+        } else {
+            start - vec2(35.0, 0.0)
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(start)],
+            vec![button(start, true)],
+            vec![egui::Event::PointerMoved(target)],
+            vec![button(target, false)],
+        ] {
+            frame(&mut workspace, events);
+        }
+        if vertical {
+            assert_eq!(workspace.rail_spacing, [(0, Spacing::Divider)]);
+        } else {
+            assert_eq!(workspace.areas[0][2..4], [Item::Divider, Item::Undo]);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn dragging_a_vertical_rail_command_reorders_the_bar() {
+    let ctx = egui::Context::default();
+    icons::install(&ctx);
+    let rail = egui::Id::unique("gallery-rail-reorder");
+    let mut workspace = Workspace::default();
+    let mut frame = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                vertical_toolbar(ui, UiTokens::resolve(&ctx), rail, &mut workspace);
+            },
+        )
+        .drop_without_applying_deltas();
+        workspace.rail_items
+    };
+    frame(vec![]);
+    let start = ctx
+        .read_response(rail.with(Item::Open))
+        .unwrap()
+        .rect
+        .center();
+    let target = ctx
+        .read_response(rail.with(Item::Run))
+        .unwrap()
+        .rect
+        .center()
+        + vec2(0.0, 5.0);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+        pressed,
+    };
+    frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+    frame(vec![egui::Event::PointerMoved(target)]);
+    assert_eq!(
+        frame(vec![button(target, false)]),
+        [Item::Fit, Item::Run, Item::Open]
+    );
 }
 
 #[cfg(test)]
@@ -764,7 +1158,7 @@ fn vertical_toolbar_can_add_after_a_flexible_spacer_and_remove_the_last_item() {
     }
     assert_eq!(
         workspace.rail_spacing,
-        [Spacing::Divider, Spacing::Flexible]
+        [(2, Spacing::Divider), (2, Spacing::Flexible)]
     );
 }
 

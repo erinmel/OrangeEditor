@@ -53,15 +53,16 @@ pub mod voice;
 pub mod waveform;
 pub use selection::{
     BinaryChoice, ChoiceRow, DialFace, DialStyle, KnobStyle, NotchPlacement, NotchStyle,
-    NotebookOrientation, NotebookPadding, NotebookWidth, SliderBehavior, SliderGuide, SliderMarks,
-    SliderStyle, StepLabels, ThumbStyle, TrackStyle, continuous_marked_slider, continuous_slider,
-    dial, dial_preview, guided_slider, knob, logarithmic_slider, marked_slider,
-    marked_slider_preview, notebook, notebook_flex, notebook_styled, pill_segmented, rotary,
-    rotary_preview, segmented, step_buttons, stepped_slider, styled_dial, styled_dial_preview,
+    NotebookOrientation, NotebookPadding, NotebookWidth, RotaryDrag, SliderBehavior, SliderGuide,
+    SliderMarks, SliderScale, SliderStyle, StepLabels, ThumbStyle, TrackStyle,
+    continuous_marked_slider, continuous_slider, dial, dial_preview, guided_slider, knob,
+    logarithmic_slider, marked_slider, marked_slider_preview, notebook, notebook_flex,
+    notebook_styled, pill_segmented, rotary, rotary_preview, segmented, step_buttons,
+    stepped_slider, styled_dial, styled_dial_preview,
 };
 pub use visualizations::{
-    ChartOrientation, ChartRepresentation, LevelMeter, MeterColors, MeterOrientation,
-    MeterRepresentation, MeterStop, chart, frequency_chart, line_overlay, paint_line,
+    ChartOrientation, ChartRepresentation, ChartStyle, LevelMeter, MeterColors, MeterOrientation,
+    MeterRepresentation, MeterStop, chart, chart_styled, frequency_chart, line_overlay, paint_line,
     paint_line_iter, paint_vertical_meter,
 };
 
@@ -514,6 +515,30 @@ impl Dropdown for ComboBox<'_> {
 }
 
 pub(crate) fn paint_chevron(ui: &Ui, center: egui::Pos2, angle: f32, color: egui::Color32) {
+    #[cfg(feature = "icons")]
+    {
+        use icons::ControlIcon;
+        let (sin, cos) = angle.sin_cos();
+        let role = if sin.abs() < 0.001 {
+            Some(if cos > 0.0 {
+                ControlIcon::ChevronDown
+            } else {
+                ControlIcon::ChevronUp
+            })
+        } else if cos.abs() < 0.001 {
+            Some(if sin > 0.0 {
+                ControlIcon::Previous
+            } else {
+                ControlIcon::Next
+            })
+        } else {
+            None
+        };
+        let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(12.0));
+        if role.is_some_and(|role| role.draw_override(ui, rect, color)) {
+            return;
+        }
+    }
     let rotation = egui::emath::Rot2::from_angle(angle);
     let points =
         [(-3.0, -1.5), (0.0, 1.5), (3.0, -1.5)].map(|(x, y)| center + rotation * egui::vec2(x, y));

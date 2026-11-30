@@ -33,6 +33,32 @@ impl Default for TreeStyle {
     }
 }
 
+/// Optional styling shared by the plain and virtualized tree renderers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TreeAppearance {
+    pub indent: Option<f32>,
+    pub guide_color: Option<egui::Color32>,
+    pub branch_fill: Option<egui::Color32>,
+    pub disclosure: Option<fn(&Ui, egui::Rect, f32, egui::Color32)>,
+}
+
+impl TreeAppearance {
+    const TAG: &str = "orange-tree-appearance";
+
+    pub fn scope<R>(self, ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+        let info = egui::UiStackInfo::default().with_tag_value(Self::TAG, self);
+        ui.scope_builder(egui::UiBuilder::new().ui_stack_info(info), contents)
+            .inner
+    }
+
+    fn of(ui: &Ui) -> Self {
+        ui.stack()
+            .iter()
+            .find_map(|stack| stack.tags().get_downcast::<Self>(Self::TAG).copied())
+            .unwrap_or_default()
+    }
+}
+
 /// Draws a compact disclosure row with native keyboard and expanded-state semantics.
 pub fn section<R>(
     ui: &mut Ui,
@@ -68,12 +94,12 @@ pub fn section_styled<R>(
                     9.0
                 };
                 spacing.item_spacing.x = SPACE_SMALL;
+                let background = branch_fill(ui, ui_tokens, true);
                 let visuals = ui.visuals_mut();
                 visuals.collapsing_header_frame = true;
                 visuals.indent_has_left_vline = tree.guides;
                 visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, theme.border);
                 let radius = visuals.widgets.inactive.corner_radius;
-                let background = branch_fill(ui_tokens, true);
                 for state in widget_states(&mut visuals.widgets) {
                     state.bg_stroke = Stroke::NONE;
                     state.corner_radius = radius;
@@ -294,14 +320,14 @@ pub fn branch<R>(
         surface,
         &row,
         false,
-        branch_fill(tokens, style.branch_background),
+        branch_fill(ui, tokens, style.branch_background),
     );
     let openness = state.openness(ui.ctx());
-    let inset = branch_indent(style);
+    let inset = branch_indent(ui, style);
     if ui.is_rect_visible(rect) {
         let colors = ControlColors::of(ui);
         if style.arrows {
-            paint_chevron(
+            paint_disclosure(
                 ui,
                 egui::pos2(rect.left() + 11.0, rect.center().y),
                 (openness - 1.0) * std::f32::consts::FRAC_PI_2,
@@ -330,8 +356,12 @@ pub fn branch<R>(
             ui.spacing_mut().indent = inset.min((rect.width() - 88.0).max(0.0));
             ui.spacing_mut().indent_ends_with_horizontal_line = false;
             ui.visuals_mut().indent_has_left_vline = style.guides;
-            ui.visuals_mut().widgets.noninteractive.bg_stroke =
-                Stroke::new(1.0, tokens.theme.border_subtle().color);
+            ui.visuals_mut().widgets.noninteractive.bg_stroke = Stroke::new(
+                1.0,
+                TreeAppearance::of(ui)
+                    .guide_color
+                    .unwrap_or(tokens.theme.border_subtle().color),
+            );
             state.show_body_indented(&row, ui, |ui| {
                 crate::layout::bounded_width(ui, f32::INFINITY, contents).inner
             })
@@ -349,11 +379,30 @@ pub fn branch<R>(
     }
 }
 
-fn branch_indent(style: TreeStyle) -> f32 {
-    if style.arrows { 22.0 } else { SPACE_MEDIUM }
+fn branch_indent(ui: &Ui, style: TreeStyle) -> f32 {
+    TreeAppearance::of(ui)
+        .indent
+        .filter(|indent| indent.is_finite() && *indent >= 4.0)
+        .unwrap_or(if style.arrows { 22.0 } else { SPACE_MEDIUM })
 }
 
-fn branch_fill(tokens: crate::UiTokens, enabled: bool) -> egui::Color32 {
+fn paint_disclosure(ui: &Ui, center: egui::Pos2, angle: f32, ink: egui::Color32) {
+    if let Some(draw) = TreeAppearance::of(ui).disclosure {
+        draw(
+            ui,
+            egui::Rect::from_center_size(center, egui::Vec2::splat(14.0)),
+            angle,
+            ink,
+        );
+    } else {
+        paint_chevron(ui, center, angle, ink);
+    }
+}
+
+fn branch_fill(ui: &Ui, tokens: crate::UiTokens, enabled: bool) -> egui::Color32 {
+    if let Some(fill) = TreeAppearance::of(ui).branch_fill {
+        return fill;
+    }
     if enabled {
         tokens.theme.layer(crate::SurfaceLayer::Elevated)
     } else {
@@ -388,7 +437,13 @@ pub fn leaf(
     row
 }
 
-fn tree_row(ui: &mut Ui, height: f32, name: &str, current: bool, sense: Sense) -> Response {
+pub(crate) fn tree_row(
+    ui: &mut Ui,
+    height: f32,
+    name: &str,
+    current: bool,
+    sense: Sense,
+) -> Response {
     let position = tree_position(ui);
     let sense = position.map_or(sense, |position| tree_sense(ui, position, sense));
     let (_, row) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), sense);
@@ -686,7 +741,11 @@ impl<'a> TreeView<'a> {
         } else {
             Sense::click()
         };
-        if !self.draggable && self.column_headers.is_empty() && leaf_row.node.checked.is_none() {
+        if !self.draggable
+            && self.column_headers.is_empty()
+            && leaf_row.node.checked.is_none()
+            && leaf_row.node.icon.is_none()
+        {
             return label_leaf(
                 ui,
                 leaf_row.surface,
@@ -732,7 +791,7 @@ impl<'a> TreeView<'a> {
                     surface,
                     &row,
                     false,
-                    branch_fill(tokens, self.style.branch_background),
+                    branch_fill(ui, tokens, self.style.branch_background),
                 );
             } else {
                 crate::list_row(ui, surface, &row, false);
@@ -748,13 +807,16 @@ impl<'a> TreeView<'a> {
             let colors = ControlColors::of(ui);
             let mut text = row.rect.shrink2(egui::vec2(SPACE_MEDIUM, 0.0));
             if self.style.guides && inset > 0.0 {
-                let step = branch_indent(self.style);
+                let step = branch_indent(ui, self.style);
                 let mut x = row.rect.left() + step * 0.5;
                 while x < row.rect.left() + inset {
                     ui.painter_at(row.rect).vline(
                         x,
                         row.rect.y_range(),
-                        Stroke::new(1.0, colors.border),
+                        Stroke::new(
+                            1.0,
+                            TreeAppearance::of(ui).guide_color.unwrap_or(colors.border),
+                        ),
                     );
                     x += step;
                 }
@@ -763,7 +825,7 @@ impl<'a> TreeView<'a> {
             if let Some(open) = open
                 && self.style.arrows
             {
-                paint_chevron(
+                paint_disclosure(
                     ui,
                     text.left_center() + egui::vec2(5.0, 0.0),
                     if open {
@@ -830,7 +892,7 @@ impl<'a> TreeView<'a> {
             row_text(
                 ui,
                 text,
-                node.label.into(),
+                branch_label(ui, node),
                 selection_ink.unwrap_or(colors.text),
             );
         }
@@ -1357,7 +1419,9 @@ fn branch_background_toggles_the_painted_header_in_both_tree_renderers() {
                     view.show(ui, &nodes, None, "", &SearchNavigation::default());
                 }
             });
-            let fill = branch_fill(crate::UiTokens::resolve(&context), true);
+            let fill = crate::UiTokens::resolve(&context)
+                .theme
+                .layer(crate::SurfaceLayer::Elevated);
             let header = orange_testkit::ui::text_center(&output.shapes, "Branch")
                 .expect("the branch header should render");
             let painted = output.shapes.iter().any(|clipped| match &clipped.shape {

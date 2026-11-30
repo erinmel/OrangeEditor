@@ -5,6 +5,7 @@ pub use egui_material_icons::icons as material;
 pub use egui_phosphor::regular as phosphor;
 
 const PHOSPHOR_FAMILY: &str = "orange-phosphor";
+type IconPainter = fn(&egui::Ui, egui::Rect, egui::Color32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiIcon {
@@ -21,6 +22,16 @@ pub enum ControlIcon {
     Delete,
     Folder,
     OpenFolder,
+    Reveal,
+    Conceal,
+    Previous,
+    Next,
+    First,
+    Last,
+    Close,
+    Check,
+    ChevronDown,
+    ChevronUp,
 }
 
 impl ControlIcon {
@@ -41,12 +52,40 @@ impl ControlIcon {
         ctx.request_repaint();
     }
 
-    pub fn draw(self, ui: &egui::Ui, rect: egui::Rect, ink: egui::Color32) {
+    /// Installs a host painter for this semantic icon role, taking precedence
+    /// over a font or SVG override.
+    pub fn set_painter(self, ctx: &egui::Context, painter: Option<IconPainter>) {
+        let key = self.override_id().with("painter");
+        ctx.data_mut(|data| match painter {
+            Some(painter) => {
+                data.insert_temp(key, painter);
+            }
+            None => data.remove::<IconPainter>(key),
+        });
+        ctx.request_repaint();
+    }
+
+    pub(crate) fn draw_override(self, ui: &egui::Ui, rect: egui::Rect, ink: egui::Color32) -> bool {
+        if let Some(painter) =
+            ui.data(|data| data.get_temp::<IconPainter>(self.override_id().with("painter")))
+        {
+            painter(ui, rect, ink);
+            return true;
+        }
         if let Some(icon) = ui
             .ctx()
             .data(|data| data.get_temp::<UiIcon>(self.override_id()))
+            .filter(|icon| icon.available(ui))
         {
             draw_centered_icon(ui, rect, icon, ink);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn draw(self, ui: &egui::Ui, rect: egui::Rect, ink: egui::Color32) {
+        if self.draw_override(ui, rect, ink) {
             return;
         }
         let icon = match self {
@@ -71,6 +110,16 @@ impl ControlIcon {
             Self::Delete => UiIcon::Lucide(Lucide::Trash),
             Self::Folder => UiIcon::Lucide(Lucide::Folder),
             Self::OpenFolder => UiIcon::Lucide(Lucide::FolderOpen),
+            Self::Reveal => UiIcon::Lucide(Lucide::Eye),
+            Self::Conceal => UiIcon::Lucide(Lucide::EyeOff),
+            Self::Previous => UiIcon::Lucide(Lucide::ChevronLeft),
+            Self::Next => UiIcon::Lucide(Lucide::ChevronRight),
+            Self::First => UiIcon::Lucide(Lucide::ChevronsLeft),
+            Self::Last => UiIcon::Lucide(Lucide::ChevronsRight),
+            Self::Close => UiIcon::Lucide(Lucide::X),
+            Self::Check => UiIcon::Lucide(Lucide::Check),
+            Self::ChevronDown => UiIcon::Lucide(Lucide::ChevronDown),
+            Self::ChevronUp => UiIcon::Lucide(Lucide::ChevronUp),
         };
         draw_centered_icon(ui, rect, icon, ink);
     }
@@ -83,10 +132,10 @@ impl ControlIcon {
 pub const FAMILY: &str = egui_material_icons::FONT_FAMILY_OUTLINED;
 pub const SIZE: f32 = 16.0;
 pub const WIDTH: f32 = 32.0;
-pub const SEARCH: char = '\u{e8b6}';
+pub const SEARCH: char = '\u{ef7a}';
 pub const CLOSE: char = '\u{e5cd}';
 pub const CHECK: char = '\u{f0be}';
-pub const EDIT: char = '\u{e3c9}';
+pub const EDIT: char = '\u{f097}';
 pub const DELETE: char = '\u{e92e}';
 pub const KEYBOARD: char = '\u{e312}';
 pub const CHECKED: char = '\u{e9de}';
@@ -177,6 +226,20 @@ pub fn draw_centered_icon(ui: &egui::Ui, rect: egui::Rect, icon: UiIcon, color: 
 }
 
 impl UiIcon {
+    fn available(self, ui: &egui::Ui) -> bool {
+        match self {
+            Self::Lucide(_) => true,
+            Self::Material(glyph) => {
+                ui.fonts_mut(|fonts| fonts.has_glyph(&egui::FontId::new(SIZE, family()), glyph))
+            }
+            Self::Phosphor(text) => {
+                let font = egui::FontId::new(SIZE, egui::FontFamily::Name(PHOSPHOR_FAMILY.into()));
+                !text.is_empty()
+                    && ui.fonts_mut(|fonts| text.chars().all(|glyph| fonts.has_glyph(&font, glyph)))
+            }
+        }
+    }
+
     pub fn atom(self) -> egui::Atom<'static> {
         slot(move |ui, rect, color| draw_centered_icon(ui, rect, self, color))
     }
@@ -229,6 +292,8 @@ fn control_icon_overrides_are_context_local_and_can_be_reset() {
     assert_eq!(render(&first), (Some(EDIT), false));
     assert_eq!(render(&second), (None, true));
     ControlIcon::Search.set_override(&first, None);
+    assert_eq!(render(&first), (None, true));
+    ControlIcon::Search.set_override(&first, Some(UiIcon::Material('\u{10ffff}')));
     assert_eq!(render(&first), (None, true));
 }
 

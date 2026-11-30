@@ -173,22 +173,59 @@ pub fn chart(
     representation: ChartRepresentation,
     values: &[f32],
 ) -> Response {
+    chart_styled(
+        ui,
+        surface,
+        rect,
+        orientation,
+        representation,
+        values,
+        ChartStyle::default(),
+    )
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChartStyle {
+    pub data: Option<Color32>,
+    pub background: Option<Color32>,
+    pub border: Option<Color32>,
+}
+
+pub fn chart_styled(
+    ui: &mut Ui,
+    surface: Surface,
+    rect: Rect,
+    orientation: ChartOrientation,
+    representation: ChartRepresentation,
+    values: &[f32],
+    style: ChartStyle,
+) -> Response {
     let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
         let theme = ControlColors::of(ui);
-        let painter = ui.painter();
+        let painter = ui.painter_at(rect);
+        let color = style.data.unwrap_or(theme.primary);
+        let normalize = |value: f32| {
+            if value.is_nan() {
+                0.0
+            } else {
+                value.clamp(0.0, 1.0)
+            }
+        };
         painter.rect(
             rect,
             3,
-            theme.background(surface).lerp_to_gamma(theme.text, 0.08),
-            Stroke::new(1.0, theme.border),
+            style
+                .background
+                .unwrap_or_else(|| theme.background(surface).lerp_to_gamma(theme.text, 0.08)),
+            Stroke::new(1.0, style.border.unwrap_or(theme.border)),
             egui::StrokeKind::Inside,
         );
         let points: Vec<_> = values
             .iter()
             .enumerate()
             .map(|(index, value)| {
-                let fraction = value.clamp(0.0, 1.0);
+                let fraction = normalize(*value);
                 match orientation {
                     ChartOrientation::Horizontal => egui::pos2(
                         egui::lerp(rect.x_range(), (index as f32 + 0.5) / values.len() as f32),
@@ -204,7 +241,7 @@ pub fn chart(
         match representation {
             ChartRepresentation::Bars => {
                 for (index, value) in values.iter().enumerate() {
-                    let fraction = value.clamp(0.0, 1.0);
+                    let fraction = normalize(*value);
                     let bar = match orientation {
                         ChartOrientation::Horizontal => Rect::from_min_max(
                             egui::pos2(
@@ -233,27 +270,26 @@ pub fn chart(
                             ),
                         ),
                     };
-                    painter.rect_filled(bar, 1, theme.primary.gamma_multiply(0.85));
+                    painter.rect_filled(bar, 1, color.gamma_multiply(0.85));
                 }
             }
             ChartRepresentation::Line => {
-                painter.add(egui::Shape::line(points, Stroke::new(1.5, theme.primary)));
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
             }
             ChartRepresentation::Area => {
-                if let Some(first) = points.first() {
-                    let mut area = points.clone();
-                    area.push(egui::pos2(
-                        points.last().copied().unwrap_or(*first).x,
-                        rect.bottom(),
-                    ));
-                    area.push(egui::pos2(first.x, rect.bottom()));
+                let baseline = |point: egui::Pos2| match orientation {
+                    ChartOrientation::Horizontal => egui::pos2(point.x, rect.bottom()),
+                    ChartOrientation::Vertical => egui::pos2(rect.left(), point.y),
+                };
+                for pair in points.windows(2) {
+                    let (first, next) = (pair[0], pair[1]);
                     painter.add(egui::Shape::convex_polygon(
-                        area,
-                        theme.primary.gamma_multiply(0.35),
+                        vec![first, next, baseline(next), baseline(first)],
+                        color.gamma_multiply(0.35),
                         Stroke::NONE,
                     ));
                 }
-                painter.add(egui::Shape::line(points, Stroke::new(1.5, theme.primary)));
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
             }
         }
     }

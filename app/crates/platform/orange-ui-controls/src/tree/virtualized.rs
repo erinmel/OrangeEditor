@@ -186,7 +186,7 @@ impl TreeView<'_> {
                             clippy::cast_precision_loss,
                             reason = "depth only affects visual indentation"
                         )]
-                        let inset = (row.depth as f32 * branch_indent(self.style))
+                        let inset = (row.depth as f32 * branch_indent(ui, self.style))
                             .min(ui.available_width() * 0.6);
                         self.draw_node(ui, &row_data, sense, row.open, inset, columns)
                     })

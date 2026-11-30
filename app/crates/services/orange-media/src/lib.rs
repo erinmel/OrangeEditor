@@ -122,6 +122,14 @@ impl Default for CameraOptions {
     }
 }
 
+impl CameraOptions {
+    /// Use the highest native camera resolution, without resizing frames.
+    pub const NATIVE: Self = Self {
+        max_width: usize::MAX,
+        max_height: usize::MAX,
+    };
+}
+
 /// Shared between a camera and its capture thread.
 #[derive(Default)]
 pub(crate) struct Feed {
@@ -348,5 +356,60 @@ pub fn decode(path: &Path, options: DecodeOptions) -> Result<VideoClip, MediaErr
     {
         let _ = (path, options);
         Err(MediaError::Unsupported)
+    }
+}
+
+/// On-demand preview of a local video, preserving frame dimensions and timestamps.
+/// The worker retains only the neighbouring samples and the latest output frame.
+#[derive(Debug)]
+pub struct VideoPreview {
+    duration: f32,
+    pub audio: Vec<f32>,
+    pub audio_rate: u32,
+    request: Arc<Mutex<f32>>,
+    wake: std::sync::mpsc::SyncSender<()>,
+    latest: Arc<Mutex<Option<Result<Frame, MediaError>>>>,
+}
+
+impl VideoPreview {
+    pub fn duration(&self) -> f32 {
+        self.duration
+    }
+
+    /// Opens the video and reads the audio for the requested preview duration.
+    pub fn open(
+        path: &Path,
+        max_seconds: f32,
+        audio_rate: u32,
+        on_frame: impl Fn() + Send + 'static,
+    ) -> Result<Self, MediaError> {
+        #[cfg(windows)]
+        {
+            media_foundation::preview(path, max_seconds, audio_rate, on_frame)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (path, max_seconds, audio_rate, on_frame);
+            Err(MediaError::Unsupported)
+        }
+    }
+
+    /// Requests the frame visible at this time. New requests supersede queued ones.
+    pub fn request(&self, seconds: f32) {
+        if let Ok(mut request) = self.request.lock() {
+            let seconds = if seconds.is_finite() {
+                seconds.clamp(0.0, self.duration)
+            } else {
+                0.0
+            };
+            if *request != seconds {
+                *request = seconds;
+                let _ = self.wake.try_send(());
+            }
+        }
+    }
+
+    pub fn take_frame(&self) -> Option<Result<Frame, MediaError>> {
+        self.latest.lock().ok()?.take()
     }
 }

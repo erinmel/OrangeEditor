@@ -1,10 +1,11 @@
 use std::{f32::consts::TAU, time::Duration};
 
-use egui::{Rect, Sense, StrokeKind, Ui, vec2};
+use egui::{Color32, Rect, Sense, StrokeKind, Ui, vec2};
 use orange_ui_controls::{
     Divider, MeterOrientation, Surface, UiTokens,
     audio_meter::{
-        ChannelReading, MeterStyle, PeakBallistics, RmsMeter, amplitude_dbfs, stereo_meter,
+        ChannelReading, MeterStyle, MeterZone, PeakBallistics, RMS_FLOOR_DBFS, RmsFill, RmsMeter,
+        RmsStyle, amplitude_dbfs, stereo_meter,
     },
     continuous_slider,
     eq_plot::{EqPlot, EqView},
@@ -66,6 +67,12 @@ pub(super) struct Preview {
     view: EqView,
     playing: bool,
     gain: f32,
+    rms_fill: RmsFill,
+    rms_target: f32,
+    rms_custom: bool,
+    rms_color_count: usize,
+    rms_colors: [Color32; 3],
+    rms_stops: [f32; 2],
     ballistics: [PeakBallistics; 2],
     brass: Brass,
     last_frame: Option<f64>,
@@ -82,6 +89,16 @@ impl Default for Preview {
             view: EqView::Overlay,
             playing: true,
             gain: 0.0,
+            rms_fill: RmsFill::Segmented,
+            rms_target: -35.0,
+            rms_custom: false,
+            rms_color_count: 3,
+            rms_colors: [
+                Color32::from_rgb(69, 163, 206),
+                Color32::from_rgb(243, 199, 115),
+                Color32::from_rgb(238, 105, 102),
+            ],
+            rms_stops: [-20.0, -9.0],
             ballistics: Default::default(),
             brass: Brass::default(),
             last_frame: None,
@@ -234,6 +251,7 @@ impl Preview {
                 }
             }
         });
+        ui.strong("Horizontal peak meter");
         let horizontal = stereo_meter(
             ui,
             tokens,
@@ -243,41 +261,75 @@ impl Preview {
             names,
             reset,
         );
+        let style = ui.strong("RMS fill");
+        pill_segmented(
+            ui,
+            tokens,
+            &style,
+            &mut self.rms_fill,
+            &[
+                (RmsFill::Continuous, "Continuous"),
+                (RmsFill::Segmented, "Segmented"),
+                (RmsFill::Gradient, "Gradient"),
+            ],
+        );
+        let zones = self.rms_zones(ui, tokens);
         let vertical = ui
             .horizontal_wrapped(|ui| {
-                for style in [MeterStyle::Continuous, MeterStyle::Segmented] {
-                    stereo_meter(
+                for (label, style) in [
+                    ("Continuous peak", MeterStyle::Continuous),
+                    ("Segmented peak", MeterStyle::Segmented),
+                ] {
+                    ui.vertical(|ui| {
+                        ui.weak(label);
+                        stereo_meter(
+                            ui,
+                            tokens,
+                            MeterOrientation::Vertical,
+                            style,
+                            &mut levels,
+                            names,
+                            reset,
+                        );
+                    });
+                }
+                ui.vertical(|ui| {
+                    ui.weak("RMS threshold");
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(84.0, 184.0), Sense::hover());
+                    let lane = Rect::from_min_size(rect.min + vec2(12.0, 13.0), vec2(40.0, 158.0));
+                    let mut meter = RmsMeter {
+                        lane,
+                        zoom: 1.0,
+                        reading: None,
+                        target: None,
+                    };
+                    meter.edit_target(
                         ui,
-                        tokens,
-                        MeterOrientation::Vertical,
-                        style,
-                        &mut levels,
-                        names,
-                        reset,
+                        response.id,
+                        &mut self.rms_target,
+                        "RMS threshold in dBFS",
                     );
-                }
-                let (rect, response) = ui.allocate_exact_size(vec2(84.0, 184.0), Sense::hover());
-                let lane = Rect::from_min_size(rect.min + vec2(12.0, 13.0), vec2(40.0, 158.0));
-                RmsMeter {
-                    lane,
-                    zoom: 1.0,
-                    reading: None,
-                    target: Some((-35.0, tokens.theme.accent_primary())),
-                }
-                .show_channels(
-                    ui,
-                    ui.painter(),
-                    response.id,
-                    tokens,
-                    &[(
-                        "RMS",
-                        ChannelReading {
-                            rms: levels[0].rms,
-                            peak: levels[0].peak,
-                            clipped: levels[0].clipped,
+                    meter.target = Some((self.rms_target, tokens.theme.accent_primary()));
+                    meter.show_styled(
+                        ui,
+                        ui.painter(),
+                        response.id,
+                        tokens,
+                        &[(
+                            "RMS",
+                            ChannelReading {
+                                rms: levels[0].rms,
+                                peak: levels[0].peak,
+                                clipped: levels[0].clipped,
+                            },
+                        )],
+                        RmsStyle {
+                            fill: self.rms_fill,
+                            zones: &zones,
                         },
-                    )],
-                );
+                    );
+                });
             })
             .response;
         for (meter, level) in self.ballistics.iter_mut().zip(levels) {
@@ -292,6 +344,48 @@ impl Preview {
             || ui.is_rect_visible(horizontal.rect)
             || ui.is_rect_visible(vertical.rect);
         self.update(ui, visible, fft_visible, wave_visible, trigger);
+    }
+
+    fn rms_zones(&mut self, ui: &mut Ui, tokens: UiTokens) -> Vec<MeterZone> {
+        super::check(ui, &mut self.rms_custom, "Customize RMS colors");
+        if !self.rms_custom {
+            return Vec::new();
+        }
+        let label = ui.weak("Color zones");
+        pill_segmented(
+            ui,
+            tokens,
+            &label,
+            &mut self.rms_color_count,
+            &[(1, "One"), (2, "Two"), (3, "Three")],
+        );
+        let [middle, high] = &mut self.rms_stops;
+        let middle_range = (RMS_FLOOR_DBFS + 1.0)..=(*high - 1.0);
+        let high_range = (*middle + 1.0)..=0.0;
+        for (color, start, bounds, name) in [
+            (0, None, RMS_FLOOR_DBFS..=0.0, "Base color"),
+            (1, Some(middle), middle_range, "Second color starts at"),
+            (2, Some(high), high_range, "Third color starts at"),
+        ]
+        .into_iter()
+        .take(self.rms_color_count)
+        {
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(name);
+                ui.color_edit_button_srgba(&mut self.rms_colors[color])
+                    .labelled_by(label.id);
+                if let Some(start) = start {
+                    ui.add(egui::DragValue::new(start).range(bounds).suffix(" dBFS"))
+                        .labelled_by(label.id);
+                }
+            });
+        }
+        [RMS_FLOOR_DBFS, self.rms_stops[0], self.rms_stops[1]]
+            .into_iter()
+            .zip(self.rms_colors)
+            .take(self.rms_color_count)
+            .map(|(from_db, color)| MeterZone { from_db, color })
+            .collect()
     }
 
     fn update(

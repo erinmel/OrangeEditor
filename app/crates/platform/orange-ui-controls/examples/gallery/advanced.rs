@@ -157,6 +157,35 @@ const TRACKS: [(&str, u16); 5] = [
     ("Piano", 72),
 ];
 
+#[test]
+fn pagination_reserves_four_left_aligned_track_rows() {
+    let ctx = egui::Context::default();
+    let mut gallery = Catalog::default();
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_max_width(340.0);
+        ui.set_max_height(80.0);
+        gallery.show_card(ui, UiTokens::resolve(&ctx), Demo::Navigation);
+    });
+    let rows: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return None;
+            };
+            let at = text.pos + text.galley.mesh_bounds.center().to_vec2();
+            (text.galley.text().starts_with("0000") && shape.clip_rect.contains(at))
+                .then_some(text.pos)
+        })
+        .collect();
+    output.drop_without_applying_deltas();
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows.windows(2)
+            .all(|pair| (pair[0].x - pair[1].x).abs() < 0.5 && pair[0].y < pair[1].y)
+    );
+}
+
 struct TrackOrder {
     sort: TableSort,
     rows: [usize; TRACKS.len()],
@@ -330,7 +359,7 @@ fn column_filter_uses_the_available_width_and_applies_only_confirmed_values() {
         .iter()
         .find_map(|shape| match &shape.shape {
             egui::Shape::Rect(rect)
-                if (13.0..=18.0).contains(&rect.rect.width())
+                if (4.0..=7.0).contains(&rect.rect.width())
                     && (rect.rect.height() - viewport.height()).abs() < 1.0
                     && rect.rect.left() > viewport.left() + viewport.width() * 0.75
                     && rect.rect.intersects(viewport) =>
@@ -339,7 +368,7 @@ fn column_filter_uses_the_available_width_and_applies_only_confirmed_values() {
             }
             _ => None,
         })
-        .expect("wide scroll rail at the right of the value list");
+        .expect("slim scroll rail at the right of the value list");
     assert!(!applied);
     assert!(text_center(&shapes, "Text filters").is_some());
     let grab = rail.center();
@@ -467,6 +496,8 @@ pub(super) struct Catalog {
     inline_month: CalendarDate,
     calendar_agenda: bool,
     range_months: CalendarMonthPair,
+    range_endpoint: Option<navigation::RangeEndpoint>,
+    range_crossed: bool,
     range: CalendarRange,
     applied_range: CalendarRange,
     interval: RepeatInterval,
@@ -531,6 +562,8 @@ impl Default for Catalog {
             inline_month: local_day(),
             calendar_agenda: false,
             range_months: CalendarMonthPair::consecutive(local_day()),
+            range_endpoint: None,
+            range_crossed: false,
             range: CalendarRange::default(),
             applied_range: CalendarRange::default(),
             interval: RepeatInterval {
@@ -574,35 +607,7 @@ impl Catalog {
 
     pub(super) fn selections(&mut self, ui: &mut Ui, tokens: UiTokens) {
         ui.heading("Selection controls");
-        for (label, size) in [
-            ("Sm", orange_ui_controls::ControlSize::Compact),
-            ("Md", orange_ui_controls::ControlSize::Standard),
-            ("Lg", orange_ui_controls::ControlSize::Comfortable),
-        ] {
-            ui.scope(|ui| {
-                size.apply(ui.spacing_mut());
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(label);
-                    for (name, tone) in [
-                        ("Primary", orange_ui_controls::ButtonTone::Primary),
-                        ("Info", orange_ui_controls::ButtonTone::Info),
-                        ("Success", orange_ui_controls::ButtonTone::Success),
-                        ("Warning", orange_ui_controls::ButtonTone::Warning),
-                        ("Danger", orange_ui_controls::ButtonTone::Danger),
-                    ] {
-                        orange_ui_controls::button_with(
-                            ui,
-                            Surface::Card,
-                            orange_ui_controls::ButtonSpec::new(
-                                orange_ui_controls::ButtonStyle::Tonal,
-                                tone,
-                            ),
-                            Button::new(name),
-                        );
-                    }
-                });
-            });
-        }
+        ui.strong("Radio groups");
         for (index, (title, style, rows)) in [
             (
                 "Inline radio",
@@ -662,6 +667,11 @@ impl Catalog {
                 Some("Ctrl+M"),
             ),
         ] {
+            ui.weak(if style == OptionStyle::Chip {
+                "Checkable chip"
+            } else {
+                "Checkable card with shortcut"
+            });
             if (OptionRow {
                 title,
                 description,
@@ -751,7 +761,7 @@ impl Catalog {
                         self.tabs(ui, tokens);
                     }
                     Demo::Navigation => {
-                        ui.heading("Pagination and steps");
+                        ui.heading("Paginated tracks");
                         const ITEM_COUNT: usize = 20_000;
                         let first_item = self.page.saturating_mul(self.page_size);
                         let before = self.page_size;
@@ -788,15 +798,17 @@ impl Catalog {
                         );
                         let start = self.page * self.page_size;
                         let end = (start + self.page_size).min(ITEM_COUNT);
-                        ui.weak(format!(
-                            "Showing {}–{} of {ITEM_COUNT} tracks",
-                            start + 1,
-                            end
-                        ));
+                        ui.weak(format!("Tracks {}–{} of {ITEM_COUNT}", start + 1, end));
                         let row = tokens.density.row_height();
+                        let viewport_height = 4.0 * row + 3.0 * ui.spacing().item_spacing.y;
                         let mut list = egui::ScrollArea::vertical()
                             .id_salt("paginated-tracks")
-                            .max_height(4.0 * row);
+                            .auto_shrink([false; 2])
+                            .min_scrolled_height(viewport_height)
+                            .max_height(viewport_height)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            );
                         if start != first_item || before != self.page_size {
                             list = list.vertical_scroll_offset(0.0);
                         }
@@ -804,13 +816,23 @@ impl Catalog {
                             for index in rows {
                                 let number = start + index;
                                 let (track, _) = TRACKS[number % TRACKS.len()];
-                                ui.add_sized(
-                                    [ui.available_width(), row],
-                                    egui::Label::new(format!("{:05}   {track}", number + 1))
-                                        .truncate(),
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), row),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(format!(
+                                                "{:05}   {track}",
+                                                number + 1
+                                            ))
+                                            .truncate(),
+                                        )
+                                    },
                                 );
                             }
                         });
+                        Divider::Section.show(ui, tokens);
+                        ui.heading("Workflow steps");
                         navigation::stepper(
                             ui,
                             tokens,
@@ -1781,7 +1803,7 @@ impl Catalog {
 
         ui.separator();
         ui.strong("Month and year only");
-        month_header(ui, &mut self.month_only, |_| {});
+        month_header(ui, &mut self.month_only);
         ui.separator();
         let view = ui.strong("Session calendar");
         orange_ui_controls::pill_segmented(
@@ -1791,14 +1813,7 @@ impl Catalog {
             &mut self.calendar_agenda,
             &[(false, "Month"), (true, "Agenda")],
         );
-        let mut jump = false;
-        month_header(ui, &mut self.inline_month, |ui| {
-            jump = super::action(ui, "Today").clicked();
-        });
-        if jump {
-            self.inline_date = today;
-            self.inline_month = today;
-        }
+        month_header(ui, &mut self.inline_month);
         if self.calendar_agenda {
             let (year, month, _) = self.inline_month.parts();
             for (day, event) in events {
@@ -1830,6 +1845,9 @@ impl Catalog {
         ) {
             self.inline_date = date;
         }
+        if super::action(ui, "Go to today").clicked() {
+            self.inline_month = today;
+        }
         ui.separator();
         ui.strong("Date range");
         let draw_months = |ui: &mut Ui, gallery: &mut Self| {
@@ -1837,7 +1855,7 @@ impl Catalog {
             let mut choose = |ui: &mut Ui, index: usize| {
                 let mut month = gallery.range_months.months()[index];
                 ui.push_id(("range-month-header", index), |ui| {
-                    month_header(ui, &mut month, |_| {});
+                    month_header(ui, &mut month);
                 });
                 if month != gallery.range_months.months()[index] {
                     if index == 0 {
@@ -1855,7 +1873,17 @@ impl Catalog {
                     selected,
                     month_style(2),
                 ) {
-                    gallery.range.select(date);
+                    if let Some(endpoint) = gallery.range_endpoint.or_else(|| {
+                        (gallery.range.start.is_none() && gallery.range.end.is_some())
+                            .then_some(navigation::RangeEndpoint::Start)
+                    }) {
+                        gallery.range_crossed = !gallery.range.set_endpoint(endpoint, date);
+                        if !gallery.range_crossed {
+                            gallery.range_endpoint = None;
+                        }
+                    } else {
+                        gallery.range.select(date);
+                    }
                 }
             };
             let gap = ui.spacing().item_spacing.x.max(8.0);
@@ -1886,13 +1914,33 @@ impl Catalog {
             .inner_margin(8.0)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for (label, value) in [("Start", self.range.start), ("End", self.range.end)] {
+                    use navigation::RangeEndpoint::{End, Start};
+                    for (endpoint, label, value) in [
+                        (Start, "Start", self.range.start),
+                        (End, "End", self.range.end),
+                    ] {
                         let value =
                             value.map_or_else(|| "Choose date".to_owned(), |date| date.to_string());
-                        ui.label(format!("{label}  {value}"));
+                        if button(
+                            ui,
+                            Surface::Card,
+                            Action::Toggle(self.range_endpoint == Some(endpoint)),
+                            true,
+                            Button::new(format!("{label}  {value}")),
+                        )
+                        .clicked()
+                        {
+                            self.range_endpoint =
+                                (self.range_endpoint != Some(endpoint)).then_some(endpoint);
+                            self.range_crossed = false;
+                        }
                     }
-                    if self.range.start.is_some() && super::action(ui, "Clear dates").clicked() {
+                    if (self.range.start.is_some() || self.range.end.is_some())
+                        && super::action(ui, "Clear dates").clicked()
+                    {
                         self.range = CalendarRange::default();
+                        self.range_endpoint = None;
+                        self.range_crossed = false;
                     }
                 });
                 ui.separator();
@@ -1901,20 +1949,30 @@ impl Catalog {
                     if super::check(ui, &mut linked, "Keep months together").changed() {
                         self.range_months.set_linked(linked);
                     }
-                    if super::action(ui, "Today").clicked() {
-                        self.range_months.set_left(today);
-                    }
                     for (label, month) in
                         [("This month", today), ("Next month", today.shift_month(1))]
                     {
                         if super::action(ui, label).clicked() {
                             self.range = CalendarRange::month(month);
                             self.range_months.set_left(month);
+                            self.range_endpoint = None;
+                            self.range_crossed = false;
                         }
                     }
                 });
                 draw_months(ui, self);
-                if self.range.start.is_some() && self.range.end.is_none() {
+                if super::action(ui, "Go to today").clicked() {
+                    self.range_months.set_left(today);
+                }
+                if self.range_crossed {
+                    ui.weak("Start must be on or before End.");
+                } else if self.range_endpoint == Some(navigation::RangeEndpoint::Start)
+                    || (self.range.start.is_none() && self.range.end.is_some())
+                {
+                    ui.weak("Choose a start date");
+                } else if self.range_endpoint == Some(navigation::RangeEndpoint::End)
+                    || (self.range.start.is_some() && self.range.end.is_none())
+                {
                     ui.weak("Choose an end date");
                 }
                 let (cancel, apply) = orange_ui_controls::confirm_cancel(
@@ -1923,14 +1981,19 @@ impl Catalog {
                     "Apply dates",
                     "Cancel",
                     orange_ui_controls::ButtonTone::Primary,
-                    (self.range.end.is_some() || self.range.start.is_none())
+                    !self.range_crossed
+                        && (self.range.end.is_some() == self.range.start.is_some())
                         && self.range != self.applied_range,
                 );
                 if cancel.clicked() {
                     self.range = self.applied_range;
+                    self.range_endpoint = None;
+                    self.range_crossed = false;
                 }
                 if apply.clicked() {
                     self.applied_range = self.range;
+                    self.range_endpoint = None;
+                    self.range_crossed = false;
                 }
                 if let (Some(start), Some(end)) = (self.applied_range.start, self.applied_range.end)
                 {
@@ -2372,7 +2435,7 @@ fn filter_values(
             };
             ScrollView {
                 layout: Layout::ReservedGutter,
-                thumb: ThumbShape::WidePill,
+                thumb: ThumbShape::ThinLine,
                 rail: RailStyle::RecessedTrack,
             }
             .show_with_middle_pan(ui, tokens, scroll, false, |ui| {
@@ -2511,7 +2574,7 @@ fn local_day() -> CalendarDate {
     )
 }
 
-fn month_header(ui: &mut Ui, date: &mut CalendarDate, actions: impl FnOnce(&mut Ui)) {
+fn month_header(ui: &mut Ui, date: &mut CalendarDate) {
     ui.horizontal(|ui| {
         let (year, month, day) = date.parts();
         let width = ui.available_width().min(280.0);
@@ -2593,7 +2656,6 @@ fn month_header(ui: &mut Ui, date: &mut CalendarDate, actions: impl FnOnce(&mut 
             *date = date.shift_month(1);
         }
     });
-    actions(ui);
 }
 
 fn paint_media_preview(ui: &mut Ui, tokens: UiTokens) {

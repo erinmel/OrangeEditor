@@ -112,7 +112,7 @@ pub(crate) fn show_toggled<R>(
     if let Some(width) = width {
         popup = popup.width(width);
     }
-    show_popup(ui, anchor, popup, toggled, contents)
+    show_popup(ui, anchor, popup, toggled, false, contents)
 }
 
 /// Right click, the Menu key and Shift+F10 open the owned context menu.
@@ -180,7 +180,7 @@ fn show_context_menu<R>(
     if let Some(width) = width {
         popup = popup.width(width);
     }
-    show_popup(ui, anchor, popup, pointer || keyboard, contents)
+    show_popup(ui, anchor, popup, pointer || keyboard, true, contents)
 }
 
 fn show_popup<R>(
@@ -188,6 +188,7 @@ fn show_popup<R>(
     anchor: &Response,
     popup: Popup<'_>,
     toggled: bool,
+    context_menu: bool,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<InnerResponse<R>> {
     let id = popup.get_id();
@@ -219,6 +220,16 @@ fn show_popup<R>(
     let click_layer = click.and_then(|point| ctx.layer_id_at(point));
     let native_open = Popup::is_any_open(ctx);
     let native_click = click_layer.is_some_and(|layer| Popup::is_id_open(ctx, layer.id));
+    let wheel = context_menu
+        .then(|| {
+            ctx.input(|input| {
+                input.raw.events.iter().any(|event| {
+                matches!(event, egui::Event::MouseWheel { delta, .. } if *delta != egui::Vec2::ZERO)
+            }).then(|| input.pointer.hover_pos()).flatten()
+            })
+        })
+        .flatten();
+    let wheel_layer = wheel.and_then(|point| ctx.layer_id_at(point));
     let escape_pressed = ctx.input(|input| input.key_pressed(Key::Escape));
     let interactive = ctx.memory(|memory| memory.allows_interaction(scope));
     let (open, escape, native_descendant) = ctx.data_mut(|data| {
@@ -266,6 +277,18 @@ fn show_popup<R>(
         }
         let native_descendant =
             native_open && stack[index..].iter().any(|entry| entry.native_child);
+        if context_menu
+            && (!anchor.interact_rect.is_positive()
+                || wheel.is_some_and(|point| {
+                    !native_descendant
+                        && !stack[index..]
+                            .iter()
+                            .any(|entry| entry.layer == wheel_layer && entry.rect.contains(point))
+                }))
+        {
+            stack.truncate(index);
+            return (false, false, false);
+        }
         if let Some(click) = click
             && !(native_click && native_descendant)
             && !stack[index..]
@@ -438,6 +461,52 @@ fn child_escape_and_leaf_actions_preserve_the_parent() {
     click_text(&mut frame, "Close entire menu");
     assert!(!is_open(&ctx, root));
     assert!(!is_open(&ctx, child));
+}
+
+#[cfg(test)]
+#[test]
+fn wheel_inside_a_context_menu_scrolls_it_and_wheel_outside_closes_it() {
+    use orange_testkit::ui::{click, text_center};
+    let ctx = Context::default();
+    let popup = Id::unique("wheel-context-menu");
+    let frame = |events| {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let anchor = ui.button("Open context menu");
+                context_menu(ui, &anchor, popup, |ui| {
+                    ui.label("Context command");
+                });
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    let anchor = text_center(&frame(vec![]), "Open context menu").unwrap();
+    click(anchor, egui::PointerButton::Secondary, |events| {
+        frame(events);
+    });
+    let inside = text_center(&frame(vec![]), "Context command").unwrap();
+    let scroll = |at| {
+        vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -32.0),
+                modifiers: Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ]
+    };
+    frame(scroll(inside));
+    assert!(is_open(&ctx, popup));
+    frame(scroll(inside + egui::vec2(160.0, 110.0)));
+    assert!(!is_open(&ctx, popup));
 }
 
 #[cfg(test)]

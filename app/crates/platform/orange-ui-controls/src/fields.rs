@@ -12,6 +12,33 @@ pub enum Validation<'a> {
     Error(&'a str),
 }
 
+/// A caller-owned validation rule. Messages are localized by the host.
+#[derive(Clone, Copy, Debug)]
+pub struct TextRule<'a> {
+    pub accepts: fn(&str) -> bool,
+    pub failure: Validation<'a>,
+}
+
+/// Returns the first failing error, then warning, then informational rule.
+pub fn validate_text<'a>(value: &str, rules: &[TextRule<'a>]) -> Validation<'a> {
+    let mut result = Validation::Default;
+    for rule in rules {
+        let priority = |validation| match validation {
+            Validation::Default => 0,
+            Validation::Info(_) => 1,
+            Validation::Warning(_) => 2,
+            Validation::Error(_) => 3,
+        };
+        if priority(rule.failure) > priority(result) && !(rule.accepts)(value) {
+            result = rule.failure;
+            if matches!(result, Validation::Error(_)) {
+                break;
+            }
+        }
+    }
+    result
+}
+
 /// Masks a field's text, with a reveal toggle when `revealed` is given.
 #[derive(Debug)]
 pub struct Secret<'a> {
@@ -52,8 +79,9 @@ impl TextField<'_> {
         self.show_with_validation(ui, id, value, |_, _| validation)
     }
 
+    /// Validates the edited value in the same frame, including clear actions.
     #[allow(clippy::too_many_lines)]
-    fn show_with_validation<'a>(
+    pub fn show_with_validation<'a>(
         self,
         ui: &mut Ui,
         id: Id,
@@ -159,10 +187,16 @@ impl TextField<'_> {
                 }
                 if let (Some(shown), Some((reveal, hide))) = (revealed, secret_labels) {
                     let name = if *shown { hide } else { reveal };
-                    let toggle = crate::icon_button(ui, icon_width, None, None, |ui, rect, ink| {
-                        paint_eye(ui, rect, ink, *shown);
-                    })
-                    .on_hover_text(name);
+                    let toggle = ui
+                        .scope(|ui| {
+                            let inset = (height * 0.15).min(icon_width * 0.25);
+                            ui.spacing_mut().interact_size.y = height - 2.0 * inset;
+                            crate::icon_button(ui, icon_width, None, None, |ui, rect, ink| {
+                                paint_eye(ui, rect.shrink(inset * 0.4), ink, *shown);
+                            })
+                            .on_hover_text(name)
+                        })
+                        .inner;
                     toggle.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::CheckBox, true, *shown, name)
                     });
@@ -380,16 +414,15 @@ where
 /// An eye, struck through while the text is hidden.
 fn paint_eye(ui: &Ui, rect: egui::Rect, ink: egui::Color32, open: bool) {
     #[cfg(feature = "icons")]
-    crate::icons::draw_centered_icon(
-        ui,
-        rect,
-        crate::icons::UiIcon::Lucide(if open {
-            crate::icons::Lucide::Eye
+    {
+        use crate::icons::ControlIcon;
+        let icon = if open {
+            ControlIcon::Reveal
         } else {
-            crate::icons::Lucide::EyeOff
-        }),
-        ink,
-    );
+            ControlIcon::Conceal
+        };
+        icon.draw(ui, rect, ink);
+    }
     #[cfg(not(feature = "icons"))]
     {
         let painter = ui.painter();
@@ -548,6 +581,34 @@ pub fn positioned_dropdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_error_takes_priority_over_earlier_warnings() {
+        let rules = [
+            TextRule {
+                accepts: |text| text.len() < 10,
+                failure: Validation::Warning("Long name"),
+            },
+            TextRule {
+                accepts: |text| !text.contains(' '),
+                failure: Validation::Error("Contains space"),
+            },
+            TextRule {
+                accepts: |text| !text.is_empty(),
+                failure: Validation::Error("Required"),
+            },
+        ];
+        assert_eq!(
+            validate_text("My long name", &rules),
+            Validation::Error("Contains space")
+        );
+        assert_eq!(
+            validate_text("toolongname", &rules),
+            Validation::Warning("Long name")
+        );
+        assert_eq!(validate_text("name", &rules), Validation::Default);
+        assert_eq!(validate_text("", &rules), Validation::Error("Required"));
+    }
 
     #[test]
     fn decorated_fields_keep_their_icons_on_the_text_centerline() {

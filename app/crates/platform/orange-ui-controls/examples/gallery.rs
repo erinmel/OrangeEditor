@@ -657,6 +657,7 @@ impl Gallery {
                 (TreePreview::Tree, "Tree"),
                 (TreePreview::Alphabetical, "A–Z"),
                 (TreePreview::Search, "Search"),
+                (TreePreview::Variant(Variant::Settings), "Settings"),
                 (TreePreview::Variant(Variant::Checkable), "Checkable"),
                 (TreePreview::Variant(Variant::Columns), "Columns"),
                 (TreePreview::Variant(Variant::Large), "Large tree"),
@@ -951,6 +952,28 @@ impl Gallery {
                 Layout, RailStyle, ScrollView, ScrollViewOptions, ThumbShape, Visibility,
             };
             ui.heading("Scrollbars");
+            ui.strong("Stepped rail");
+            use orange_ui_controls::scroll_view::{Orientation, ScrollButtons, Scrollbar};
+            Scrollbar {
+                orientation: Orientation::Horizontal,
+                thumb: ThumbShape::GripPattern,
+                rail: RailStyle::TickMarks,
+                buttons: Some(ScrollButtons {
+                    previous: "Scroll left",
+                    next: "Scroll right",
+                    fraction: 0.12,
+                }),
+            }
+            .show(
+                ui,
+                tokens,
+                &mut self.rail_position,
+                0.33,
+                ui.available_width().min(480.0),
+                "Rail position",
+            );
+            ui.weak(format!("{:.0}%", self.rail_position * 100.0));
+            orange_ui_controls::Divider::Section.show(ui, tokens);
             ui.weak("Middle-click inside a sample. Move away from the marker to scroll. Click again or press Esc to stop.");
             let examples = [
                 (
@@ -1009,6 +1032,7 @@ impl Gallery {
                     tokens,
                     egui::ScrollArea::both()
                         .id_salt(("scrollbar-demo", index))
+                        .min_scrolled_height(142.0)
                         .max_height(142.0)
                         .auto_shrink([false; 2]),
                     ScrollViewOptions {
@@ -1045,28 +1069,6 @@ impl Gallery {
                     },
                 );
             });
-            ui.add_space(tokens.density.spacing().sm);
-            ui.strong("Stepped rail");
-            use orange_ui_controls::scroll_view::{Orientation, ScrollButtons, Scrollbar};
-            Scrollbar {
-                orientation: Orientation::Horizontal,
-                thumb: ThumbShape::GripPattern,
-                rail: RailStyle::TickMarks,
-                buttons: Some(ScrollButtons {
-                    previous: "Scroll left",
-                    next: "Scroll right",
-                    fraction: 0.12,
-                }),
-            }
-            .show(
-                ui,
-                tokens,
-                &mut self.rail_position,
-                0.33,
-                ui.available_width().min(480.0),
-                "Rail position",
-            );
-            ui.weak(format!("{:.0}%", self.rail_position * 100.0));
         });
     }
 

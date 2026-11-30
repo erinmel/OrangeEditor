@@ -4,6 +4,47 @@ use crate::{MeterOrientation, UiTokens};
 
 pub const MIN_DBFS: f32 = -60.0;
 
+#[test]
+fn dragging_the_rms_threshold_updates_its_level() {
+    let ctx = egui::Context::default();
+    let lane = Rect::from_min_size(pos2(50.0, 35.0), vec2(40.0, 120.0));
+    let meter = RmsMeter {
+        lane,
+        zoom: 1.0,
+        reading: None,
+        target: None,
+    };
+    let mut value = -30.0;
+    let mut frame = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                meter.edit_target(ui, egui::Id::unique("rms"), &mut value, "Threshold");
+            },
+        )
+        .drop_without_applying_deltas();
+        value
+    };
+    let start = pos2(45.0, 65.0);
+    frame(vec![]);
+    frame(vec![
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    assert_eq!(
+        frame(vec![egui::Event::PointerMoved(start + vec2(0.0, 30.0))]),
+        -60.0
+    );
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ChannelLevel {
     pub rms: f32,
@@ -27,6 +68,28 @@ impl Default for ChannelLevel {
 pub enum MeterStyle {
     Continuous,
     Segmented,
+}
+
+/// A color and the dBFS level at which it starts.
+#[derive(Clone, Copy, Debug)]
+pub struct MeterZone {
+    pub from_db: f32,
+    pub color: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RmsFill {
+    Continuous,
+    #[default]
+    Segmented,
+    Gradient,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RmsStyle<'a> {
+    pub fill: RmsFill,
+    /// Ascending zone starts. The first color continues to the meter floor.
+    pub zones: &'a [MeterZone],
 }
 
 /// Visual ballistics. Ingest block measurements in dBFS, with elapsed wall time
@@ -139,6 +202,7 @@ pub fn stereo_meter(
         style,
         floor: MIN_DBFS,
         zoom: 1.0,
+        appearance: RmsStyle::default(),
     };
     let divider = if vertical {
         lanes.width()
@@ -247,6 +311,7 @@ struct MeterFace<'a> {
     style: MeterStyle,
     floor: f32,
     zoom: f32,
+    appearance: RmsStyle<'a>,
 }
 
 impl MeterFace<'_> {
@@ -269,6 +334,7 @@ impl MeterFace<'_> {
             self.style,
             self.floor,
             level,
+            self.appearance,
         );
     }
 
@@ -325,7 +391,19 @@ impl RmsMeter {
         tokens: UiTokens,
         channels: &[(&str, ChannelReading)],
     ) {
-        self.show_lanes(ui, painter, id, tokens, channels, None);
+        self.show_styled(ui, painter, id, tokens, channels, RmsStyle::default());
+    }
+
+    pub fn show_styled(
+        self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        id: egui::Id,
+        tokens: UiTokens,
+        channels: &[(&str, ChannelReading)],
+        style: RmsStyle<'_>,
+    ) {
+        self.show_lanes(ui, painter, id, tokens, channels, None, style);
     }
 
     /// Draws empty stereo lanes and clears their peak history. The target remains
@@ -338,9 +416,47 @@ impl RmsMeter {
         tokens: UiTokens,
         labels: [&str; 2],
     ) {
-        self.show_lanes(ui, painter, id, tokens, &[], Some(labels));
+        self.show_lanes(
+            ui,
+            painter,
+            id,
+            tokens,
+            &[],
+            Some(labels),
+            RmsStyle::default(),
+        );
     }
 
+    /// Makes the threshold handle editable. Call before painting the meter
+    /// and pass the updated value to its target.
+    pub fn edit_target(self, ui: &Ui, id: egui::Id, db: &mut f32, label: &str) -> Response {
+        let y = meter_position(self.lane, MeterOrientation::Vertical, RMS_FLOOR_DBFS, *db);
+        let center = pos2(self.lane.left() - 5.0 * self.zoom, y);
+        let hit = Rect::from_center_size(center, vec2(20.0, 20.0) * self.zoom);
+        let mut response = ui
+            .interact(hit, id.with("threshold"), Sense::click_and_drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
+            .on_hover_text(label);
+        let before = *db;
+        if let Some(point) = response.interact_pointer_pos() {
+            *db = self.db_at(point).round();
+        }
+        if response.has_focus() {
+            let [up, down] =
+                crate::consume_plain_keys(ui, [egui::Key::ArrowUp, egui::Key::ArrowDown]);
+            *db = (*db + f32::from(up) - f32::from(down)).clamp(RMS_FLOOR_DBFS, 0.0);
+        }
+        if before != *db {
+            response.mark_changed();
+        }
+        response
+            .widget_info(|| egui::WidgetInfo::slider(response.enabled(), f64::from(*db), label));
+        let theme = UiTokens::resolve(ui.ctx()).theme;
+        theme.focus(ui, &response);
+        response
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn show_lanes(
         self,
         ui: &Ui,
@@ -349,6 +465,7 @@ impl RmsMeter {
         tokens: UiTokens,
         channels: &[(&str, ChannelReading)],
         preview: Option<[&str; 2]>,
+        appearance: RmsStyle<'_>,
     ) {
         if !self.lane.is_positive()
             || !self.lane.is_finite()
@@ -364,9 +481,14 @@ impl RmsMeter {
             painter,
             tokens,
             orientation: MeterOrientation::Vertical,
-            style: MeterStyle::Segmented,
+            style: if appearance.fill == RmsFill::Segmented {
+                MeterStyle::Segmented
+            } else {
+                MeterStyle::Continuous
+            },
             floor,
             zoom: self.zoom,
+            appearance,
         };
         let lanes = self.lane;
         let gap = (0.5 / ui.pixels_per_point()).min(lanes.width() * 0.25);
@@ -514,6 +636,7 @@ fn paint_lane(
     style: MeterStyle,
     floor: f32,
     level: ChannelLevel,
+    appearance: RmsStyle<'_>,
 ) {
     if !lane.is_positive() {
         return;
@@ -538,17 +661,71 @@ fn paint_lane(
             Rect::from_min_max(pos2(a.x, lane.top()), pos2(b.x, lane.bottom()))
         }
     };
-    for ((start, end), color) in [(floor, -20.0), (-20.0, -9.0), (-9.0, 0.0)]
-        .into_iter()
-        .zip(colors)
+    let [low, mid, high] = colors;
+    let default = [
+        MeterZone {
+            from_db: floor,
+            color: low,
+        },
+        MeterZone {
+            from_db: -20.0,
+            color: mid,
+        },
+        MeterZone {
+            from_db: -9.0,
+            color: high,
+        },
+    ];
+    let zones = appearance.zones;
+    let zones = if !zones.is_empty()
+        && zones
+            .iter()
+            .all(|zone| (floor..=0.0).contains(&zone.from_db))
+        && zones
+            .windows(2)
+            .all(|pair| pair[0].from_db < pair[1].from_db)
     {
-        painter.rect_filled(
-            interval(start, end),
-            0,
-            theme.bg_canvas().lerp_to_gamma(color, 0.22),
+        zones
+    } else {
+        &default
+    };
+    if vertical && appearance.fill == RmsFill::Gradient {
+        let mut stops = Vec::with_capacity(zones.len() + 2);
+        stops.push(crate::visualizations::MeterStop {
+            fraction: 0.0,
+            color: zones[0].color,
+        });
+        for zone in zones {
+            stops.push(crate::visualizations::MeterStop {
+                fraction: (zone.from_db - floor) / -floor,
+                color: zone.color,
+            });
+        }
+        stops.push(crate::visualizations::MeterStop {
+            fraction: 1.0,
+            color: zones[zones.len() - 1].color,
+        });
+        crate::visualizations::paint_vertical_meter(
+            painter,
+            lane,
+            (level.peak - floor) / -floor,
+            0.0,
+            &stops,
+            theme.text_primary(),
+            0.22,
         );
-        if level.peak > start {
-            painter.rect_filled(interval(start, level.peak.min(end)), 0, color);
+    } else {
+        for (index, zone) in zones.iter().enumerate() {
+            let start = if index == 0 { floor } else { zone.from_db };
+            let end = zones.get(index + 1).map_or(0.0, |next| next.from_db);
+            painter.rect_filled(
+                interval(start, end),
+                0,
+                theme.bg_canvas().lerp_to_gamma(zone.color, 0.22),
+            );
+            if level.peak > start {
+                painter.rect_filled(interval(start, level.peak.min(end)), 0, zone.color);
+            }
         }
     }
     if let MeterStyle::Segmented = style {

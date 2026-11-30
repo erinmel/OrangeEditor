@@ -31,6 +31,10 @@ impl CameraPreview {
         self.frame.is_some()
     }
 
+    pub fn frame_size(&self) -> Option<[usize; 2]> {
+        self.frame.as_ref().map(|frame| frame.size)
+    }
+
     pub fn clear(&mut self) {
         self.frame = None;
         self.texture = None;
@@ -96,7 +100,7 @@ impl CameraPreview {
 
 /// Vector glyphs shared by the media controls, drawn in any ink so they read on video
 /// frames as well as on themed surfaces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaGlyph {
     Play,
     Pause,
@@ -112,10 +116,35 @@ pub enum MediaGlyph {
     Retake,
 }
 
+type MediaGlyphPainter = fn(&egui::Painter, egui::Pos2, f32, egui::Color32);
+
 impl MediaGlyph {
+    fn painter_id(self) -> egui::Id {
+        egui::Id::unique(("orange-media-glyph-painter", self))
+    }
+
+    /// Sets a host painter for a transport, capture or recording icon.
+    pub fn set_painter(self, ctx: &Context, painter: Option<MediaGlyphPainter>) {
+        let key = self.painter_id();
+        ctx.data_mut(|data| match painter {
+            Some(painter) => {
+                data.insert_temp(key, painter);
+            }
+            None => data.remove::<MediaGlyphPainter>(key),
+        });
+        ctx.request_repaint();
+    }
+
     /// Paints the glyph centred on `center`, scaled to `size` points.
     pub fn paint(self, painter: &egui::Painter, center: egui::Pos2, size: f32, ink: egui::Color32) {
         use egui::{Shape, Stroke, vec2};
+        if let Some(draw) = painter
+            .ctx()
+            .data(|data| data.get_temp::<MediaGlyphPainter>(self.painter_id()))
+        {
+            draw(painter, center, size, ink);
+            return;
+        }
         let unit = size / 16.0;
         let at = |x: f32, y: f32| center + vec2(x * unit, y * unit);
         let stroke = Stroke::new(1.5 * unit.max(0.75), ink);

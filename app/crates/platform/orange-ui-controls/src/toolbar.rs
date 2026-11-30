@@ -137,6 +137,7 @@ pub enum Spacing {
 
 impl Spacing {
     pub const ALL: [Self; 3] = [Self::Fixed, Self::Flexible, Self::Divider];
+    pub const MIN_DRAG_EXTENT: f32 = 9.0;
 
     pub fn extent(self, flexible: f32) -> f32 {
         match self {
@@ -144,6 +145,29 @@ impl Spacing {
             Self::Flexible => flexible,
             Self::Divider => 12.0,
         }
+    }
+
+    /// Allocate a pointer-draggable spacing item without adding a toolbar tab stop.
+    pub fn drag_handle(
+        self,
+        ui: &mut egui::Ui,
+        edge: Edge,
+        cross_extent: f32,
+        flexible: f32,
+        label: &str,
+    ) -> egui::Response {
+        let extent = self.extent(flexible).max(Self::MIN_DRAG_EXTENT);
+        let size = if edge.is_horizontal() {
+            egui::vec2(extent, cross_extent)
+        } else {
+            egui::vec2(cross_extent, extent)
+        };
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::DRAG | egui::Sense::CLICK);
+        self.paint(ui, rect, edge);
+        response
+            .accessible_name(label)
+            .on_hover_text(label)
+            .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
     }
 
     pub fn paint(self, ui: &egui::Ui, rect: egui::Rect, edge: Edge) {

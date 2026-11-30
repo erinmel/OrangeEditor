@@ -1073,8 +1073,10 @@ queued for a run that is replaced are dropped, as messages to a stopped run are.
 with the operating system's own media framework. On Windows that is Media
 Foundation through the pinned `windows` crate: device sources for cameras and the
 source reader, with software video processing, for files. Animated GIFs go through
-the Windows Imaging Component, composed with each frame's offset and disposal. The reader picks the
-camera's own uncompressed format that fits the preview before converting to RGB32.
+the Windows Imaging Component, composed with each frame's offset and disposal.
+Camera capture can prefer the highest native resolution or a smooth cadence
+within a preview budget before converting to RGB32. File preview selects decoded
+frames by timestamp and applies the source display aperture to padded surfaces.
 Frames leave the crate as RGBA8 buffers and audio as mono samples, so it depends on
 no UI toolkit. Capture runs on its own thread, each call starts COM and Media
 Foundation on a thread the crate owns, and the caller only takes the newest frame.

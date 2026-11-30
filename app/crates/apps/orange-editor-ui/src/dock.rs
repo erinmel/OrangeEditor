@@ -501,7 +501,7 @@ impl Editor {
             .iter()
             .map(|item| match item {
                 DockItem::Tool(_) => 26.0,
-                DockItem::Spacing { kind, .. } => kind.extent(0.0),
+                DockItem::Spacing { kind, .. } => kind.extent(0.0).max(Spacing::MIN_DRAG_EXTENT),
             })
             .sum::<f32>()
             + ui.spacing().item_spacing.y * items.len().saturating_sub(1) as f32;
@@ -510,16 +510,18 @@ impl Editor {
             .max(0.0);
         for item in items {
             if let DockItem::Spacing { kind, id } = item {
-                let (rect, response) = ui
+                let response = ui
                     .push_id(("dock-spacing", id), |ui| {
-                        ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), kind.extent(flexible)),
-                            egui::Sense::CLICK | egui::Sense::DRAG,
+                        kind.drag_handle(
+                            ui,
+                            Edge::Left,
+                            ui.available_width(),
+                            flexible + Spacing::MIN_DRAG_EXTENT,
+                            t(kind.key()),
                         )
                     })
                     .inner;
-                kind.paint(ui, rect, Edge::Left);
-                slots.push((item, rect));
+                slots.push((item, response.rect));
                 reorder.source(&response, item);
                 response.context_menu(|ui| {
                     if ui

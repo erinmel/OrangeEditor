@@ -143,29 +143,19 @@ impl TabStyle {
                                                         tab.label,
                                                     )
                                                 });
-                                                let (base, ink) = if tab.id == current {
-                                                    (
-                                                        match self {
-                                                            Self::TonalPill => elevated
-                                                                .lerp_to_gamma(theme.primary, 0.24),
-                                                            Self::UnderlineTabs => {
-                                                                theme.bg_surface()
-                                                            }
-                                                            Self::EnclosedTabs => enclosed,
-                                                            _ => elevated,
-                                                        },
-                                                        theme.text,
-                                                    )
-                                                } else {
-                                                    (theme.bg_surface(), theme.text_muted)
-                                                };
-                                                let (tint, edge) = crate::interaction_face(
-                                                    ui,
-                                                    &tab_button,
-                                                    base,
-                                                    ink,
-                                                );
-                                                if tint != base || !edge.is_empty() {
+                                                let (hover, press) =
+                                                    crate::pointer_state(&tab_button);
+                                                if hover > 0.0 {
+                                                    // Only the moving indicator paints selection.
+                                                    let tint = theme
+                                                        .text
+                                                        .gamma_multiply(0.08 + press * 0.06);
+                                                    let edge = if theme.control_outline().is_empty()
+                                                    {
+                                                        Stroke::NONE
+                                                    } else {
+                                                        subtle
+                                                    };
                                                     ui.painter().set(
                                                         background,
                                                         egui::epaint::RectShape::new(
@@ -324,6 +314,10 @@ fn close_button(ui: &mut Ui, tokens: UiTokens, label: &str) -> Response {
         None,
         egui::Sense::CLICK,
         |ui, rect, ink| {
+            #[cfg(feature = "icons")]
+            if crate::icons::ControlIcon::Close.draw_override(ui, rect, ink) {
+                return;
+            }
             for sign in [-1.0, 1.0] {
                 let delta = vec2(3.0, 3.0 * sign);
                 ui.painter().line_segment(
@@ -335,6 +329,61 @@ fn close_button(ui: &mut Ui, tokens: UiTokens, label: &str) -> Response {
     )
     .accessible_name(label)
     .on_hover_text(label)
+}
+
+#[cfg(test)]
+#[test]
+fn hovering_the_destination_does_not_paint_a_second_selected_tab() {
+    let ctx = egui::Context::default();
+    let theme = crate::theme::Theme::DARK;
+    let tokens = UiTokens {
+        theme,
+        density: crate::Density::Compact,
+    };
+    let frame = |active, time, pointer: Option<egui::Pos2>| {
+        let output = ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                events: pointer.into_iter().map(egui::Event::PointerMoved).collect(),
+                ..Default::default()
+            },
+            |ui| {
+                TabStyle::TonalPill.show(
+                    ui,
+                    Id::unique("moving-tab"),
+                    tokens,
+                    active,
+                    ["First", "Destination"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(id, label)| Tab {
+                            id,
+                            label,
+                            badge: None,
+                            icon: None,
+                            close_label: None,
+                        }),
+                );
+            },
+        );
+        let shapes = output.shapes.clone();
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    let initial = frame(0, 0.0, None::<egui::Pos2>);
+    let destination = orange_testkit::ui::text_center(&initial, "Destination").unwrap();
+    let selection = theme
+        .layer(SurfaceLayer::Elevated)
+        .lerp_to_gamma(theme.primary, 0.24);
+    let transition = frame(1, 0.01, Some(destination));
+    assert!(
+        transition
+            .iter()
+            .any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+        if rect.fill == selection && !rect.rect.contains(destination)))
+    );
+    assert!(!transition.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+        if rect.fill.is_opaque() && rect.rect.contains(destination) && rect.rect.width() < destination.x)));
 }
 
 #[cfg(test)]
