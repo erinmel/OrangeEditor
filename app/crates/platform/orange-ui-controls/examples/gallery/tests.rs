@@ -93,20 +93,25 @@ fn theme_preview_shows_control_colors_without_switching_palettes() {
 
 #[test]
 fn every_page_shows_its_components_at_narrow_and_wide_widths() {
-    for width in [240.0, 920.0] {
+    for (width, scale) in [(240.0, 2.0), (920.0, 1.5), (1440.0, 1.0)] {
         let mut gallery = Gallery::default();
         let context = context();
         UiTokens::install(&context, ThemeMode::System, Density::Compact);
         let mut labels = std::collections::HashSet::new();
         for page in 0..pages::PAGES.len() {
             gallery.page = page;
-            let input = egui::RawInput {
+            let mut input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(width, 20000.0),
                 )),
                 ..Default::default()
             };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
             let output = context.run_ui(input, |ui| gallery.canvas(ui));
             labels.extend(
                 output

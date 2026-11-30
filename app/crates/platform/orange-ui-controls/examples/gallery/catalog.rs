@@ -656,12 +656,11 @@ fn render(
                         fixture.sync_draft != fixture.sync
                     },
                     |ui, dirty| {
-                        let (cancel, apply) = orange_ui_controls::confirm_cancel(
+                        let (cancel, apply) = orange_ui_controls::dialog_actions(
                             ui,
-                            Surface::Dialog,
-                            "Apply",
                             "Cancel",
-                            ButtonTone::Primary,
+                            egui::Button::new("Apply"),
+                            Action::Primary,
                             *dirty,
                         );
                         (cancel.clicked(), apply.clicked())

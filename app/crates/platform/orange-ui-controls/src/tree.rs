@@ -326,7 +326,8 @@ pub fn branch<R>(
     });
     let body = AnimationConfig::with_native_selection(ui, |ui| {
         ui.scope(|ui| {
-            ui.spacing_mut().indent = inset;
+            // Keep a usable leaf column even when several branches are nested.
+            ui.spacing_mut().indent = inset.min((rect.width() - 88.0).max(0.0));
             ui.spacing_mut().indent_ends_with_horizontal_line = false;
             ui.visuals_mut().indent_has_left_vline = style.guides;
             ui.visuals_mut().widgets.noninteractive.bg_stroke =
@@ -1129,6 +1130,51 @@ mod tests {
             ),
             TreeNode::branch(4, "Media", vec![TreeNode::leaf(5, "Audio player")]),
         ]
+    }
+
+    #[test]
+    fn deep_tree_preserves_a_leaf_column_in_a_narrow_panel() {
+        let ctx = egui::Context::default();
+        let nodes = (1..8)
+            .rev()
+            .fold(vec![TreeNode::leaf(8, "Leaf")], |children, key| {
+                vec![TreeNode::branch(key, "Folder", children)]
+            });
+        let mut leaf_width = 0.0;
+        for _ in 0..2 {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(136.0, 480.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let view = TreeView::new("deep-narrow-tree");
+                    view.show_with(
+                        ui,
+                        &nodes,
+                        None,
+                        "",
+                        &SearchNavigation::default(),
+                        |ui, row| {
+                            let response = label_leaf(
+                                ui,
+                                row.surface,
+                                row.height,
+                                row.node.label,
+                                row.current,
+                            );
+                            leaf_width = response.rect.width();
+                            response
+                        },
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(leaf_width >= 80.0, "{leaf_width}");
     }
 
     #[test]

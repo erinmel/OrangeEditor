@@ -362,13 +362,14 @@ impl CameraCapture {
             if !options.is_empty() {
                 let current = sources.get(selected).copied().unwrap_or_default();
                 let before = selected;
-                crate::select(
+                crate::select_sized(
                     ui,
                     crate::Surface::Card,
                     ui.scope_id().with("camera-source"),
                     &mut selected,
                     current,
                     &options,
+                    Some(ui.available_width().min(240.0)),
                 )
                 .accessible_name(labels.source);
                 if selected != before {
@@ -393,11 +394,8 @@ impl CameraCapture {
                 ],
             );
         });
-        if let Some(deadline) = self.deadline
-            && now >= deadline
-        {
-            self.deadline = None;
-            self.capture(ui.ctx(), preview, now);
+        if !ui.is_sizing_pass() {
+            self.update_countdown(ui.ctx(), preview, now);
         }
 
         let width = ui.available_width().max(1.0);
@@ -425,13 +423,16 @@ impl CameraCapture {
                     .alt_text(labels.capture),
             );
         } else if preview.show(&mut frame_ui, size, labels.source).is_none() {
-            painter.text(
-                viewport.center(),
-                egui::Align2::CENTER_CENTER,
-                labels.no_camera,
+            let ink = egui::Color32::from_gray(200);
+            let mut text = egui::text::LayoutJob::simple_singleline(
+                labels.no_camera.to_owned(),
                 egui::TextStyle::Body.resolve(ui.style()),
-                egui::Color32::from_gray(200),
+                ink,
             );
+            text.wrap.max_width = (viewport.width() - 8.0).max(1.0);
+            text.wrap.max_rows = 1;
+            let text = painter.layout_job(text);
+            painter.galley(viewport.center() - text.size() * 0.5, text, ink);
         }
         if let Some(deadline) = self.deadline {
             let left = (deadline - now).ceil().max(1.0);
@@ -439,7 +440,7 @@ impl CameraCapture {
                 viewport.center(),
                 egui::Align2::CENTER_CENTER,
                 format!("{left:.0}"),
-                egui::FontId::proportional(56.0),
+                egui::FontId::proportional((viewport.height() * 0.65).clamp(1.0, 56.0)),
                 egui::Color32::WHITE,
             );
             ui.ctx()
@@ -459,14 +460,14 @@ impl CameraCapture {
             }
         }
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if self.review.is_some() {
                 if crate::button(
                     ui,
                     crate::Surface::Card,
                     crate::Action::Secondary,
                     true,
-                    egui::Button::new(labels.retake),
+                    egui::Button::new(labels.retake).truncate(),
                 )
                 .clicked()
                 {
@@ -477,7 +478,7 @@ impl CameraCapture {
                     crate::Surface::Card,
                     crate::Action::Primary,
                     true,
-                    egui::Button::new(labels.use_photo),
+                    egui::Button::new(labels.use_photo).truncate(),
                 )
                 .clicked()
                     && let Some((image, _)) = self.review.take()
@@ -491,7 +492,7 @@ impl CameraCapture {
                     crate::Surface::Card,
                     crate::Action::Primary,
                     preview.has_frame() && !counting,
-                    egui::Button::new(labels.capture),
+                    egui::Button::new(labels.capture).truncate(),
                 );
                 if shutter.clicked() {
                     match self.countdown {
@@ -502,6 +503,15 @@ impl CameraCapture {
             }
         });
         event
+    }
+
+    fn update_countdown(&mut self, ctx: &Context, preview: &CameraPreview, now: f64) {
+        if !preview.has_frame() {
+            self.cancel_countdown();
+        } else if self.deadline.is_some_and(|deadline| now >= deadline) {
+            self.cancel_countdown();
+            self.capture(ctx, preview, now);
+        }
     }
 
     fn capture(&mut self, ctx: &Context, preview: &CameraPreview, now: f64) {
@@ -565,4 +575,16 @@ fn cancelling_a_camera_timer_preserves_the_selected_delay() {
     capture.cancel_countdown();
     assert_eq!(capture.deadline, None);
     assert_eq!(capture.countdown, Countdown::Ten);
+}
+
+#[test]
+fn losing_the_camera_frame_cancels_a_pending_shutter() {
+    let mut capture = CameraCapture {
+        countdown: Countdown::Three,
+        deadline: Some(3.0),
+        ..CameraCapture::default()
+    };
+    capture.update_countdown(&Context::default(), &CameraPreview::default(), 1.0);
+    assert!(capture.deadline.is_none());
+    assert!(!capture.reviewing());
 }

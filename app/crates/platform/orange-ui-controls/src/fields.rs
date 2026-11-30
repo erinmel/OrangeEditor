@@ -1,5 +1,5 @@
 //! Input composition for hosts that provide labels and validation.
-use egui::{Atom, Button, Id, Response, Ui};
+use egui::{Atom, AtomExt as _, Id, Response, Ui, WidgetAtom};
 
 use crate::{Surface, UiTokens};
 
@@ -69,7 +69,9 @@ impl TextField<'_> {
         let available = (ui.clip_rect().right() - ui.next_widget_position().x - 2.0)
             .min(ui.available_width())
             .max(0.0);
-        let width = self.width.map_or(available, |width| width.min(available));
+        let width = self
+            .width
+            .map_or(available, |width| width.clamp(0.0, available));
         let radius = if self.pill {
             palette.radii().radius_pill
         } else {
@@ -85,32 +87,39 @@ impl TextField<'_> {
             None => (None, None),
         };
         let masked = secret_labels.is_some() && !revealed.as_deref().copied().unwrap_or(false);
-        let icon_width = height * 0.72;
-        let count = usize::from(self.leading.is_some())
-            + usize::from(self.trailing.is_some())
-            + usize::from(clear.is_some())
-            + usize::from(revealed.is_some());
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "there are at most four affordances"
-        )]
-        let slot_width = (count as f32) * (icon_width + gap);
-        let frame =
-            crate::input_frame(ui, surface, radius).inner_margin(egui::Margin::symmetric(9, 0));
+        let count = u8::from(self.leading.is_some())
+            + u8::from(self.trailing.is_some())
+            + u8::from(clear.is_some())
+            + u8::from(revealed.is_some());
+        let margin = (width * 0.1).clamp(0.0, 9.0) as i8;
+        let inner_width = (width - f32::from(margin) * 2.0).max(0.0);
+        let min_text_width = 24.0_f32.min(inner_width * 0.6);
+        let per_icon = (inner_width - min_text_width) / f32::from(count.max(1));
+        let gap = gap.min((per_icon - 12.0).max(0.0));
+        let icon_width = (height * 0.72).min(per_icon - gap);
+        let text_width = inner_width - f32::from(count) * (icon_width + gap);
+        let frame = crate::input_frame(ui, surface, radius)
+            .inner_margin(egui::Margin::symmetric(margin, 0));
         let idle_stroke = frame.stroke;
         let frame = frame.stroke(egui::Stroke::NONE);
-        let text_width = (width - frame.total_margin().sum().x - slot_width).max(24.0);
         let mut body = frame.begin(ui);
         let field = {
             let ui = &mut body.content_ui;
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().interact_size.y = height;
-            ui.horizontal(|ui| {
-                let icon = |ui: &mut Ui, atom| {
-                    ui.add_sized(
-                        [icon_width, height],
-                        Button::new(atom).frame(false).sense(egui::Sense::hover()),
-                    );
+            let row_size = egui::vec2(inner_width, height);
+            let layout = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row_size, layout, |ui| {
+                let icon = |ui: &mut Ui, atom: Atom<'_>| {
+                    let slot = egui::vec2(icon_width, height);
+                    let max_size = atom.max_size.min(slot);
+                    WidgetAtom::new(atom.atom_max_size(max_size).atom_shrink(true))
+                        .min_size(slot)
+                        .max_size(slot)
+                        .align2(egui::Align2::CENTER_CENTER)
+                        .wrap_mode(egui::TextWrapMode::Truncate)
+                        .fallback_text_color(colors.muted_text)
+                        .show(ui);
                 };
                 if let Some(lead) = self.leading {
                     icon(ui, lead);
@@ -385,20 +394,24 @@ fn paint_eye(ui: &Ui, rect: egui::Rect, ink: egui::Color32, open: bool) {
     {
         let painter = ui.painter();
         let center = rect.center();
-        let stroke = egui::Stroke::new(1.5, ink);
+        let scale = rect.size().min_elem() / 16.0;
+        let stroke = egui::Stroke::new(1.5 * scale, ink);
         painter.add(egui::Shape::closed_line(
             vec![
-                center - egui::vec2(7.0, 0.0),
-                center - egui::vec2(0.0, 4.0),
-                center + egui::vec2(7.0, 0.0),
-                center + egui::vec2(0.0, 4.0),
+                center - egui::vec2(7.0, 0.0) * scale,
+                center - egui::vec2(0.0, 4.0) * scale,
+                center + egui::vec2(7.0, 0.0) * scale,
+                center + egui::vec2(0.0, 4.0) * scale,
             ],
             stroke,
         ));
-        painter.circle_filled(center, 2.0, ink);
+        painter.circle_filled(center, 2.0 * scale, ink);
         if !open {
             painter.line_segment(
-                [center - egui::vec2(6.0, 6.0), center + egui::vec2(6.0, 6.0)],
+                [
+                    center - egui::vec2(6.0, 6.0) * scale,
+                    center + egui::vec2(6.0, 6.0) * scale,
+                ],
                 stroke,
             );
         }
@@ -535,6 +548,69 @@ pub fn positioned_dropdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decorated_fields_keep_their_icons_on_the_text_centerline() {
+        use std::cell::Cell;
+
+        let ctx = egui::Context::default();
+        let mut value = String::from("a long password");
+        let mut revealed = false;
+        for (width, scale, size) in [
+            (68.0, 2.0, crate::ControlSize::Compact),
+            (94.0, 1.5, crate::ControlSize::Standard),
+            (320.0, 1.0, crate::ControlSize::Comfortable),
+        ] {
+            let leading = Cell::new(None);
+            let trailing = Cell::new(None);
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width + 16.0, 120.0),
+                )),
+                ..Default::default()
+            };
+            raw.viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            ctx.run_ui(raw, |ui| {
+                size.apply(ui.spacing_mut());
+                ui.spacing_mut().button_padding.x = 18.0;
+                let start = ui.next_widget_position();
+                let field = TextField {
+                    width: Some(width),
+                    leading: Some(Atom::paint(egui::Vec2::splat(16.0), |_, args| {
+                        leading.set(Some(args.rect));
+                    })),
+                    trailing: Some(Atom::paint(egui::Vec2::splat(16.0), |_, args| {
+                        trailing.set(Some(args.rect));
+                    })),
+                    clear_label: Some("Clear password"),
+                    secret: Some(Secret {
+                        revealed: Some(&mut revealed),
+                        reveal_label: "Show password",
+                        hide_label: "Hide password",
+                    }),
+                    ..Default::default()
+                }
+                .show(ui, Id::unique("aligned-password"), &mut value);
+                let leading = leading.get().unwrap();
+                let trailing = trailing.get().unwrap();
+                assert!((field.rect.top() - start.y).abs() <= 0.5);
+                assert!((leading.center().y - field.rect.center().y).abs() <= 0.5);
+                assert!((trailing.center().y - field.rect.center().y).abs() <= 0.5);
+                assert!(leading.right() <= field.rect.left() + 0.5);
+                assert!(trailing.left() >= field.rect.right() - 0.5);
+                assert!(
+                    ui.next_widget_position().y - start.y
+                        <= size.height() + ui.spacing().item_spacing.y + 0.5
+                );
+                assert!(ui.min_rect().right() <= start.x + width + 0.5);
+            })
+            .drop_without_applying_deltas();
+        }
+    }
 
     #[test]
     fn a_focused_invalid_field_keeps_both_outlines_and_its_height() {

@@ -8,14 +8,57 @@ use cpal::{
     FromSample, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+use orange_ui_controls::voice::{LIVE_LEVEL_HISTORY, LIVE_LEVEL_INTERVAL};
 
 struct Capture {
     samples: Box<[AtomicU32]>,
     captured: AtomicUsize,
-    peak: AtomicU32,
     paused: AtomicBool,
     /// Set when the stream ended for good, with the system's reason.
     fault: Mutex<Option<String>>,
+}
+
+impl Capture {
+    fn new(capacity: usize) -> Self {
+        Self {
+            samples: (0..capacity).map(|_| AtomicU32::new(0)).collect(),
+            captured: AtomicUsize::new(0),
+            paused: AtomicBool::new(false),
+            fault: Mutex::new(None),
+        }
+    }
+
+    fn store_block<T: SizedSample>(&self, block: &[T], channels: usize)
+    where
+        f32: FromSample<T>,
+    {
+        if self.paused.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut offset = self.captured.load(Ordering::Relaxed);
+        let channel_weight = (channels as f32).recip();
+        for frame in block.chunks_exact(channels) {
+            let Some(slot) = self.samples.get(offset) else {
+                break;
+            };
+            let sum = frame
+                .iter()
+                .copied()
+                .map(|value| {
+                    let sample = value.to_sample::<f32>();
+                    if sample.is_finite() {
+                        sample.clamp(-1.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                })
+                .sum::<f32>();
+            let sample = sum * channel_weight;
+            slot.store(sample.to_bits(), Ordering::Relaxed);
+            offset += 1;
+        }
+        self.captured.store(offset, Ordering::Release);
+    }
 }
 
 pub(super) struct Recording {
@@ -24,13 +67,54 @@ pub(super) struct Recording {
     rate: u32,
     last_progress: Instant,
     last_samples: usize,
+    level_cursor: usize,
+}
+
+#[derive(Default)]
+pub(super) struct AudioDevices {
+    pub inputs: Vec<(cpal::DeviceId, String)>,
+    pub default_input: Option<String>,
+    pub output: Option<String>,
+}
+
+pub(super) fn audio_devices() -> Result<AudioDevices, String> {
+    let host = cpal::default_host();
+    let inputs = host
+        .input_devices()
+        .map_err(|error| error.to_string())?
+        .filter_map(|device| {
+            Some((
+                device.id().ok()?,
+                device.description().ok()?.name().to_owned(),
+            ))
+        })
+        .collect();
+    let output = host
+        .default_output_device()
+        .and_then(|device| device.description().ok())
+        .map(|description| description.name().to_owned());
+    let default_input = host
+        .default_input_device()
+        .and_then(|device| device.description().ok())
+        .map(|description| description.name().to_owned());
+    Ok(AudioDevices {
+        inputs,
+        default_input,
+        output,
+    })
 }
 
 impl Recording {
-    pub(super) fn start() -> Result<Self, String> {
-        let device = cpal::default_host()
-            .default_input_device()
-            .ok_or("No default input device.")?;
+    pub(super) fn start(input_id: Option<&cpal::DeviceId>) -> Result<Self, String> {
+        let host = cpal::default_host();
+        let device = match input_id {
+            Some(id) => host
+                .device_by_id(id)
+                .ok_or("The selected microphone is unavailable. Choose another input.")?,
+            None => host
+                .default_input_device()
+                .ok_or("No default input device.")?,
+        };
         let format = device
             .default_input_config()
             .map_err(|error| error.to_string())?;
@@ -39,13 +123,7 @@ impl Recording {
             return Err("The input channel count or sample rate is unsupported.".into());
         }
         let capacity = config.sample_rate as usize * 30;
-        let capture = Arc::new(Capture {
-            samples: (0..capacity).map(|_| AtomicU32::new(0)).collect(),
-            captured: AtomicUsize::new(0),
-            peak: AtomicU32::new(0),
-            paused: AtomicBool::new(false),
-            fault: Mutex::new(None),
-        });
+        let capture = Arc::new(Capture::new(capacity));
         let rate = config.sample_rate;
         macro_rules! open {
             ($sample:ty) => {
@@ -74,6 +152,7 @@ impl Recording {
             rate,
             last_progress: Instant::now(),
             last_samples: 0,
+            level_cursor: 0,
         })
     }
 
@@ -81,7 +160,8 @@ impl Recording {
         self.capture.captured.load(Ordering::Acquire)
     }
 
-    pub(super) fn elapsed(&self) -> Duration {
+    #[cfg(test)]
+    fn elapsed(&self) -> Duration {
         Duration::from_secs_f64(self.len() as f64 / f64::from(self.rate))
     }
 
@@ -118,15 +198,31 @@ impl Recording {
 
     pub(super) fn toggle_pause(&mut self) {
         self.capture.paused.fetch_xor(true, Ordering::Relaxed);
-        self.capture.peak.store(0, Ordering::Relaxed);
         self.last_progress = Instant::now();
     }
 
-    pub(super) fn peak(&self) -> f32 {
-        if self.paused() || !self.running() {
-            return 0.0;
+    /// Reads only newly published samples, capped to the visible waveform history.
+    pub(super) fn levels(&mut self, mut push: impl FnMut(f32, Duration)) {
+        let captured = self.len();
+        let rate = self.rate as usize;
+        let intervals = 1000 / LIVE_LEVEL_INTERVAL.as_millis() as usize;
+        let latest = (captured * intervals).saturating_sub(1) / rate;
+        let oldest = (latest + 1).saturating_sub(LIVE_LEVEL_HISTORY) * rate / intervals;
+        let mut start = self.level_cursor.max(oldest);
+        while start < captured {
+            let window = ((start + 1) * intervals - 1) / rate;
+            let end = (((window + 1) * rate) / intervals).min(captured);
+            let peak = self.capture.samples[start..end]
+                .iter()
+                .map(|sample| f32::from_bits(sample.load(Ordering::Relaxed)).abs())
+                .fold(0.0, f32::max);
+            push(
+                peak,
+                Duration::from_secs_f64(end as f64 / f64::from(self.rate)),
+            );
+            start = end;
         }
-        f32::from_bits(self.capture.peak.load(Ordering::Relaxed))
+        self.level_cursor = captured;
     }
 
     /// Why the stream ended, when it ended for good.
@@ -155,39 +251,11 @@ fn input<T: SizedSample>(
 where
     f32: FromSample<T>,
 {
-    let count = f32::from(config.channels);
     let channels = usize::from(config.channels);
     let fault = capture.clone();
     device.build_input_stream(
         config,
-        move |block: &[T], _| {
-            if capture.paused.load(Ordering::Relaxed) {
-                return;
-            }
-            let mut offset = capture.captured.load(Ordering::Relaxed);
-            let mut peak = 0.0_f32;
-            for frame in block.chunks_exact(channels) {
-                let Some(slot) = capture.samples.get(offset) else {
-                    break;
-                };
-                let sample = frame
-                    .iter()
-                    .copied()
-                    .map(|value| value.to_sample::<f32>())
-                    .sum::<f32>()
-                    / count;
-                let sample = if sample.is_finite() {
-                    sample.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                };
-                peak = peak.max(sample.abs());
-                slot.store(sample.to_bits(), Ordering::Relaxed);
-                offset += 1;
-            }
-            capture.peak.store(peak.to_bits(), Ordering::Relaxed);
-            capture.captured.store(offset, Ordering::Release);
-        },
+        move |block: &[T], _| capture.store_block(block, channels),
         move |error: cpal::Error| {
             // Route changes, overruns and refused real-time priority leave the stream
             // running; only errors that end it count as a fault.
@@ -213,13 +281,8 @@ fn simulated_recording(now: Instant, capacity: usize) -> Recording {
         rate: 48_000,
         last_progress: now,
         last_samples: 0,
-        capture: Arc::new(Capture {
-            samples: (0..capacity).map(|_| AtomicU32::new(0)).collect(),
-            captured: AtomicUsize::new(0),
-            peak: AtomicU32::new(0),
-            paused: AtomicBool::new(false),
-            fault: Mutex::new(None),
-        }),
+        level_cursor: 0,
+        capture: Arc::new(Capture::new(capacity)),
     }
 }
 
@@ -230,6 +293,33 @@ fn elapsed_uses_captured_frames_and_preserves_short_takes() {
     recording.capture.captured.store(6_000, Ordering::Release);
     assert_eq!(recording.elapsed(), Duration::from_millis(125));
     assert!(recording.full());
+}
+
+#[test]
+fn capture_downmixes_sanitizes_and_bounds_blocks_without_a_device() {
+    let recording = simulated_recording(Instant::now(), 3);
+    let capture = &recording.capture;
+    capture.store_block(&[f32::NAN, 1.0, 9.0, -1.0, 0.25], 2);
+    assert_eq!(recording.len(), 2);
+    capture.paused.store(true, Ordering::Relaxed);
+    capture.store_block(&[1.0_f32, 1.0], 2);
+    assert_eq!(recording.len(), 2);
+    capture.paused.store(false, Ordering::Relaxed);
+    capture.store_block(&[0.25_f32, 0.25, 1.0, 1.0], 2);
+    assert!(recording.full());
+    assert_eq!(recording.samples().0.as_ref(), [0.5, 0.0, 0.25]);
+}
+
+#[test]
+fn delayed_poll_preserves_each_capture_window() {
+    let mut recording = simulated_recording(Instant::now(), 7200);
+    for amplitude in [0.25_f32, 0.75, 0.5] {
+        recording.capture.store_block(&[amplitude; 2400], 1);
+    }
+    let mut levels = Vec::new();
+    recording.levels(|peak, elapsed| levels.push((peak, elapsed.as_millis())));
+    assert_eq!(levels, [(0.25, 50), (0.75, 100), (0.5, 150)]);
+    recording.levels(|_, _| panic!("old samples were read twice"));
 }
 
 #[test]
@@ -248,40 +338,4 @@ fn input_timeout_tracks_the_last_frames_and_skips_paused_or_full_takes() {
     recording.capture.captured.store(2, Ordering::Release);
     assert!(!recording.input_timed_out_at(at(10)));
     assert!(!recording.input_timed_out_at(at(20)));
-}
-
-/// Needs a microphone: `cargo test -p orange-ui-controls --example gallery -- --ignored microphone`
-#[test]
-#[ignore = "needs a microphone"]
-fn microphone_delivers_samples() {
-    let host = cpal::default_host();
-    let device = host.default_input_device().expect("default input");
-    let name = device
-        .description()
-        .map(|d| d.name().to_owned())
-        .unwrap_or_default();
-    let config = device.default_input_config().expect("input config");
-    println!("host {:?}, device {name}, config {config:?}", host.id());
-    let mut recording = Recording::start().expect("start");
-    std::thread::sleep(Duration::from_secs(2));
-    println!(
-        "captured {} samples, peak {}, fault {:?}",
-        recording.len(),
-        recording.peak(),
-        recording.fault()
-    );
-    recording.stop();
-    assert!(recording.len() > 0, "no samples arrived");
-    let (samples, rate) = recording.samples();
-    let playback =
-        super::playback::Playback::start(samples, rate, 0.0, 0.0, 1.0).expect("start muted replay");
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(playback.position() > 0.0, "muted replay did not advance");
-    playback.seek(0.75);
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(
-        playback.position() > 0.75,
-        "muted replay did not advance after seek"
-    );
-    assert!(!playback.fault(), "muted replay reported an output fault");
 }

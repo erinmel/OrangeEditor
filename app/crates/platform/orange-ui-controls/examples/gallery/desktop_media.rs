@@ -62,7 +62,7 @@ pub(super) struct VideoClip {
 
 impl VideoClip {
     pub(super) fn load(path: &Path) -> Result<Self, String> {
-        let clip = orange_media::decode(
+        let mut clip = orange_media::decode(
             path,
             orange_media::DecodeOptions {
                 max_seconds: PREVIEW_SECONDS,
@@ -79,7 +79,7 @@ impl VideoClip {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            audio: clip.audio.clone().into(),
+            audio: std::mem::take(&mut clip.audio).into(),
             clip,
         })
     }
@@ -93,9 +93,10 @@ impl VideoClip {
     }
 
     pub(super) fn frame(&self, index: usize) -> ColorImage {
-        self.clip.frame(index).as_ref().map_or_else(
-            || ColorImage::filled([256, 144], egui::Color32::BLACK),
-            image,
+        let size = [self.clip.options.width, self.clip.options.height];
+        self.clip.frame_rgba(index).map_or_else(
+            || ColorImage::filled(size, egui::Color32::BLACK),
+            |rgba| ColorImage::from_rgba_unmultiplied(size, rgba),
         )
     }
 }

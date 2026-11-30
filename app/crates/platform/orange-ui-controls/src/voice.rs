@@ -12,16 +12,20 @@ use egui::{Key, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::UiTokens;
 use crate::media::{MediaGlyph, glyph_button};
-use crate::video::{seek_input, timestamp};
+use crate::video::{timeline_bounds, timeline_input, timestamp};
 
 /// Pointer travel that cancels (left) or locks (up) a held recording.
 const CANCEL_DISTANCE: f32 = 80.0;
 const LOCK_DISTANCE: f32 = 56.0;
 const MIC_SIZE: f32 = 32.0;
 const MIC_GLYPH_SIZE: f32 = 16.0;
-const RECORDER_BODY_HEIGHT: f32 = 64.0;
+const SPEED_WIDTH: f32 = 44.0;
+const MESSAGE_WAVE_HEIGHT: f32 = 20.0;
+const RECORDER_BODY_HEIGHT: f32 = 56.0;
 /// Input levels kept for the live waveform.
-const LEVELS: usize = 48;
+pub const LIVE_LEVEL_HISTORY: usize = 48;
+/// Each bar covers this much captured audio.
+pub const LIVE_LEVEL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Where a recording is in its life.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,7 +60,7 @@ pub enum RecorderEvent {
 #[derive(Clone, Copy, Debug)]
 pub struct RecorderLabels<'a> {
     pub record: &'a str,
-    /// Shown beside the idle microphone, such as "Hold to record, click for hands-free".
+    /// Shown beside the idle microphone, such as "Hold to record · Slide up to lock".
     pub hint: &'a str,
     pub slide_to_cancel: &'a str,
     pub slide_to_lock: &'a str,
@@ -88,7 +92,7 @@ impl Default for VoiceRecorder {
     fn default() -> Self {
         Self {
             phase: RecorderPhase::Idle,
-            levels: VecDeque::with_capacity(LEVELS),
+            levels: VecDeque::with_capacity(LIVE_LEVEL_HISTORY),
             elapsed: Duration::ZERO,
             origin: None,
             message: None,
@@ -116,15 +120,28 @@ impl VoiceRecorder {
 
     /// Adds the latest input peak in dBFS and the captured length.
     pub fn push_level(&mut self, dbfs: f32, elapsed: Duration) {
-        if self.levels.len() == LEVELS {
-            self.levels.pop_front();
+        if elapsed <= self.elapsed {
+            return;
         }
         let level = if dbfs.is_finite() {
             ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        self.levels.push_back(level);
+        let window =
+            |time: Duration| time.as_nanos().saturating_sub(1) / LIVE_LEVEL_INTERVAL.as_nanos();
+        let advanced = window(elapsed) - window(self.elapsed);
+        if advanced == 0
+            && let Some(peak) = self.levels.back_mut()
+        {
+            *peak = peak.max(level);
+        } else {
+            let added = advanced.clamp(1, LIVE_LEVEL_HISTORY as u128) as usize;
+            let discard = (self.levels.len() + added).saturating_sub(LIVE_LEVEL_HISTORY);
+            self.levels.drain(..discard);
+            self.levels.extend(std::iter::repeat_n(0.0, added - 1));
+            self.levels.push_back(level);
+        }
         self.elapsed = elapsed;
     }
 
@@ -188,6 +205,9 @@ impl VoiceRecorder {
     /// Commits the gesture at the release position.
     fn follow_hold(&mut self, ui: &Ui, too_short: &str) -> Option<RecorderEvent> {
         let origin = self.origin?;
+        if !ui.input(|input| input.raw.focused) {
+            return self.cancel(None);
+        }
         let (down, release) = ui.input(|input| {
             if input.pointer.primary_down() {
                 return (true, None);
@@ -206,16 +226,17 @@ impl VoiceRecorder {
         if down {
             return None;
         }
-        if let Some(pointer) = release {
-            let (cancel, lock) = hold_progress(origin, pointer);
-            if cancel >= 1.0 && cancel >= lock {
-                return self.cancel(None);
-            }
-            if lock >= 1.0 {
-                self.phase = RecorderPhase::Recording { locked: true };
-                self.origin = None;
-                return None;
-            }
+        let Some(pointer) = release else {
+            return self.cancel(None);
+        };
+        let (cancel, lock) = hold_progress(origin, pointer, ui.ctx().content_rect().top());
+        if cancel >= 1.0 && cancel >= lock {
+            return self.cancel(None);
+        }
+        if lock >= 1.0 {
+            self.phase = RecorderPhase::Recording { locked: true };
+            self.origin = None;
+            return None;
         }
         if self.elapsed < self.min_length {
             self.cancel(Some(too_short))
@@ -326,9 +347,11 @@ impl VoiceRecorder {
                             {
                                 event = self.start(true, None);
                             }
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(labels.hint).weak()).wrap(),
+                            );
                         },
                     );
-                    ui.weak(labels.hint);
                 }
                 RecorderPhase::Recording { .. } | RecorderPhase::Paused => {
                     let paused = self.phase == RecorderPhase::Paused;
@@ -347,7 +370,13 @@ impl VoiceRecorder {
                             ui.painter().circle_filled(dot.center(), 4.0, color);
                             ui.monospace(timestamp(self.elapsed.as_secs_f32()));
                             let width = ui.available_width().max(0.0);
-                            live_waveform(ui, tokens, &self.levels, vec2(width, 24.0));
+                            live_waveform(
+                                ui,
+                                tokens,
+                                &self.levels,
+                                self.elapsed,
+                                vec2(width, 24.0),
+                            );
                         },
                     );
                     if held {
@@ -429,9 +458,19 @@ impl VoiceRecorder {
     }
 }
 
-fn hold_progress(origin: Pos2, pointer: Pos2) -> (f32, f32) {
+fn lock_target(origin: Pos2, top: f32) -> Pos2 {
+    pos2(origin.x, (origin.y - LOCK_DISTANCE).max(top + 14.0))
+}
+
+fn hold_progress(origin: Pos2, pointer: Pos2, top: f32) -> (f32, f32) {
     let travel = pointer - origin;
-    (-travel.x / CANCEL_DISTANCE, -travel.y / LOCK_DISTANCE)
+    let distance = (origin.y - lock_target(origin, top).y - 7.0).max(7.0);
+    let lock = if travel.x.abs() <= 32.0 {
+        -travel.y / distance
+    } else {
+        0.0
+    };
+    (-travel.x / CANCEL_DISTANCE, lock)
 }
 
 fn paint_held_mic(ui: &Ui, tokens: UiTokens, origin: Pos2, pointer: Pos2, lock_label: &str) {
@@ -440,14 +479,11 @@ fn paint_held_mic(ui: &Ui, tokens: UiTokens, origin: Pos2, pointer: Pos2, lock_l
         egui::Order::Foreground,
         ui.scope_id().with("held-microphone"),
     ));
-    let (cancel, lock) = hold_progress(origin, pointer);
+    let viewport = ui.ctx().content_rect();
+    let (cancel, lock) = hold_progress(origin, pointer, viewport.top());
     let lock_ready = lock >= 1.0 && lock > cancel;
     let lock_progress = lock.clamp(0.0, 1.0);
-    let viewport = ui.ctx().content_rect();
-    let lock_target = pos2(
-        origin.x,
-        (origin.y - LOCK_DISTANCE).max(viewport.top() + 14.0),
-    );
+    let lock_target = lock_target(origin, viewport.top());
     let target_fill = tokens.theme.bg_elevated();
     let lock_color = tokens.theme.text;
     painter.circle_filled(lock_target, 14.0, target_fill);
@@ -491,14 +527,26 @@ fn paint_held_mic(ui: &Ui, tokens: UiTokens, origin: Pos2, pointer: Pos2, lock_l
 }
 
 /// Scrolling level bars, newest on the right.
-fn live_waveform(ui: &mut Ui, tokens: UiTokens, levels: &VecDeque<f32>, size: Vec2) {
+fn live_waveform(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    levels: &VecDeque<f32>,
+    elapsed: Duration,
+    size: Vec2,
+) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let bar = 3.0;
-    let gap = 2.0;
-    let slots = ((rect.width() + gap) / (bar + gap)).floor() as usize;
+    let pitch = 5.0;
+    let interval = LIVE_LEVEL_INTERVAL.as_nanos();
+    let phase = if elapsed.is_zero() {
+        0.0
+    } else {
+        ((elapsed.as_nanos() - 1) % interval + 1) as f32 / interval as f32
+    };
+    let slots = (rect.width() / pitch).ceil() as usize + 1;
     let painter = ui.painter_at(rect);
     for (slot, level) in levels.iter().rev().take(slots).enumerate() {
-        let x = rect.right() - slot as f32 * (bar + gap) - bar;
+        let x = rect.right() + (1.0 - phase - slot as f32) * pitch - bar;
         let height = (level * rect.height()).max(2.0);
         painter.rect_filled(
             Rect::from_center_size(pos2(x + bar / 2.0, rect.center().y), vec2(bar, height)),
@@ -551,14 +599,17 @@ impl VoiceMessage<'_> {
         labels: VoiceMessageLabels<'_>,
     ) -> Option<VoiceMessageEvent> {
         let mut event = None;
-        let duration = self.duration.max(0.0);
-        let position = self.position.clamp(0.0, duration);
+        let (position, duration) = timeline_bounds(self.position, self.duration);
+        let rate_index = VOICE_RATES
+            .iter()
+            .position(|rate| (rate - self.rate).abs() < f32::EPSILON);
         egui::Frame::new()
             .fill(tokens.theme.nested_surface(2))
             .corner_radius(tokens.theme.radii().radius_lg)
             .inner_margin(tokens.density.spacing().sm)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().interact_size.y = MIC_SIZE;
                     let (glyph, label) = if self.playing {
                         (MediaGlyph::Pause, labels.pause)
                     } else {
@@ -572,7 +623,11 @@ impl VoiceMessage<'_> {
                         });
                     }
                     ui.vertical(|ui| {
-                        let width = (ui.available_width() - 48.0).clamp(80.0, 320.0);
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let width =
+                            (ui.available_width() - SPEED_WIDTH - ui.spacing().item_spacing.x)
+                                .clamp(1.0, 320.0);
+                        ui.set_width(width);
                         if let Some(seconds) = seek_waveform(
                             ui,
                             tokens,
@@ -585,18 +640,18 @@ impl VoiceMessage<'_> {
                             event = Some(VoiceMessageEvent::Seek(seconds));
                         }
                         ui.horizontal(|ui| {
-                            let left = if self.playing || position > 0.0 {
-                                duration - position
-                            } else {
-                                duration
-                            };
-                            ui.weak(timestamp(left));
                             if self.unheard && !self.playing {
                                 let (dot, _) =
                                     ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
                                 ui.painter()
                                     .circle_filled(dot.center(), 3.0, tokens.theme.primary);
                             }
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(timestamp(duration - position)).weak(),
+                                )
+                                .truncate(),
+                            );
                         });
                     });
                     let chip = crate::button(
@@ -604,15 +659,14 @@ impl VoiceMessage<'_> {
                         crate::Surface::Card,
                         crate::Action::Tertiary,
                         true,
-                        egui::Button::new(format!("{}×", self.rate)),
+                        egui::Button::new(format!("{}×", VOICE_RATES[rate_index.unwrap_or(0)]))
+                            .min_size(vec2(SPEED_WIDTH, MIC_SIZE))
+                            .truncate(),
                     )
                     .on_hover_text(labels.speed)
                     .accessible_name(labels.speed);
                     if chip.clicked() {
-                        let next = VOICE_RATES
-                            .iter()
-                            .position(|rate| (rate - self.rate).abs() < f32::EPSILON)
-                            .map_or(0, |index| (index + 1) % VOICE_RATES.len());
+                        let next = rate_index.map_or(0, |index| (index + 1) % VOICE_RATES.len());
                         event = Some(VoiceMessageEvent::Rate(VOICE_RATES[next]));
                     }
                 });
@@ -631,13 +685,8 @@ fn seek_waveform(
     label: &str,
 ) -> Option<f32> {
     let (rect, response): (Rect, Response) =
-        ui.allocate_exact_size(vec2(width, 26.0), Sense::click_and_drag());
-    let mut seek = seek_input(ui, &response, position, duration, label);
-    if (response.clicked() || response.dragged())
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        seek = Some(((pointer.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0) * duration);
-    }
+        ui.allocate_exact_size(vec2(width, MESSAGE_WAVE_HEIGHT), Sense::click_and_drag());
+    let seek = timeline_input(ui, &response, position, duration, label);
     if response.has_focus() {
         ui.painter()
             .rect_stroke(rect, 3, tokens.theme.focus_ring, egui::StrokeKind::Outside);
@@ -661,7 +710,7 @@ fn seek_waveform(
         painter.rect_filled(
             Rect::from_center_size(
                 pos2(x, rect.center().y),
-                vec2((step - 1.0).clamp(1.0, 3.0), height),
+                vec2((step * 0.7).min(3.0), height),
             ),
             1,
             ink,
@@ -688,6 +737,85 @@ mod tests {
             retry: "Retry",
             too_short: "Hold longer to record",
         }
+    }
+
+    #[test]
+    fn waveform_advances_with_capture_time_instead_of_repaints() {
+        let mut recorder = VoiceRecorder::default();
+        let mut push = |millis, dbfs| recorder.push_level(dbfs, Duration::from_millis(millis));
+        push(0, 0.0);
+        push(10, -30.0);
+        push(25, -15.0);
+        push(25, 0.0);
+        push(49, -25.0);
+        push(50, -45.0);
+        push(55, -30.0);
+        push(155, 0.0);
+        assert_eq!(recorder.levels, [0.75, 0.5, 0.0, 1.0]);
+        recorder.push_level(-30.0, Duration::from_secs(30));
+        assert_eq!(recorder.levels.len(), LIVE_LEVEL_HISTORY);
+        assert_eq!(recorder.levels[LIVE_LEVEL_HISTORY - 1], 0.5);
+    }
+
+    #[test]
+    fn narrow_voice_message_keeps_speed_visible_with_invalid_timing() {
+        let ctx = egui::Context::default();
+        let mut bounds = Rect::NOTHING;
+        let mut right = 0.0;
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(136.0, 160.0))),
+                ..Default::default()
+            },
+            |ui| {
+                bounds = ui.available_rect_before_wrap();
+                VoiceMessage {
+                    peaks: &[0.0, f32::NAN, 1.0],
+                    position: f32::NAN,
+                    duration: f32::INFINITY,
+                    playing: false,
+                    rate: f32::NAN,
+                    unheard: true,
+                }
+                .show(
+                    ui,
+                    UiTokens::resolve(ui.ctx()),
+                    VoiceMessageLabels {
+                        play: "Play",
+                        pause: "Pause",
+                        seek: "Position",
+                        speed: "Speed",
+                    },
+                );
+                right = ui.min_rect().right();
+            },
+        );
+        let speed = orange_testkit::ui::text_center(&output.shapes, "1×").expect("speed control");
+        assert!(bounds.contains(speed));
+        assert!(right <= bounds.right(), "{right} outside {bounds:?}");
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn losing_window_focus_discards_a_held_take_without_committing_a_gesture() {
+        let ctx = egui::Context::default();
+        let mut recorder = VoiceRecorder::default();
+        recorder.start(false, Some(MIC));
+        recorder.push_level(-15.0, Duration::from_secs(2));
+        ctx.run_ui(
+            egui::RawInput {
+                focused: false,
+                ..Default::default()
+            },
+            |ui| {
+                assert_eq!(
+                    recorder.show(ui, UiTokens::resolve(ui.ctx()), labels()),
+                    Some(RecorderEvent::Cancel)
+                );
+            },
+        )
+        .drop_without_applying_deltas();
+        assert_eq!(recorder.phase(), RecorderPhase::Idle);
     }
 
     fn pointer(pos: Pos2, pressed: Option<bool>) -> Vec<egui::Event> {
@@ -836,6 +964,23 @@ mod tests {
     }
 
     #[test]
+    fn releasing_at_the_visible_lock_target_near_the_top_keeps_recording() {
+        let mut recorder = VoiceRecorder::default();
+        let target = lock_target(MIC, 0.0) + vec2(0.0, 3.0);
+        let events = drive(
+            &mut recorder,
+            vec![
+                vec![],
+                pointer(MIC, Some(true)),
+                pointer(target, None),
+                pointer(target, Some(false)),
+            ],
+        );
+        assert_eq!(events, [RecorderEvent::Start]);
+        assert_eq!(recorder.phase(), RecorderPhase::Recording { locked: true });
+    }
+
+    #[test]
     fn releasing_left_cancels_and_releasing_up_locks() {
         let mut recorder = VoiceRecorder::default();
         let left = MIC - vec2(100.0, 0.0);
@@ -910,11 +1055,14 @@ mod tests {
     #[test]
     fn levels_map_dbfs_to_a_bounded_history() {
         let mut recorder = VoiceRecorder::default();
-        for _ in 0..(LEVELS + 5) {
-            recorder.push_level(-30.0, Duration::ZERO);
+        for index in 1..=(LIVE_LEVEL_HISTORY + 5) {
+            recorder.push_level(-30.0, LIVE_LEVEL_INTERVAL * index as u32);
         }
-        recorder.push_level(f32::NEG_INFINITY, Duration::ZERO);
-        assert_eq!(recorder.levels.len(), LEVELS);
+        recorder.push_level(
+            f32::NEG_INFINITY,
+            LIVE_LEVEL_INTERVAL * (LIVE_LEVEL_HISTORY as u32 + 6),
+        );
+        assert_eq!(recorder.levels.len(), LIVE_LEVEL_HISTORY);
         assert_eq!(recorder.levels.back(), Some(&0.0));
         assert!((recorder.levels[0] - 0.5).abs() < 1e-6);
     }

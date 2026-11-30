@@ -260,6 +260,7 @@ impl ColorPickerConfig<'_> {
                                 .id(id.with("compact-value"))
                                 .char_limit(96)
                                 .frame(frame)
+                                .align(egui::Align2::LEFT_CENTER)
                                 .desired_width(width),
                         )
                         .accessible_name(labels.value);

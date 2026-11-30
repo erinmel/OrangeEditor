@@ -464,6 +464,9 @@ impl Dropdown for ComboBox<'_> {
         contents: impl FnOnce(&mut Ui) -> R,
     ) -> InnerResponse<Option<R>> {
         with_style(ui, surface, Action::Secondary, |ui| {
+            let available = ui.available_width().max(1.0);
+            let width = ui.spacing().combo_width.min(available);
+            ui.spacing_mut().combo_width = width;
             let theme = ControlColors::of(ui);
             let palette = UiTokens::for_surface(ui, surface).theme;
             let radius = control_radius(ui.ctx());
@@ -483,6 +486,7 @@ impl Dropdown for ComboBox<'_> {
                 state.corner_radius = radius.into();
             }
             let result = self
+                .truncate()
                 .icon(|ui, rect, visuals, open| {
                     let angle = if open { std::f32::consts::PI } else { 0.0 };
                     paint_chevron(ui, rect.center(), angle, visuals.fg_stroke.color);
@@ -591,9 +595,9 @@ pub fn split_button_with_sense<R>(
     menu_sense: egui::Sense,
     contents: impl FnOnce(&mut Ui, bool) -> R,
 ) -> InnerResponse<(Response, Response, Option<R>)> {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let main = button_with(ui, surface, spec, primary);
+        let main = button_with(ui, surface, spec, primary.truncate());
         let menu = button_with(
             ui,
             surface,
@@ -738,7 +742,7 @@ pub fn button_with(
         match tone {
             ButtonTone::Secondary => {
                 if matches!(style, ButtonStyle::Solid | ButtonStyle::Tonal) {
-                    base = parent.lerp_to_gamma(theme.text, 0.20);
+                    base = parent.lerp_to_gamma(theme.text, 0.17);
                 }
             }
             ButtonTone::Tertiary => {
@@ -746,7 +750,9 @@ pub fn button_with(
                 ink = theme.muted_text;
             }
             ButtonTone::Cancel => {
-                base = parent.lerp_to_gamma(theme.text, 0.10);
+                if style != ButtonStyle::Outline {
+                    base = parent.lerp_to_gamma(theme.text, 0.08);
+                }
                 border = theme.muted_text;
                 ink = theme.text;
             }
@@ -819,7 +825,15 @@ pub fn button_with(
     });
     let (hover, press) = pointer_state(&response);
     if ui.is_rect_visible(response.rect) {
-        let feedback = if style == ButtonStyle::Solid && accent.is_some() {
+        let feedback = if style == ButtonStyle::Outline {
+            let target = accent.unwrap_or(ink);
+            let candidate = fill.lerp_to_gamma(target, hover.mul_add(0.26, press * 0.14));
+            if theme::contrast(ink, candidate) >= theme::TEXT_CONTRAST {
+                candidate
+            } else {
+                emphasized_button_fill(fill, ink, hover, press)
+            }
+        } else if style == ButtonStyle::Solid && accent.is_some() {
             emphasized_button_fill(fill, ink, hover, press)
         } else {
             button_fill(fill, ink, hover, press)
@@ -1330,7 +1344,7 @@ pub fn select_sized<T: Copy + PartialEq>(
     let mut changed = false;
     let combo = ComboBox::from_id_salt(id).selected_text(selected_label);
     let combo = if let Some(width) = width {
-        combo.width(width)
+        combo.width(width.min(ui.available_width()).max(1.0))
     } else {
         combo
     };
@@ -1338,9 +1352,12 @@ pub fn select_sized<T: Copy + PartialEq>(
         .show_select(ui, surface, |ui| {
             for (value, label) in options {
                 let is_selected = *selected == *value;
-                if ui.selectable_label(is_selected, *label).clicked() && !is_selected {
+                if ui
+                    .add(Button::selectable(is_selected, *label).wrap())
+                    .clicked()
+                {
+                    changed |= !is_selected;
                     *selected = *value;
-                    changed = true;
                     ui.close();
                 }
             }
@@ -1602,6 +1619,36 @@ pub fn form_grid(id: impl egui::AsIdSalt) -> egui::Grid {
         .spacing(egui::vec2(SPACE_LARGE, SPACE_MEDIUM))
 }
 
+/// Lays out a label and its field. Labels stack above fields when there is
+/// less than 144 points left for the field in a two-column row.
+pub fn form_row<R>(
+    ui: &mut Ui,
+    label: &str,
+    label_width: f32,
+    field: impl FnOnce(&mut Ui, egui::Id) -> R,
+) -> R {
+    let width = ui.available_width();
+    if width < label_width + SPACE_LARGE + 144.0 {
+        let label = ui.add(egui::Label::new(label).wrap());
+        return field(ui, label.id);
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = SPACE_LARGE;
+        let label = ui
+            .allocate_ui_with_layout(
+                egui::vec2(label_width, single_line_height(ui)),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(label_width);
+                    ui.add(egui::Label::new(label).wrap())
+                },
+            )
+            .inner;
+        layout::bounded_width(ui, ui.available_width(), |ui| field(ui, label.id)).inner
+    })
+    .inner
+}
+
 /// A wrapping inline message. The caller supplies the text, including the
 /// meaning of the state, so its color is only a visual cue.
 pub fn notice(ui: &mut Ui, tone: ButtonTone, text: impl Into<egui::WidgetText>) -> Response {
@@ -1830,6 +1877,7 @@ pub fn text_area_with_options(
         let mut response = egui::ScrollArea::new([!options.wrap, true])
             .id_salt(id.with("scroll"))
             .auto_shrink([false, false])
+            .max_width(inner.x)
             .max_height(inner.y)
             .show(ui, |ui| {
                 ui.set_style(edit_style.clone());
@@ -1875,7 +1923,10 @@ pub fn text_area_with_options(
                 TextAreaCounter::Words(label) => (text.split_whitespace().count(), label),
             };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(format!("{count} {label}"));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(format!("{count} {label}")).weak())
+                        .truncate(),
+                );
             });
         }
         response
@@ -2621,6 +2672,42 @@ mod tests {
             assert!(response.rect.height() > 0.0);
         })
         .drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn outline_buttons_tint_the_face_on_hover_without_growing_the_border() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let ctx = egui::Context::default();
+            UiTokens::install(&ctx, mode, Density::Compact);
+            let frame = |events| {
+                let mut bounds = egui::Rect::NOTHING;
+                let output = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        bounds =
+                            outline_button(ui, Surface::Card, true, Button::new("Details")).rect;
+                    },
+                );
+                let face = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.rect == bounds && rect.fill.is_opaque() => {
+                        Some((rect.fill, rect.stroke.width))
+                    }
+                    _ => None,
+                });
+                output.drop_without_applying_deltas();
+                (bounds, face.expect("outline face"))
+            };
+            let (rect, (idle, border)) = frame(vec![]);
+            let (_, (hover, hover_border)) = frame(vec![egui::Event::PointerMoved(rect.center())]);
+            assert!(
+                theme::contrast(idle, hover) >= 1.25,
+                "{mode:?}: {idle:?} -> {hover:?}"
+            );
+            assert_eq!(border, hover_border);
+        }
     }
 
     #[test]

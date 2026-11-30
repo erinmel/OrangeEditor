@@ -319,7 +319,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   `ControlColors` holds the control roles resolved from the installed
   `theme::Theme` palette. `fields::TextField` is the one single-line
   field: `text_field` and `search` are shorthands, and secret mode with an
-  optional reveal replaces separate password fields. Multiline text goes through
+  optional reveal replaces separate password fields. Text, decorative icons,
+  and inline actions share one vertical centerline. In a narrow field, icon
+  slots and gaps shrink to keep everything on one row. Multiline text goes through
   `text_area_with_options`. `components::switch_with` is the one switch;
   `checkbox` draws simple checkboxes, `check_list` is the one checkbox list
   that `multi_select` and the searchable `MultiSelect` build on, and
@@ -446,7 +448,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   moving gives temporary autoscroll that stops on release. Hosts can turn
   this off through `ScrollViewOptions::middle_autoscroll`.
   `Scrollbar` also exposes a normalized offset, vector rail ticks, grip patterns
-  and optional steppers.
+  and optional steppers. Short rails reserve space for thumb travel and fit
+  within the available slot. A focused rail supports Home and End.
   Hosts can override the thumb radius independently with
   `UiTokens::set_scrollbar_thumb_radius`.
 
@@ -462,8 +465,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   labels from the host.
 
   `PhotoCrop` shows the source and a crop frame with square, fixed-ratio and
-  free aspect modes. Drag the frame or use the arrow keys to pan. The free
-  crop handle resizes both dimensions. Scrolling zooms around the pointer,
+  free aspect modes. Drag inside the frame or use the arrow keys to pan.
+  Eight edge and corner handles resize the frame around the opposite side.
+  Fixed crops preserve their aspect ratio. Scrolling zooms around the pointer,
   and the slider zooms around the center. Quarter-turn and reset controls
   apply to the draft. A square crop can show a circular avatar preview. Hosts
   can validate source file bytes and pixel dimensions with `PhotoLimits` and
@@ -474,15 +478,21 @@ Click either connector, then click the opposite endpoint to wire without draggin
   frame in a 16:9 viewport. Its overlay bar has play, a scrubber with a time
   tooltip, volume and mute, a speed menu and an expanded view. While playing,
   the bar fades after three seconds without pointer movement; it stays while
-  paused or while one of its controls has focus. The focused player answers
+  paused or while one of its controls has focus. The viewport and its bar
+  share playback shortcuts. A speed menu owns its keyboard input while open.
+  The focused player answers
   Space or K, J and L (10 s), Left and Right (5 s), Home, End, Up, Down, M and
   F. `voice::VoiceRecorder` records while the microphone is held. The mic follows
   the pointer without moving the composer or adjacent controls. Slide left to
   preview cancellation, or slide up to preview the lock. Releasing at a target
-  commits it, and moving back clears the preview. Enter or an
+  commits it, and moving back clears the preview. Losing window focus during
+  a hold discards the take. Enter or an
   optional hands-free button starts a locked recording. Escape cancels, a
   short hold is discarded with a hint, and an optional limit stops for review.
-  During capture the composer shows elapsed time and live levels alongside
+  During capture the composer shows elapsed time and scrolls live levels at a
+  fixed pitch per 50 ms of captured audio. The Gallery measures each such
+  interval, even if several arrive between repaints. The waveform holds its
+  position while capture is paused. The composer also has
   pause, resume, stop and discard actions. Send is available after the take
   enters review, when the host can also surface an interrupted capture with
   usable audio. `voice::VoiceMessage` plays a take back in a bubble with a
@@ -495,7 +505,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
 
   Owned overlays keep a viewport-local chain so a format dropdown, condition
   selector or submenu can handle pointer input without dismissing its parent.
-  Menu lists measure labels, shortcuts and icon columns. Custom menu content can
+  Menu lists measure labels, shortcuts and icon columns. Narrow menus prioritize
+  the command label, and tall menus scroll the keyboard selection into view.
+  Custom menu content can
   specify its width. Actions use `CloseSelf`, `CloseAll` or `KeepOpen`.
   Escape dismisses the deepest open overlay. Dropdowns accept an explicit
   button style and support repeated-letter cycling and ranked search. Opening a
@@ -506,9 +518,12 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Structured modal options include three sizes, Escape and backdrop policies,
   optional header dismissal and a typed close reason. The gallery exercises
   these policies with confirmation, form, settings and preview dialogs.
-  Data-table headers and cells share column widths and alignment. Column filters
-  keep validated applied conditions separate from the draft and group identical
-  values by stable keys. The Gallery caches the track order by sort state and
+  Data-table headers and cells share column widths and alignment. The Gallery
+  column popup separates ascending and descending sort, typed conditions, and
+  searchable value checkboxes. The values island spans the popup and reserves a
+  wide scrollbar. Select all results changes only the matching values. Filter
+  changes stay in the draft until Apply, and identical values share stable keys.
+  The Gallery caches the track order by sort state and
   uses stable track identities for focus and activation. Numeric duration input
   accepts seconds, M:SS and H:MM:SS.
   `NumericField<T>` holds a text draft through incomplete edits. It applies a
@@ -518,13 +533,21 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Calendar range selection stores ordered endpoints and draws one band per week
   within valid days. `CalendarMonthPair` keeps two month pages ordered and
   supports adjacent linked pages or independent navigation. Hosts supply
-  date labels and the current date. The gallery includes an agenda, whole-month
-  presets and an alarm that runs while the gallery is open. Clock wheels
-  support keyboard arrows, scrolling and vertical dragging. Scrolling over a
+  date labels and the current date. Inline calendar headers share the width of
+  the month grid, and the year chooser scrolls to the selected year. The Gallery
+  agenda exposes event timing and details on hover. The gallery includes whole-month
+  presets and an alarm that runs while the gallery is open. Clock faces
+  stay centered and scale to the available width. Clock wheels center each
+  caption under its column and support keyboard arrows, scrolling and vertical dragging. Scrolling over a
   wheel changes its value without scrolling the surrounding form. Keyboard activation
   of the clock picker focuses the hour wheel. Confirming publishes the draft
   and returns focus to the launcher. Escape returns focus and discards the
-  draft. Repeating intervals carry their own unit.
+  draft. Date and time popups provide scrolling when the viewport is short.
+  Calendar arrow navigation preserves the weekday when moving by a week.
+  Repeating intervals carry their own unit.
+  Full pagination includes first and last controls, numbered pages and a
+  validated jump field. The Gallery shows actual page slices and keeps the
+  first visible item in view when the page size changes.
 
   A range slider keeps both bounds independently focusable even when they meet.
   A pointer drag starting at coincident bounds chooses the bound in the drag
@@ -565,7 +588,10 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Home/End to jump to the clip boundaries. The gallery also exposes playback
   speed, volume, mute and a sample detail window. Its built-in example is
   generated percussion PCM. The gallery audio
-  recorder captures up to 30 seconds of mono audio from the default input.
+  recorder captures up to 30 seconds of mono audio from the selected microphone
+  or the system default. The Gallery refreshes the camera and input-device lists
+  in the background while their controls are visible and identifies the default
+  playback output. Discovery does not initiate capture.
   Its elapsed display follows captured frames.
   If active input stops delivering frames for three seconds, the Gallery
   stops capture and keeps usable audio for review. It offers a retry when
@@ -576,11 +602,18 @@ Click either connector, then click the opposite endpoint to wire without draggin
   audio. The inline controls include seeking, volume, mute and an expanded
   view. Playback and seeking map audio to elapsed seconds and the picture
   continues when the audio ends early. Transport icons ease during playback.
+  The Gallery uploads directly from the decoded clip's borrowed frame pixels.
   The native video and camera backend uses Windows Media Foundation. The
   camera picker also offers Off and a generated test feed, with a retry
   action when device capture fails or is interrupted. Device transitions run
   off the UI thread and release the previous source before opening another.
-  Live camera startup times out if it receives no frames.
+  Live camera startup times out if it receives no frames. The Windows camera
+  preview defaults to a 1280 × 720 limit and prefers a nominal 30 fps mode
+  within that limit, then the highest available resolution at that cadence.
+  If fitting modes cannot deliver smooth capture, an oversized mode can be
+  selected and scaled down. A pending shutter cancels when the preview loses
+  its frame. Camera review actions wrap on narrow cards, and a short video
+  viewport can retain the scrubber when the full control bar cannot fit.
   Product hosts can supply decoded video textures and attach
   a platform adapter to `CameraFrameSource`, which provides nonblocking frames
   to the shared camera preview. The shared preview supports mirroring and
@@ -590,7 +623,10 @@ Click either connector, then click the opposite endpoint to wire without draggin
   20 Hz–20 kHz plot, a 2048-sample Hann FFT of a 48 kHz synthetic trumpet and a
   post-EQ waveform. The plot labels response gain in dB and spectrum level in
   dBFS. Its stereo meters use separate peak, RMS and held
-  values, 6 dB ticks, and per-channel clipping latches. The demonstration runs
+  values, 6 dB ticks, and per-channel clipping latches. Narrow meters retain
+  both channels and clip resets with fewer scale labels. The audio player
+  places the volume slider on its own line when the action row runs out of
+  room. The demonstration runs
   on the UI side and uses a pausable signal. Visible signal displays target 60 Hz and the spectrum targets 30 Hz. Pausing or scrolling all live displays out of view suspends signal processing. EQ response samples are cached by band settings, sample rate and plot resolution.
   Continuous and stepped sliders share a thin rail and a thumb. `SliderStyle` sets
   how they look, for the whole application (`install`) or a group of sliders (`scope`):
@@ -905,7 +941,9 @@ overflow from the keyboard focuses its first enabled command. Escape or
 choosing a command returns focus to the overflow button. Resizing the bar moves
 focus through overflow and back to the displaced command when it fits again.
 Each dock rail uses Up/Down in visual order and offers its context menu on
-Shift+F10. The command palette shows unavailable matches with their reasons,
+Shift+F10. Narrow rails keep their icons centered, and the side and bottom
+panes shrink with the viewport to keep room for the central workspace.
+The command palette shows unavailable matches with their reasons,
 uses the current shortcut from the workspace or a focused bar, and returns
 focus to its launcher when it closes. Escape from Quick Add restores workspace
 focus. The spectrum band
@@ -990,12 +1028,12 @@ default fonts across platforms.
 | Search | Use `controls::search` for dock lists. Inset the field from the dock edge. Center the icon, text, and clear action vertically within the input. Keep hint copy short enough for a sidebar. Clearing the text returns focus to the field. |
 | Primary button | Use `Action::Primary` for the main confirmation in a dialog. The selection color supplies its fill and border. |
 | Secondary button | Use `Action::Secondary` for ordinary commands with a neutral fill. |
-| Outlined button | Use `Action::Outline` for Cancel, Close, and secondary dialog actions. Its resting fill matches the surrounding surface. |
+| Outlined button | Use `Action::Outline` for Cancel, Close, and secondary dialog actions. Its resting fill matches the surrounding surface. Hover and press tint the face while keeping the outline width. |
 | Destructive button | Use `Action::Destructive` for commands that remove saved data. Pair a restrained error tint with an explicit label. Clear log is a neutral command with a centered trash icon and is disabled for an empty log. |
 | Toggle | Use `Action::Toggle` for pressed commands and filters, and the labeled toggle for a Boolean setting. Keep inactive toggles flat. Toggle and segmented controls share the selection fill and focus color. |
 | Menu row | Use `menu::row` or `menu::row_with_icon` for context commands. Center icons and text on the same row, align labels to the leading edge, and place shortcut labels at the trailing edge. |
 | Toolbar | Use `action_row` when actions precede a search field. Search fills the remaining width or wraps below when the dock is narrow. |
-| Form | Use `form_grid` for labels and fields, with shared column and row spacing. Single-line fields center text vertically. |
+| Form | Use `form_row` for responsive labels and fields. It keeps label columns aligned in wide forms and stacks labels above their fields in narrow forms. Use `form_grid` for fixed-width grids. Single-line fields center text vertically. |
 | Calendar | Use `calendar_month_styled` for bounded inline month grids and `CalendarDate::show_picker_styled` for popup dates. Hosts can set weekend colors, per-date ink and fill, localized status markers, and unavailable dates. Give adjacent months separate identities and pass the same `CalendarRange` to both. |
 | Table | Use `table_cell_styled` for reserved column widths, alignment and optional tonal fills. Apply stripe colors at the row level. Validate a `ColumnFilterDraft` against the column's kind before replacing the active filter. Key distinct values independently of row order and scope bulk inclusion changes to the visible values. |
 | Window and popup | Use `dialog_window`, `modal`, or `anchored_popup` for shared surface, radius, border and inset. Nest owned popups inside their parent content. Escape dismisses the deepest popup first. A backdrop click dismisses the menu chain before its modal, and releasing a resize drag outside keeps the chain open. Keep explicit command and close actions with the caller. |

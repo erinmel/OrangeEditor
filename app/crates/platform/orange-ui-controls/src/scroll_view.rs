@@ -221,7 +221,9 @@ impl ScrollView {
         };
         let key = id.with("rail-reveal");
         let opacity = motion.animate(ui, key, target, crate::Motion::Overlay);
-        let floating_width = if crate::AnimationConfig::is_disabled(ui) {
+        let floating_width = if !overlay && self.thumb == ThumbShape::WidePill {
+            width
+        } else if crate::AnimationConfig::is_disabled(ui) {
             width + 2.0 * f32::from(edge)
         } else {
             let expand =
@@ -528,11 +530,14 @@ impl Scrollbar<'_> {
         let horizontal = self.orientation == Orientation::Horizontal;
         let axis = usize::from(!horizontal);
         let cross = 1 - axis;
-        let mut dimensions = egui::Vec2::splat(tokens.density.spacing().md + 4.0);
-        dimensions[axis] = length.max(0.0);
+        let available = ui.available_size_before_wrap().max(Vec2::ZERO);
+        let mut dimensions = egui::Vec2::splat(tokens.density.spacing().md + 4.0).min(available);
+        dimensions[axis] = length.max(0.0).min(available[axis]);
         let (rect, container) = ui.allocate_exact_size(dimensions, egui::Sense::hover());
         let button_size = dimensions[cross];
-        let buttons = self.buttons.filter(|_| length >= 4.0 * button_size);
+        let buttons = self
+            .buttons
+            .filter(|_| button_size >= 9.0 && dimensions[axis] >= 4.0 * button_size);
         let mut rail = rect;
         if buttons.is_some() {
             rail.min[axis] += button_size;
@@ -541,17 +546,22 @@ impl Scrollbar<'_> {
         let before = *offset;
         *offset = zero_if_invalid(*offset);
         let visible = zero_if_invalid(visible_fraction);
-        let mut response = ui
-            .interact(
-                rail,
-                container.id.with("rail"),
-                egui::Sense::click_and_drag(),
-            )
-            .accessible_name(label);
         let track_length = rail.size()[axis];
-        let handle_len = (track_length * visible).max(28.0).min(track_length);
+        let minimum = (track_length * 0.6).min(28.0);
+        let handle_len = (track_length * visible).max(minimum);
         let travel = (track_length - handle_len).max(0.0);
+        let sense = if travel > 0.0 {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::hover()
+        };
+        let mut response = ui.interact(rail, container.id.with("rail"), sense);
         if travel > 0.0 {
+            if response.clicked_by(PointerButton::Primary)
+                || response.drag_started_by(PointerButton::Primary)
+            {
+                response.request_focus();
+            }
             if let Some(position) = response.interact_pointer_pos() {
                 let grab = response.id.with("grab");
                 let thumb_top = rail.min[axis] + travel * *offset;
@@ -572,9 +582,21 @@ impl Scrollbar<'_> {
                 [egui::Key::ArrowUp, egui::Key::ArrowDown]
             };
             if response.has_focus() {
-                let [back, forward] = crate::consume_plain_keys(ui, [previous, next]);
+                let [back, forward, first, last] = crate::consume_plain_keys(
+                    ui,
+                    [previous, next, egui::Key::Home, egui::Key::End],
+                );
                 let step = buttons.map_or(0.05, |buttons| zero_if_invalid(buttons.fraction));
-                *offset = (*offset + step * (f32::from(forward) - f32::from(back))).clamp(0.0, 1.0);
+                if back || forward {
+                    ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                }
+                *offset = if first {
+                    0.0
+                } else if last {
+                    1.0
+                } else {
+                    (*offset + step * (f32::from(forward) - f32::from(back))).clamp(0.0, 1.0)
+                };
             }
             if let Some(buttons) = buttons {
                 for (index, label) in [buttons.previous, buttons.next].into_iter().enumerate() {
@@ -612,6 +634,17 @@ impl Scrollbar<'_> {
         } else {
             *offset = 0.0;
         }
+        response.widget_info(|| {
+            egui::WidgetInfo::slider(
+                response.enabled() && travel > 0.0,
+                f64::from(*offset),
+                label,
+            )
+        });
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_min_numeric_value(0.0);
+            node.set_max_numeric_value(1.0);
+        });
         let painter = ui.painter_at(rect);
         if self.rail != RailStyle::Hidden {
             painter.rect(
@@ -695,6 +728,55 @@ fn zero_if_invalid(value: f32) -> f32 {
         value.clamp(0.0, 1.0)
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn short_scrollbar_fits_its_column_and_still_reaches_both_ends() {
+    let ctx = egui::Context::default();
+    let mut offset = 0.5;
+    for (key, expected) in [
+        (None, 0.5),
+        (Some(egui::Key::End), 1.0),
+        (Some(egui::Key::Home), 0.0),
+    ] {
+        let events = key
+            .into_iter()
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(22.0);
+                let before = ui.available_rect_before_wrap();
+                let response = Scrollbar {
+                    orientation: Orientation::Horizontal,
+                    ..Default::default()
+                }
+                .show(
+                    ui,
+                    UiTokens::resolve(ui.ctx()),
+                    &mut offset,
+                    0.25,
+                    200.0,
+                    "Position",
+                );
+                assert!(before.contains_rect(response.rect));
+                response.request_focus();
+            },
+        )
+        .drop_without_applying_deltas();
+        assert_eq!(offset, expected);
     }
 }
 
@@ -899,7 +981,7 @@ fn adjacent_views_keep_autoscroll_on_the_clicked_view() {
 #[cfg(test)]
 #[test]
 fn animated_gutter_fades_without_changing_content_size() {
-    for pixels_per_point in [1.0, 2.0] {
+    for pixels_per_point in [1.0, 1.5, 2.0] {
         check_animated_gutter(pixels_per_point);
     }
 }

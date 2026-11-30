@@ -1,7 +1,7 @@
 //! Typed conditions and distinct-value filtering for table columns.
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum Condition {
     #[default]
     Any,

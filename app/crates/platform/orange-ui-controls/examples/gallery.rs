@@ -1248,18 +1248,6 @@ fn action<'a>(ui: &mut Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
     )
 }
 
-/// A secondary command in a dialog footer.
-fn dialog_action<'a>(ui: &mut Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
-    use orange_ui_controls::{Action, Surface};
-    orange_ui_controls::button(
-        ui,
-        Surface::Dialog,
-        Action::Secondary,
-        true,
-        egui::Button::new(text),
-    )
-}
-
 /// A command row inside a popup menu.
 fn menu_action<'a>(ui: &mut Ui, text: impl egui::IntoAtoms<'a>) -> egui::Response {
     use orange_ui_controls::{Action, Surface};

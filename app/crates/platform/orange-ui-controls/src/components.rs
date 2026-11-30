@@ -103,11 +103,12 @@ pub fn switch_with(
     } else {
         0.0
     };
-    let track_height = if inside.is_some() {
+    let track_height = (if inside.is_some() {
         height * 0.82
     } else {
         height * 0.60
-    };
+    })
+    .min(track_width);
     let track = Rect::from_min_size(
         rect.left_center() + vec2(track_left, -track_height * 0.5),
         vec2(track_width, track_height),

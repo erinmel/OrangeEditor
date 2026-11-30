@@ -40,9 +40,12 @@ pub fn rail_button(
     sense: egui::Sense,
     paint_icon: impl FnOnce(&egui::Ui, egui::Rect, egui::Color32),
 ) -> egui::Response {
-    use egui::{Align2, Rect, StrokeKind, TextStyle, Vec2, pos2, vec2};
+    use egui::{Rect, StrokeKind, TextStyle, Vec2, pos2, vec2};
 
-    let width = label.map_or(26.0, |_| (ui.available_width() - 4.0).max(26.0));
+    let available = ui.available_size_before_wrap().x.max(0.0);
+    let width = label
+        .map_or(26.0, |_| (available - 4.0).max(26.0))
+        .min(available);
     let (_, rect) = ui.allocate_space(vec2(width, 26.0));
     let response = ui.interact(rect, id, sense);
     let visuals = ui.visuals();
@@ -68,21 +71,60 @@ pub fn rail_button(
             StrokeKind::Inside,
         );
     }
-    paint_icon(
-        ui,
-        Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), Vec2::splat(18.0)),
-        ink,
-    );
-    if let Some(label) = label {
-        ui.painter_at(rect).text(
-            pos2(rect.left() + 27.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
+    let icon_slot = width.min(26.0);
+    if icon_slot > 0.0 {
+        paint_icon(
+            ui,
+            Rect::from_center_size(
+                pos2(rect.left() + icon_slot * 0.5, rect.center().y),
+                Vec2::splat((icon_slot - 4.0).clamp(0.0, 18.0)),
+            ),
+            ink,
+        );
+    }
+    if let Some(label) = label
+        && width > 31.0
+    {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            label.to_owned(),
             TextStyle::Small.resolve(ui.style()),
+            ink,
+        );
+        job.wrap.max_width = width - 31.0;
+        job.wrap.max_rows = 1;
+        let painter = ui.painter_at(rect);
+        let galley = painter.layout_job(job);
+        painter.galley(
+            pos2(rect.left() + 27.0, rect.center().y - galley.size().y * 0.5),
+            galley,
             ink,
         );
     }
     response
+}
+
+#[cfg(test)]
+#[test]
+fn narrow_rail_button_keeps_its_icon_centered_in_both_axes() {
+    for width in [12.0, 26.0] {
+        egui::Context::default()
+            .run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                let mut icon = egui::Rect::NOTHING;
+                let response = rail_button(
+                    ui,
+                    egui::Id::unique("rail-icon"),
+                    false,
+                    Some("Long rail label"),
+                    egui::Sense::click(),
+                    |_, rect, _| icon = rect,
+                );
+                assert_eq!(response.rect.width(), width);
+                assert!(response.rect.contains_rect(icon));
+                assert_eq!(response.rect.center(), icon.center());
+            })
+            .drop_without_applying_deltas();
+    }
 }
 
 /// Spacing items used by command bars and dock rails.

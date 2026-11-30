@@ -45,6 +45,7 @@ pub fn range_slider(
         span * 0.01
     };
     let inset = (rect.width() * 0.25).min(8.0);
+    let scale = inset / 8.0;
     let travel = rect.left() + inset..=rect.right() - inset;
     let position = |value| egui::lerp(travel.clone(), (value - start) / span);
     let midpoint = position(values[0]).midpoint(position(values[1]));
@@ -128,11 +129,15 @@ pub fn range_slider(
     let theme = tokens.theme;
     let painter = ui.painter_at(rect);
     let y = rect.center().y;
-    painter.hline(travel.clone(), y, Stroke::new(4.0, theme.bg_input()));
+    painter.hline(
+        travel.clone(),
+        y,
+        Stroke::new(4.0 * scale, theme.bg_input()),
+    );
     painter.hline(
         position(values[0])..=position(values[1]),
         y,
-        Stroke::new(4.0, theme.primary),
+        Stroke::new(4.0 * scale, theme.primary),
     );
     for (index, handle) in handles.iter().enumerate() {
         handle.widget_info(|| {
@@ -153,15 +158,58 @@ pub fn range_slider(
             _ => crate::pointer_state(handle),
         };
         let (fill, feedback) = crate::thumb_face(theme, theme.text, (hover, press));
-        painter.circle(center, 6.0 + hover * 0.85 + press * 0.45, fill, feedback);
+        painter.circle(
+            center,
+            (6.0 + hover * 0.85 + press * 0.45) * scale,
+            fill,
+            Stroke::new(feedback.width * scale, feedback.color),
+        );
         if crate::visible_focus(ui, handle) {
-            painter.circle_stroke(center, 8.0, theme.focus_ring);
+            let focus = theme.focus_ring;
+            painter.circle_stroke(
+                center,
+                (8.0 - focus.width * 0.5).max(0.0) * scale,
+                Stroke::new(focus.width * scale, focus.color),
+            );
         }
     }
     if *values != old {
         response.mark_changed();
     }
     response
+}
+
+#[cfg(test)]
+#[test]
+fn endpoint_thumbs_fit_inside_a_narrow_track() {
+    let ctx = egui::Context::default();
+    let mut bounds = Rect::NOTHING;
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.set_width(12.0);
+        bounds = range_slider(
+            ui,
+            Id::unique("narrow-range"),
+            &mut [0.0, 1.0],
+            0.0..=1.0,
+            0.1,
+            ["Low", "High"],
+        )
+        .rect;
+    });
+    let mut count = 0;
+    for shape in &output.shapes {
+        if let egui::Shape::Circle(circle) = &shape.shape {
+            assert_eq!(circle.center.y, bounds.center().y);
+            let diameter = 2.0 * (circle.radius + circle.stroke.width * 0.5);
+            assert!(bounds.contains_rect(Rect::from_center_size(
+                circle.center,
+                egui::Vec2::splat(diameter)
+            )));
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+    output.drop_without_applying_deltas();
 }
 
 #[cfg(test)]

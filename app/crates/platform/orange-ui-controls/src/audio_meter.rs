@@ -97,10 +97,11 @@ pub fn stereo_meter(
 ) -> Response {
     let vertical = orientation == MeterOrientation::Vertical;
     let h = tokens.density.row_height();
+    let available = ui.available_size_before_wrap().x.max(0.0);
     let size = if vertical {
-        vec2(82.0, h * 6.0 + 16.0)
+        vec2(82.0_f32.min(available), h * 6.0 + 16.0)
     } else {
-        vec2(ui.available_width(), h * 2.15)
+        vec2(available, h * 2.15)
     };
     let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(outer) {
@@ -108,13 +109,23 @@ pub fn stereo_meter(
     }
     let theme = tokens.theme;
     let pixel = ui.ctx().pixels_per_point().recip();
+    let show_vertical_scale = outer.width() >= h + 32.0;
     let lanes = if vertical {
         Rect::from_min_max(
             outer.min + vec2(0.0, 18.0),
-            pos2(outer.left() + h, outer.bottom() - 16.0),
+            pos2(
+                if show_vertical_scale {
+                    outer.left() + h
+                } else {
+                    outer.right()
+                },
+                outer.bottom() - 16.0,
+            ),
         )
     } else {
-        Rect::from_min_max(outer.min + vec2(22.0, 3.0), outer.max - vec2(19.0, 17.0))
+        let lead = (outer.width() * 0.25).min(22.0);
+        let tail = (outer.width() * 0.25).min(19.0);
+        Rect::from_min_max(outer.min + vec2(lead, 3.0), outer.max - vec2(tail, 17.0))
     };
     if !lanes.is_positive() {
         return response;
@@ -129,41 +140,60 @@ pub fn stereo_meter(
         floor: MIN_DBFS,
         zoom: 1.0,
     };
+    let divider = if vertical {
+        lanes.width()
+    } else {
+        lanes.height()
+    };
+    let half_gap = (pixel * 0.5).min(divider * 0.15);
     for (index, level) in channels.iter_mut().enumerate() {
         let lane = if vertical {
             let mid = lanes.center().x;
             if index == 0 {
-                Rect::from_min_max(lanes.min, pos2(mid - pixel * 0.5, lanes.bottom()))
+                Rect::from_min_max(lanes.min, pos2(mid - half_gap, lanes.bottom()))
             } else {
-                Rect::from_min_max(pos2(mid + pixel * 0.5, lanes.top()), lanes.max)
+                Rect::from_min_max(pos2(mid + half_gap, lanes.top()), lanes.max)
             }
         } else {
             let mid = lanes.center().y;
             if index == 0 {
-                Rect::from_min_max(lanes.min, pos2(lanes.right(), mid - pixel * 0.5))
+                Rect::from_min_max(lanes.min, pos2(lanes.right(), mid - half_gap))
             } else {
-                Rect::from_min_max(pos2(lanes.left(), mid + pixel * 0.5), lanes.max)
+                Rect::from_min_max(pos2(lanes.left(), mid + half_gap), lanes.max)
             }
         };
         face.lane(lane, *level);
-        let label = if vertical {
-            lane.center_bottom() + vec2(0.0, 8.0)
+        let caption = if vertical {
+            Rect::from_min_max(
+                pos2(lane.left(), lanes.bottom()),
+                pos2(lane.right(), outer.bottom()),
+            )
         } else {
-            lane.left_center() - vec2(11.0, 0.0)
+            Rect::from_min_max(
+                pos2(outer.left(), lane.top()),
+                pos2(lanes.left(), lane.bottom()),
+            )
         };
-        painter.text(
-            label,
-            Align2::CENTER_CENTER,
-            names[index],
-            font.clone(),
-            theme.text_primary(),
-        );
+        let ink = theme.text_primary();
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(names[index].to_owned(), font.clone(), ink);
+        job.wrap.max_width = caption.width();
+        job.wrap.max_rows = 1;
+        let galley = painter.layout_job(job);
+        painter
+            .with_clip_rect(caption)
+            .galley(caption.center() - galley.size() * 0.5, galley, ink);
         let center = if vertical {
             lane.center_top() - vec2(0.0, 8.0)
         } else {
-            lane.right_center() + vec2(9.0, 0.0)
+            pos2(lane.right().midpoint(outer.right()), lane.center().y)
         };
-        let hit = Rect::from_center_size(center, vec2(15.0, 15.0));
+        let slot = if vertical {
+            Rect::from_x_y_ranges(lane.x_range(), outer.y_range())
+        } else {
+            Rect::from_x_y_ranges(outer.x_range(), lane.y_range())
+        };
+        let hit = Rect::from_center_size(center, vec2(15.0, 15.0)).intersect(slot);
         let reset = ui.interact(hit, response.id.with(index), Sense::click());
         reset.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, reset.enabled(), reset_labels[index])
@@ -171,11 +201,17 @@ pub fn stereo_meter(
         if reset.clicked() {
             level.clipped = false;
         }
-        face.clip_light(center, level.clipped);
+        MeterFace {
+            zoom: (hit.width().min(hit.height()) / 8.0).min(1.0),
+            ..face
+        }
+        .clip_light(center, level.clipped);
         theme.focus(ui, &reset);
         reset.on_hover_text(reset_labels[index]);
     }
-    face.scale(lanes, STEREO_TICKS);
+    if !vertical || show_vertical_scale {
+        face.scale(lanes, STEREO_TICKS);
+    }
     response
 }
 
@@ -593,8 +629,7 @@ fn paint_scale(
             painter.vline(at, lanes.bottom()..=lanes.bottom() + 4.0 * zoom, stroke);
             if lanes.width() >= 280.0
                 || db % 12 == 0 && lanes.width() >= 150.0
-                || f32::from(db) == floor
-                || db == 0
+                || lanes.width() >= 32.0 && (f32::from(db) == floor || db == 0)
             {
                 painter.text(
                     pos2(at, lanes.bottom() + 5.0 * zoom),
@@ -611,6 +646,39 @@ fn paint_scale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_meters_fit_a_compact_column_in_both_orientations() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(24.0);
+            let tokens = UiTokens::resolve(ui.ctx());
+            let bounds = ui.available_rect_before_wrap();
+            for orientation in [MeterOrientation::Vertical, MeterOrientation::Horizontal] {
+                let mut levels = [ChannelLevel::default(); 2];
+                let meter = stereo_meter(
+                    ui,
+                    tokens,
+                    orientation,
+                    MeterStyle::Segmented,
+                    &mut levels,
+                    ["Left", "Right"],
+                    ["Reset left", "Reset right"],
+                );
+                assert!(bounds.contains_rect(meter.rect));
+                let lights = [0usize, 1].map(|index| {
+                    let light = ui
+                        .ctx()
+                        .read_response(meter.id.with(index))
+                        .expect("clip reset remains available");
+                    assert!(meter.rect.contains_rect(light.rect));
+                    light.rect
+                });
+                assert!(!lights[0].intersects(lights[1]));
+            }
+        })
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn rms_meter_shares_ballistics_at_the_trigger_floor_and_clears_on_disconnect() {

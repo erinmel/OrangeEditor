@@ -2719,6 +2719,7 @@ fn text_field(
         let field = ui.add(
             egui::TextEdit::singleline(typed)
                 .hint_text(hint)
+                .align(egui::Align2::LEFT_CENTER)
                 .desired_width(ui.available_width().max(40.0)),
         );
         if cleared {

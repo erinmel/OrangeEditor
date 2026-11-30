@@ -141,19 +141,22 @@ pub fn toolbar_overflow_with_sense(
     sense: egui::Sense,
     show: impl FnOnce(&mut Ui, bool),
 ) -> Response {
-    let trigger = crate::icon_button_with_sense(
-        ui,
-        ui.spacing().interact_size.y,
-        None,
-        None,
-        sense,
-        |ui, rect, ink| {
-            for x in [-4.0, 0.0, 4.0] {
-                ui.painter()
-                    .circle_filled(rect.center() + egui::vec2(x, 0.0), 1.25, ink);
-            }
-        },
-    )
+    let width = ui
+        .spacing()
+        .interact_size
+        .y
+        .min(ui.available_width())
+        .max(0.0);
+    let trigger = crate::icon_button_with_sense(ui, width, None, None, sense, |ui, rect, ink| {
+        let scale = (rect.width() / 12.0).min(1.0);
+        for x in [-4.0, 0.0, 4.0] {
+            ui.painter().circle_filled(
+                rect.center() + egui::vec2(x * scale, 0.0),
+                1.25 * scale,
+                ink,
+            );
+        }
+    })
     .accessible_name(label)
     .on_hover_text(label);
     let id = trigger.id.with("toolbar-overflow");
@@ -542,5 +545,18 @@ mod tests {
             fit_toolbar(75.0, 15.0, &[0, 1, 0, 3], measure),
             [true, true, false, true]
         );
+    }
+
+    #[test]
+    fn toolbar_overflow_anchor_fits_a_column_narrower_than_the_icon() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(14.0);
+            let bounds = ui.available_rect_before_wrap();
+            let trigger = toolbar_overflow(ui, "More commands", |_| {});
+            assert_eq!(trigger.rect.width(), 14.0);
+            assert!(bounds.contains_rect(trigger.rect));
+        })
+        .drop_without_applying_deltas();
     }
 }

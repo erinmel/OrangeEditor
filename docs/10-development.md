@@ -51,7 +51,9 @@ each regression found. There is no upfront fixture suite and no coverage target.
 - `orange-testkit` holds stable IDs and small graph builders for host and service tests.
 - Audio device checks use the `audio-device-tests` feature. Select the test by name
   for the input, output or application capture being qualified. The Linux
-  per-application check also requires `ORANGE_AUDIO_TEST_APP`.
+  per-application check also requires `ORANGE_AUDIO_TEST_APP`. Live microphone
+  checks require `ORANGE_RUN_MICROPHONE_TESTS=1` locally and skip when `CI` or
+  `GITHUB_ACTIONS` is set.
 - The OS credential store round trip uses the `os-vault-tests` feature.
 - Socket fixtures with local servers run in the automated suite. Checks that need
   a public endpoint or running broker use the `network-service-tests` feature.
@@ -98,6 +100,13 @@ Current figures (Windows 11, release build, 5,000-node graph):
 Host bounds: at most 4,096 effects wait for a worker (`HostOptions::max_queued_effects`;
 past it a node fails with `host/Busy`); an observer that reads slowly loses telemetry,
 counted, but never a flow's lifecycle events.
+
+## Gallery media tests
+
+The shared controls and Gallery tests use synthetic input for microphone
+capture and recorder gestures. The test runner does not open a microphone,
+including when invoked with `--include-ignored`. Check physical input and
+output devices interactively in the Gallery.
 
 ## Git workflow
 

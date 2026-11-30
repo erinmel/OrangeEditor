@@ -27,6 +27,140 @@ fn key(key: Key) -> Event {
 }
 
 #[test]
+fn split_action_keeps_its_secondary_trigger_inside_a_narrow_panel() {
+    Context::default()
+        .run_ui(input(108.0, Vec::new()), |ui| {
+            use orange_ui_controls::{
+                ButtonSpec, ButtonStyle, ButtonTone, Surface, split_button_with_sense,
+            };
+            let bounds = ui.available_rect_before_wrap();
+            let split = split_button_with_sense(
+                ui,
+                Surface::Card,
+                ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Primary),
+                egui::Button::new("Save a copy of the selected project"),
+                "Save options",
+                Sense::click(),
+                |_, _| {},
+            );
+            let (main, menu, _) = split.inner;
+            assert!(bounds.contains_rect(main.rect));
+            assert!(bounds.contains_rect(menu.rect));
+            assert!(!main.rect.intersects(menu.rect));
+        })
+        .drop_without_applying_deltas();
+}
+
+#[test]
+fn decorated_password_field_stays_bounded_when_the_panel_resizes() {
+    let ctx = Context::default();
+    let mut value = String::from("a long password");
+    let mut revealed = false;
+    for (width, scale) in [(94.0, 2.0), (420.0, 1.0), (110.0, 1.5)] {
+        let mut raw = input(width, Vec::new());
+        raw.viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        ctx.run_ui(raw, |ui| {
+            let bounds = ui.available_rect_before_wrap();
+            let response = TextField {
+                leading: Some("•".into()),
+                trailing: Some("*".into()),
+                clear_label: Some("Clear password"),
+                secret: Some(Secret {
+                    revealed: Some(&mut revealed),
+                    reveal_label: "Show password",
+                    hide_label: "Hide password",
+                }),
+                ..TextField::default()
+            }
+            .show(ui, egui::Id::unique("responsive-password"), &mut value);
+            assert!(bounds.contains_rect(response.rect));
+            assert!(ui.min_rect().right() <= bounds.right());
+        })
+        .drop_without_applying_deltas();
+    }
+}
+
+#[test]
+fn form_rows_keep_long_dropdowns_and_multiline_fields_inside_the_column() {
+    use orange_ui_controls::{
+        Surface, TextAreaOptions, form_row, select_sized, text_area_with_options,
+    };
+
+    let context = Context::default();
+    let id = egui::Id::unique("responsive-form");
+    let mut text = "Unwrapped content ".repeat(30);
+    let mut selection = 0;
+    let long_name = "A very long project name from a shared workspace";
+    for (width, scale) in [(440.0, 1.0), (180.0, 1.5), (440.0, 2.0)] {
+        let mut frame = input(width, vec![]);
+        frame
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        context
+            .run_ui(frame, |ui| {
+                let bounds = ui.available_rect_before_wrap();
+                let combo = form_row(ui, "Project destination", 112.0, |ui, label| {
+                    let column = ui.available_rect_before_wrap();
+                    let response = select_sized(
+                        ui,
+                        Surface::Dialog,
+                        id.with("project"),
+                        &mut selection,
+                        long_name,
+                        &[(0, long_name)],
+                        Some(200.0),
+                    )
+                    .labelled_by(label);
+                    assert!(
+                        response.rect.left() >= column.left()
+                            && response.rect.right() <= column.right(),
+                        "{column:?} vs {:?}",
+                        response.rect
+                    );
+                    response.rect
+                });
+                let notes = form_row(ui, "Notes", 112.0, |ui, label| {
+                    let column = ui.available_rect_before_wrap();
+                    text_area_with_options(
+                        ui,
+                        Surface::Dialog,
+                        id.with("notes"),
+                        &mut text,
+                        "",
+                        TextAreaOptions {
+                            wrap: false,
+                            ..Default::default()
+                        },
+                    )
+                    .labelled_by(label);
+                    let painted = ui.min_rect();
+                    assert!(
+                        painted.right() <= column.right(),
+                        "{column:?} vs {painted:?}"
+                    );
+                    column.left()
+                });
+                assert_eq!(combo.left(), notes);
+                if width > 200.0 {
+                    assert!(combo.left() > bounds.left() + 112.0);
+                } else {
+                    assert_eq!(combo.left(), bounds.left());
+                    assert!(combo.top() > bounds.top());
+                }
+                assert!(ui.min_rect().right() <= bounds.right());
+            })
+            .drop_without_applying_deltas();
+    }
+    assert_eq!(selection, 0);
+    assert_eq!(text, "Unwrapped content ".repeat(30));
+}
+
+#[test]
 fn text_area_keeps_its_editor_accessible_with_a_word_counter_and_limit() {
     use orange_ui_controls::{Surface, TextAreaCounter, TextAreaOptions, text_area_with_options};
 

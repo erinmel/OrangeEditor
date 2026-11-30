@@ -308,8 +308,8 @@ pub(crate) fn capture(
             let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source, &attributes) }
                 .map_err(system("Opening the camera"))?;
             select_only(&reader, FIRST_VIDEO).map_err(system("Opening the camera"))?;
-            choose_capture_format(&reader, options);
-            let layout = rgb32(&reader).map_err(system("Choosing a camera format"))?;
+            let layout =
+                camera_layout(&reader, options).map_err(system("Choosing a camera format"))?;
             Ok((session, device, reader, layout))
         });
         let (session, device, reader, mut layout) = match opened {
@@ -344,12 +344,13 @@ pub(crate) fn capture(
                 layout = changed;
             }
             if let Some(image) = sample.as_ref().and_then(|sample| frame(sample, &layout)) {
-                feed.publish(fit_into(
-                    &image,
-                    options.max_width,
-                    options.max_height,
-                    false,
-                ));
+                let image = if image.width > options.max_width || image.height > options.max_height
+                {
+                    fit_into(&image, options.max_width, options.max_height, false)
+                } else {
+                    image
+                };
+                feed.publish(image);
                 on_frame();
             }
         }
@@ -539,16 +540,10 @@ fn decode_audio(url: &HSTRING, options: DecodeOptions) -> Result<Vec<f32>, Media
     Ok(mono)
 }
 
-/// Picks the camera's own format before conversion: an uncompressed one (NV12 or YUY2)
-/// that fits the preview, at a usable frame rate. Letting the reader take the
-/// camera's default can start a full-HD MJPEG stream whose hardware decoder fails to
-/// start, and a preview has no use for more pixels than it shows.
-fn choose_capture_format(reader: &IMFSourceReader, options: CameraOptions) {
-    let limit = (options.max_width.max(640), options.max_height.max(480));
-    let mut best: Option<(
-        (u8, bool, usize, u32),
-        windows::Win32::Media::MediaFoundation::IMFMediaType,
-    )> = None;
+/// Prefers a smooth preview and then detail within its upload budget. MJPEG is
+/// a useful option on USB cameras that only offer HD at 30 fps with compression.
+fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> windows_core::Result<Layout> {
+    let mut modes = Vec::new();
     for index in 0.. {
         // SAFETY: indexes past the last type return MF_E_NO_MORE_TYPES, which ends the loop.
         let Ok(native) = (unsafe { reader.GetNativeMediaType(FIRST_VIDEO, index) }) else {
@@ -563,26 +558,68 @@ fn choose_capture_format(reader: &IMFSourceReader, options: CameraOptions) {
             )
         };
         let (width, height) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
-        let fps = (rate >> 32) as u32 / ((rate & 0xffff_ffff) as u32).max(1);
         let kind = match subtype {
             subtype if subtype == MFVideoFormat_NV12 || subtype == MFVideoFormat_YUY2 => 2,
             subtype if subtype == MFVideoFormat_MJPG => 1,
             _ => 0,
         };
-        let fits = width <= limit.0 && height <= limit.1;
-        // Fitting first, then uncompressed, then usable rate, then size.
-        let score = (
-            u8::from(fits) * 4 + kind,
-            fps >= 15,
-            width * height,
-            fps.min(30),
-        );
-        if best.as_ref().is_none_or(|(best, _)| score > *best) {
-            best = Some((score, native));
+        if width > 0 && height > 0 {
+            modes.push((camera_mode_rank(options, width, height, rate, kind), native));
         }
     }
-    if let Some((_, native)) = best {
-        // SAFETY: `native` is one of the stream's own types; a refusal keeps the default.
-        let _ = unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native) };
+    modes.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
+    for (_, native) in modes {
+        // SAFETY: this is one of the stream's native types.
+        if unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native) }.is_ok()
+            && let Ok(layout) = rgb32(reader)
+        {
+            return Ok(layout);
+        }
     }
+    rgb32(reader)
+}
+
+fn camera_mode_rank(
+    options: CameraOptions,
+    width: usize,
+    height: usize,
+    rate: u64,
+    kind: u8,
+) -> (bool, bool, u64, usize, u8, u64) {
+    let fps_milli = (rate >> 32) * 1000 / (rate & 0xffff_ffff).max(1);
+    // Treat 29.97 fps as nominal 30 fps, and prefer a smaller upload for oversized modes.
+    let cadence = if fps_milli >= 29_900 {
+        30_000
+    } else {
+        fps_milli
+    };
+    let fits = width <= options.max_width && height <= options.max_height;
+    let pixels = width.saturating_mul(height);
+    let detail = if fits { pixels } else { usize::MAX - pixels };
+    (
+        fps_milli >= 23_900,
+        fits,
+        cadence,
+        detail,
+        kind,
+        u64::MAX - fps_milli.abs_diff(30_000),
+    )
+}
+
+#[test]
+fn camera_mode_ranking_prefers_motion_and_then_hd_detail() {
+    let rank = |width, height, numerator: u64, denominator: u64, kind| {
+        camera_mode_rank(
+            CameraOptions::default(),
+            width,
+            height,
+            (numerator << 32) | denominator,
+            kind,
+        )
+    };
+    assert!(rank(1280, 720, 30_000, 1001, 1) > rank(640, 480, 30, 1, 2));
+    assert!(rank(640, 480, 30, 1, 2) > rank(1280, 720, 15, 1, 2));
+    assert!(rank(1280, 720, 30, 1, 2) > rank(1280, 720, 30, 1, 1));
+    assert!(rank(1280, 720, 30, 1, 1) > rank(1920, 1080, 30, 1, 1));
+    assert!(rank(1920, 1080, 30, 1, 1) > rank(1280, 720, 5, 1, 2));
 }

@@ -383,6 +383,19 @@ pub fn pagination_full(
     *page = (*page).min(pages.saturating_sub(1));
     let mut row = ui
         .horizontal_wrapped(|ui| {
+            if button(
+                ui,
+                Surface::Panel,
+                Action::Tertiary,
+                *page > 0,
+                Button::new("\u{00ab}"),
+            )
+            .accessible_name(labels.first)
+            .on_hover_text(labels.first)
+            .clicked()
+            {
+                *page = 0;
+            }
             if arrow_button(ui, false, *page > 0, labels.previous).clicked() {
                 *page -= 1;
             }
@@ -395,42 +408,79 @@ pub fn pagination_full(
             )
             .on_hover_text(labels.jump);
             if pages > 1 {
-                crate::overlay::show(ui, &trigger, trigger.id.with("jump"), Some(170.0), |ui| {
-                    ui.label(labels.jump);
-                    let mut value = current;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut value)
-                                .range(1..=pages)
-                                .update_while_editing(false),
-                        )
-                        .accessible_name(labels.jump)
-                        .changed()
+                let popup = trigger.id.with("jump");
+                let field = popup.with("value");
+                let pending = popup.with("focus");
+                let opening = trigger.clicked() && !crate::overlay::is_open(ui.ctx(), popup);
+                if opening {
+                    ui.data_mut(|data| {
+                        data.insert_temp(field, current.to_string());
+                        data.insert_temp(pending, true);
+                    });
+                }
+                crate::overlay::show(ui, &trigger, popup, Some(170.0), |ui| {
+                    let mut draft = ui
+                        .data(|data| data.get_temp::<String>(field))
+                        .unwrap_or_else(|| current.to_string());
+                    let caption = ui.label(format!("{} (1–{pages})", labels.jump));
+                    if !ui.is_sizing_pass()
+                        && ui
+                            .data_mut(|data| data.remove_temp::<bool>(pending))
+                            .unwrap_or(false)
                     {
-                        *page = value - 1;
+                        ui.memory_mut(|memory| memory.request_focus(field));
                     }
-                    for (label, target) in [(labels.first, 0), (labels.last, pages - 1)] {
-                        if crate::menu::row(
-                            ui,
-                            UiTokens::resolve(ui.ctx()),
-                            label,
-                            None,
-                            None,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            *page = target;
-                            crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
-                        }
+                    let response = crate::fields::TextField {
+                        char_limit: Some(20),
+                        surface: Some(Surface::Dialog),
+                        ..Default::default()
+                    }
+                    .show(ui, field, &mut draft)
+                    .labelled_by(caption.id);
+                    let target = draft
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|p| (1..=pages).contains(p));
+                    ui.data_mut(|data| data.insert_temp(field, draft));
+                    let apply = button(
+                        ui,
+                        Surface::Dialog,
+                        Action::Primary,
+                        target.is_some(),
+                        Button::new(labels.jump),
+                    );
+                    let enter = !opening
+                        && (response.has_focus() || response.lost_focus())
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if let Some(target) = target
+                        && (apply.clicked() || enter)
+                    {
+                        *page = target - 1;
+                        trigger.request_focus();
+                        crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
                     }
                 });
             }
             if arrow_button(ui, true, page.saturating_add(1) < pages, labels.next).clicked() {
                 *page += 1;
             }
+            if button(
+                ui,
+                Surface::Panel,
+                Action::Tertiary,
+                page.saturating_add(1) < pages,
+                Button::new("\u{00bb}"),
+            )
+            .accessible_name(labels.last)
+            .on_hover_text(labels.last)
+            .clicked()
+            {
+                *page = pages - 1;
+            }
         })
         .response;
+
     ui.horizontal_wrapped(|ui| {
         let mut previous = None;
         for index in page_window(*page, pages) {
@@ -477,6 +527,68 @@ fn page_window(current: usize, pages: usize) -> impl Iterator<Item = usize> {
     (0..usize::from(start > 0))
         .chain(start..end)
         .chain((end..pages).rev().take(1))
+}
+
+#[test]
+fn pagination_jump_commits_a_valid_page_on_enter() {
+    use orange_testkit::ui::{click, text_center};
+    let ctx = egui::Context::default();
+    let mut page = 0;
+    let mut frame = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                pagination_full(
+                    ui,
+                    &mut page,
+                    200,
+                    PageLabels {
+                        first: "First page",
+                        previous: "Previous page",
+                        next: "Next page",
+                        last: "Last page",
+                        page: "Page",
+                        jump: "Jump to page",
+                        of: "of",
+                    },
+                );
+            },
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        (shapes, page)
+    };
+    let (shapes, _) = frame(vec![]);
+    click(
+        text_center(&shapes, "Page 1 of 200").unwrap(),
+        egui::PointerButton::Primary,
+        |events| {
+            frame(events);
+        },
+    );
+    frame(vec![]);
+    let key = |key, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    assert_eq!(
+        frame(vec![
+            key(egui::Key::A, egui::Modifiers::COMMAND),
+            egui::Event::Paste("137".into())
+        ])
+        .1,
+        0
+    );
+    assert_eq!(
+        frame(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]).1,
+        136
+    );
 }
 
 #[test]
@@ -819,9 +931,18 @@ pub struct TableColumnWidths {
 impl TableColumnWidths {
     pub fn new(width: f32, gap: f32, flexible_columns: usize, trailing: Option<f32>) -> Self {
         let gaps = (flexible_columns + usize::from(trailing.is_some())).saturating_sub(1);
-        let content_width = (width - gap * gaps as f32).max(0.0);
-        let trailing = trailing.map(|preferred| preferred.min(content_width / 3.0));
-        let flexible = (content_width - trailing.unwrap_or(0.0)) / flexible_columns.max(1) as f32;
+        let content_width = (width - gap.max(0.0) * gaps as f32).max(0.0);
+        let limit = if flexible_columns == 0 {
+            content_width
+        } else {
+            content_width / 3.0
+        };
+        let trailing = trailing.map(|preferred| preferred.clamp(0.0, limit));
+        let flexible = if flexible_columns == 0 {
+            0.0
+        } else {
+            (content_width - trailing.unwrap_or(0.0)) / flexible_columns as f32
+        };
         Self { flexible, trailing }
     }
 
@@ -1146,6 +1267,12 @@ fn table_widths_reserve_action_and_gap_space() {
     let columns = TableColumnWidths::new(32.0, 8.0, 2, None);
     assert_eq!(columns.flexible(), 12.0);
     assert_eq!(columns.trailing(), None);
+    let columns = TableColumnWidths::new(40.0, 8.0, 0, Some(60.0));
+    assert_eq!(columns.flexible(), 0.0);
+    assert_eq!(columns.trailing(), Some(40.0));
+    let columns = TableColumnWidths::new(50.0, -8.0, 2, Some(-10.0));
+    assert_eq!(columns.flexible(), 25.0);
+    assert_eq!(columns.trailing(), Some(0.0));
 }
 
 #[test]
@@ -1497,19 +1624,25 @@ impl CalendarDate {
         let mut event = None;
         let mut changed = false;
         let width = ui.available_width().min(252.0);
-        let mut response = ui.add_sized(
-            [width, ui.spacing().interact_size.y],
-            Button::new(label)
-                .fill(theme.bg_elevated())
-                .stroke(theme.control_outline())
-                .corner_radius(theme.radii().radius_md),
-        );
-        crate::paint_chevron(
-            ui,
-            response.rect.right_center() - egui::vec2(12.0, 0.0),
-            0.0,
-            theme.text_muted,
-        );
+        let mut response = ui
+            .add_sized(
+                [width, ui.spacing().interact_size.y],
+                Button::new(label.as_str())
+                    .truncate()
+                    .fill(theme.bg_elevated())
+                    .stroke(theme.control_outline())
+                    .corner_radius(theme.radii().radius_md),
+            )
+            .accessible_name(&label)
+            .on_hover_text(&label);
+        if response.rect.width() >= 128.0 {
+            crate::paint_chevron(
+                ui,
+                response.rect.right_center() - egui::vec2(12.0, 0.0),
+                0.0,
+                theme.text_muted,
+            );
+        }
         let popup_id = id.with("calendar-popup");
         let was_open = crate::overlay::is_open(ui.ctx(), popup_id);
         if !was_open && !response.clicked() {
@@ -1539,7 +1672,12 @@ impl CalendarDate {
         let popup_width = (3.0 * month_label_width + 16.0).max(272.0).min(max_width);
         crate::overlay::show(ui, &response, popup_id, Some(popup_width), |ui| {
             ui.set_width(popup_width);
-            ui.scope(|ui| {
+            let cell_h = tokens.density.row_height();
+            let h = ui.spacing().interact_size.y;
+            let desired_height =
+                h + 5.0 + 7.0 * cell_h + 2.0 * style.inset() + today.map_or(0.0, |_| h + 4.0);
+            let max_height = picker_content_height(ui);
+            let contents = |ui: &mut Ui| {
                 let (mut year, mut month) = ui
                     .ctx()
                     .data(|data| data.get_temp(id))
@@ -1552,20 +1690,22 @@ impl CalendarDate {
                 // Days, months and years replace one another inside the same popup.
                 let mut page = ui.data(|d| d.get_temp::<u8>(jump_id)).unwrap_or(0);
                 let before = (year, month, page);
-                let cell_h = tokens.density.row_height();
-                let h = ui.spacing().interact_size.y;
-                let day_inset = style.inset();
-                ui.set_height(
-                    h + 5.0 + 7.0 * cell_h + 2.0 * day_inset + today.map_or(0.0, |_| h + 4.0),
-                );
+                ui.set_height(desired_height);
                 let heading = ui
                     .horizontal(|ui| {
+                        let total = ui.available_width();
+                        let gap = ui.spacing().item_spacing.x.min(total * 0.04);
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.spacing_mut().button_padding.x =
+                            ui.spacing().button_padding.x.min(total * 0.04);
+                        let arrow_width = h.min(total * 0.20);
                         let back = ui
-                            .add_sized([h, h], Button::new("<").frame(false))
+                            .add_sized([arrow_width, h], Button::new("<").frame(false).truncate())
                             .accessible_name(previous)
                             .clicked();
-                        let year_width = (padding + 34.0).min(ui.available_width() * 0.35);
-                        let available = (ui.available_width() - h - year_width - 8.0).max(1.0);
+                        let year_width = (padding + 34.0).min(total * 0.26);
+                        let available =
+                            (total - 2.0 * arrow_width - year_width - 3.0 * gap).max(1.0);
                         let month_label = months.map_or_else(
                             || format!("{month:02}"),
                             |names| names[usize::from(month - 1)].to_owned(),
@@ -1589,7 +1729,7 @@ impl CalendarDate {
                             page = if page == 2 { 0 } else { 2 };
                         }
                         let forward = ui
-                            .add_sized([h, h], Button::new(">").frame(false))
+                            .add_sized([arrow_width, h], Button::new(">").frame(false).truncate())
                             .accessible_name(next)
                             .clicked();
                         if back || forward {
@@ -1627,8 +1767,19 @@ impl CalendarDate {
                     ui.close();
                 }
                 ui.add_space(1.0);
-                if page != 0 {
-                    let year_page = page == 2;
+                if page == 2 {
+                    if let Some(chosen) = calendar_year_list(
+                        ui,
+                        id.with("year-list"),
+                        year,
+                        before.2 != page,
+                        4.0 * cell_h + 12.0,
+                    ) {
+                        year = chosen;
+                        page = 1;
+                        heading.request_focus();
+                    }
+                } else if page == 1 {
                     let width = ((ui.available_width() - 8.0) / 3.0).max(1.0);
                     egui::Grid::new(id.with(("date-jump", page)))
                         .min_col_width(width)
@@ -1636,20 +1787,12 @@ impl CalendarDate {
                         .max_col_width(width)
                         .show(ui, |ui| {
                             for n in 0..12_u8 {
-                                let y = ((year - 1) / 12) * 12 + 1 + i32::from(n);
-                                if year_page && y > 9999 {
-                                    break;
-                                }
                                 let m = n + 1;
-                                let active = if year_page { y == year } else { m == month };
-                                let name = if year_page {
-                                    y.to_string()
-                                } else {
-                                    months.map_or_else(
-                                        || m.to_string(),
-                                        |names| names[usize::from(n)].to_owned(),
-                                    )
-                                };
+                                let active = m == month;
+                                let name = months.map_or_else(
+                                    || m.to_string(),
+                                    |names| names[usize::from(n)].to_owned(),
+                                );
                                 let ink = if active { theme.on_primary } else { theme.text };
                                 let mut b =
                                     Button::new(egui::RichText::new(name.as_str()).color(ink))
@@ -1664,13 +1807,8 @@ impl CalendarDate {
                                     .clicked()
                                 {
                                     heading.request_focus();
-                                    if year_page {
-                                        year = y;
-                                        page = 1;
-                                    } else {
-                                        month = m;
-                                        page = 0;
-                                    }
+                                    month = m;
+                                    page = 0;
                                 }
                                 if n % 3 == 2 {
                                     ui.end_row();
@@ -1701,7 +1839,18 @@ impl CalendarDate {
                     }
                 }
                 keep_page(ui, (id, jump_id), before, (year, month, page));
-            });
+            };
+            if desired_height > max_height {
+                crate::scroll_view::ScrollView::default().show_with_middle_pan(
+                    ui,
+                    tokens,
+                    egui::ScrollArea::vertical().max_height(max_height),
+                    false,
+                    contents,
+                );
+            } else {
+                ui.scope(contents);
+            }
         });
         if changed {
             response.mark_changed();
@@ -1714,6 +1863,46 @@ impl std::fmt::Display for CalendarDate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
+}
+
+/// Scrollable year chooser shared by date popups and inline calendar headers.
+pub fn calendar_year_list(
+    ui: &mut Ui,
+    id: egui::Id,
+    year: i32,
+    reveal: bool,
+    height: f32,
+) -> Option<i32> {
+    let year = year.clamp(1, 9999);
+    let row = ui.spacing().interact_size.y;
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(height)
+        .auto_shrink([false, false]);
+    if reveal {
+        scroll = scroll
+            .vertical_scroll_offset((year - 2).max(0) as f32 * (row + ui.spacing().item_spacing.y));
+    }
+    let mut chosen = None;
+    scroll.show_rows(ui, row, 9999, |ui, rows| {
+        for index in rows {
+            let option = index as i32 + 1;
+            if button(
+                ui,
+                Surface::Dialog,
+                Action::Toggle(option == year),
+                true,
+                Button::new(option.to_string())
+                    .selected(option == year)
+                    .min_size(egui::vec2(ui.available_width(), row)),
+            )
+            .clicked()
+            {
+                chosen = Some(option);
+            }
+        }
+    });
+    chosen
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1998,7 +2187,7 @@ fn render_calendar_month(
             .zip([-1, 1, -7, 7])
             .find_map(|(pressed, delta)| pressed.then_some(delta))?;
         ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-        let mut target = day.saturating_add_signed(delta).clamp(1, count);
+        let mut target = day.checked_add_signed(delta)?;
         while (1..=count).contains(&target) {
             if !treatment(target).disabled {
                 return Some(target);
@@ -2009,6 +2198,7 @@ fn render_calendar_month(
     });
     let painter = ui.painter_at(grid);
     let font = egui::TextStyle::Body.resolve(ui.style());
+    let day_font = egui::FontId::new(font.size.min(width * 0.78).max(1.0), font.family.clone());
     let cell = |row: u8, column: u8| {
         egui::Rect::from_min_size(
             grid.min + egui::vec2(width * f32::from(column), height * f32::from(row)),
@@ -2033,13 +2223,15 @@ fn render_calendar_month(
     };
     for (column, label) in (0u8..7).zip(weekdays) {
         let rect = cell(0, column);
-        painter.with_clip_rect(rect).text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            font.clone(),
-            weekend_ink(column).unwrap_or(theme.text_muted),
-        );
+        let ink = weekend_ink(column).unwrap_or(theme.text_muted);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(label.to_owned(), day_font.clone(), ink);
+        job.wrap.max_width = (rect.width() - 2.0).max(1.0);
+        job.wrap.max_rows = 1;
+        let galley = painter.layout_job(job);
+        painter
+            .with_clip_rect(rect)
+            .galley(rect.center() - galley.size() * 0.5, galley, ink);
     }
     let mut clicked = None;
     let tint = theme.bg_surface().lerp_to_gamma(theme.primary, 0.2);
@@ -2093,6 +2285,9 @@ fn render_calendar_month(
             }
             if !custom.disabled && focus_day.or(arrow_target) == Some(date.day) {
                 button.request_focus();
+                if arrow_target.is_some() {
+                    button.scroll_to_me(None);
+                }
             }
             button.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, endpoint, &name)
@@ -2148,13 +2343,13 @@ fn render_calendar_month(
                 rect.center() - egui::vec2(0.0, if custom.marker.is_some() { 3.0 } else { 0.0 }),
                 egui::Align2::CENTER_CENTER,
                 date.day.to_string(),
-                font.clone(),
+                day_font.clone(),
                 ink,
             );
             if let Some(marker) = custom.marker {
                 painter.circle_filled(
                     egui::pos2(rect.center().x, rect.bottom() - 5.0),
-                    2.0,
+                    (rect.width() * 0.20).min(2.0),
                     if endpoint {
                         theme.on_primary
                     } else {
@@ -2220,6 +2415,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn calendar_arrow_at_end_of_column_does_not_jump_to_a_different_weekday() {
+        let ctx = egui::Context::default();
+        let month = CalendarDate::new(2026, 2, 1);
+        let id = egui::Id::unique("calendar-week-edge");
+        let render = |events, focus_day| {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    render_calendar_month(
+                        ui,
+                        id,
+                        month,
+                        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+                        CalendarRange::default(),
+                        focus_day,
+                        CalendarMonthStyle::default(),
+                    );
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        render(Vec::new(), Some(25));
+        render(
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            None,
+        );
+        assert!(ctx.memory(|memory| memory.has_focus(id.with((2026_i32, 2_u8, 25_u8)))));
+    }
+
+    #[test]
     fn clock_wheel_steps_without_scrolling_its_form() {
         let ctx = egui::Context::default();
         let mut time = [9, 30, 0];
@@ -2277,7 +2511,7 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_clock_open_focuses_hour_and_escape_discards_the_pending_edit() {
+    fn keyboard_clock_in_a_short_viewport_focuses_hour_and_escape_discards_the_draft() {
         let ctx = egui::Context::default();
         let mut time = TimeOfDay::new(9, 30, 0);
         let mut frame = |events| {
@@ -2285,6 +2519,10 @@ mod tests {
             ctx.run_ui(
                 egui::RawInput {
                     events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(220.0, 126.0),
+                    )),
                     ..Default::default()
                 },
                 |ui| {
@@ -2645,9 +2883,11 @@ impl TimeOfDay {
         tokens: UiTokens,
         config: ClockPickerConfig<'_>,
     ) -> (Response, Option<ClockPickerEvent>) {
+        let caption = self.format(config.period);
         let mut response = ui
-            .button(egui::RichText::new(self.format(config.period)).monospace())
-            .accessible_name(config.edit);
+            .add(Button::new(egui::RichText::new(&caption).monospace()).truncate())
+            .accessible_name(config.edit)
+            .on_hover_text(&caption);
         let popup_id = response.id.with("clock");
         let draft_id = popup_id.with("draft");
         let focus_id = popup_id.with("enter");
@@ -2667,18 +2907,42 @@ impl TimeOfDay {
         let mut event = None;
         crate::overlay::show(ui, &response, popup_id, Some(width), |ui| {
             ui.set_width(width);
-            let mut draft = ui.data(|data| data.get_temp(draft_id)).unwrap_or(*self);
-            let enter = !ui.is_sizing_pass()
-                && ui.data_mut(|data| data.remove_temp::<bool>(focus_id).unwrap_or(false));
-            if clock_wheels_impl(ui, tokens, &mut draft.0, config.units, config.period, enter)
-                .changed()
-            {
-                ui.data_mut(|data| data.insert_temp(draft_id, draft));
-            }
-            if ui.button(config.confirm).clicked() {
-                event = Some(ClockPickerEvent::Confirmed(draft));
-                response.request_focus();
-                crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
+            let max_height = picker_content_height(ui);
+            let mut contents = |ui: &mut Ui| {
+                let mut draft = ui.data(|data| data.get_temp(draft_id)).unwrap_or(*self);
+                let enter = !ui.is_sizing_pass()
+                    && ui.data_mut(|data| data.remove_temp::<bool>(focus_id).unwrap_or(false));
+                if clock_wheels_impl(ui, tokens, &mut draft.0, config.units, config.period, enter)
+                    .changed()
+                {
+                    ui.data_mut(|data| data.insert_temp(draft_id, draft));
+                }
+                if crate::button(
+                    ui,
+                    crate::Surface::Dialog,
+                    crate::Action::Primary,
+                    true,
+                    Button::new(config.confirm)
+                        .truncate()
+                        .min_size(egui::vec2(ui.available_width(), 0.0)),
+                )
+                .clicked()
+                {
+                    event = Some(ClockPickerEvent::Confirmed(draft));
+                    response.request_focus();
+                    crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
+                }
+            };
+            if tokens.density.row_height() * 5.0 > max_height {
+                crate::scroll_view::ScrollView::default().show_with_middle_pan(
+                    ui,
+                    tokens,
+                    egui::ScrollArea::vertical().max_height(max_height),
+                    false,
+                    contents,
+                );
+            } else {
+                contents(ui);
             }
         });
         if let Some(ClockPickerEvent::Confirmed(value)) = event
@@ -2689,6 +2953,10 @@ impl TimeOfDay {
         }
         (response, event)
     }
+}
+
+fn picker_content_height(ui: &Ui) -> f32 {
+    (ui.ctx().content_rect().height() - 24.0).max(1.0)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2751,10 +3019,57 @@ fn clock_and_interval_keep_distinct_units_and_values() {
     assert_eq!(interval.duration().as_secs(), 7200);
 }
 
+#[cfg(test)]
+#[test]
+fn narrow_clock_faces_and_wheels_stay_inside_their_columns() {
+    use egui::{Pos2, RawInput, Rect, vec2};
+    for width in [58.0, 340.0] {
+        let ctx = egui::Context::default();
+        let mut face_slot = Rect::NOTHING;
+        let mut time = [17, 23, 58];
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 480.0))),
+                ..Default::default()
+            },
+            |ui| {
+                let bounds = ui.available_rect_before_wrap();
+                let tokens = UiTokens::resolve(ui.ctx());
+                face_slot = clock_face(ui, tokens, &mut time, false).rect;
+                let wheels = clock_wheels_with_period(
+                    ui,
+                    tokens,
+                    &mut time,
+                    ["Hour", "Minute", "Second"],
+                    Some(DayPeriodLabels {
+                        unit: "Period",
+                        am: "AM",
+                        pm: "PM",
+                    }),
+                );
+                assert!(bounds.contains_rect(face_slot));
+                assert!(bounds.expand(0.5).contains_rect(wheels.rect), "{wheels:?}");
+            },
+        );
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Circle(circle)
+                if circle.center.distance(face_slot.center()) < 0.1
+                    && circle.radius == face_slot.height() * 0.5)
+        }));
+        output.drop_without_applying_deltas();
+        assert_eq!(time, [17, 23, 58]);
+    }
+}
+
 pub fn clock_face(ui: &mut Ui, tokens: UiTokens, time: &mut [u8; 3], minutes: bool) -> Response {
-    let diameter = ui.available_width().clamp(76.0, 184.0);
-    let (rect, mut response) =
-        ui.allocate_exact_size(egui::Vec2::splat(diameter), egui::Sense::hover());
+    let available = ui.available_size_before_wrap().x.max(0.0);
+    let diameter = available.min(184.0);
+    let (slot, mut response) =
+        ui.allocate_exact_size(egui::vec2(available, diameter), egui::Sense::hover());
+    let rect = egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(diameter));
+    if !rect.is_positive() {
+        return response;
+    }
     let painter = ui.painter_at(rect);
     let theme = tokens.theme;
     painter.circle_filled(rect.center(), diameter * 0.5, theme.bg_elevated());
@@ -2781,19 +3096,36 @@ pub fn clock_face(ui: &mut Ui, tokens: UiTokens, time: &mut [u8; 3], minutes: bo
             number.to_string()
         };
         let active = index == selected;
-        let hit = ui.put(
-            egui::Rect::from_center_size(position(index), size),
-            Button::new(
-                egui::RichText::new(label)
-                    .size((size.x * 0.52).max(9.0))
-                    .color(if active { theme.on_primary } else { theme.text }),
-            )
-            .corner_radius(theme.radii().radius_pill)
-            .fill(if active {
-                theme.primary
-            } else {
-                theme.bg_elevated()
-            }),
+        let bounds = egui::Rect::from_center_size(position(index), size);
+        let hit = ui.interact(bounds, response.id.with(index), egui::Sense::click());
+        hit.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, hit.enabled(), active, &label)
+        });
+        let ink = if active { theme.on_primary } else { theme.text };
+        let base = if active {
+            theme.primary
+        } else {
+            theme.bg_elevated()
+        };
+        let (fill, border) = crate::interaction_face(ui, &hit, base, ink);
+        let border = if crate::visible_focus(ui, &hit) {
+            theme.focus_ring
+        } else {
+            border
+        };
+        painter.rect(
+            bounds,
+            theme.radii().radius_pill,
+            fill,
+            border,
+            egui::StrokeKind::Inside,
+        );
+        painter.with_clip_rect(bounds).text(
+            bounds.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(size.x * 0.65),
+            ink,
         );
         if hit.clicked() {
             let result = if minutes {
@@ -2863,11 +3195,12 @@ fn clock_wheels_impl(
         period.map_or("", |period| period.unit),
     ];
     let count = if period.is_some() { 4.0 } else { 3.0 };
-    let column_width = ((ui.available_width() - (count - 1.0) * ui.spacing().item_spacing.x)
-        / count)
-        .clamp(1.0, 86.0);
+    let available = ui.available_size_before_wrap().x.max(0.0);
+    let gap = ui.spacing().item_spacing.x.min(available / (count * 4.0));
+    let column_width = ((available - (count - 1.0) * gap) / count).clamp(0.0, 86.0);
     let mut response = ui
         .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
             for (index, (value, unit)) in values.iter_mut().zip(labels).enumerate() {
                 if index == 3 && period.is_none() {
                     break;
@@ -2964,31 +3297,38 @@ fn clock_wheels_impl(
                                 .lerp_to_gamma(theme.accent_primary(), 0.2),
                         );
                         for offset in [-1i16, 0, 1] {
-                            painter.text(
-                                rect.center() + egui::vec2(0.0, f32::from(offset) * row * 0.85),
-                                egui::Align2::CENTER_CENTER,
-                                {
-                                    let value = wrap_time(*value, offset, cycle);
-                                    match period {
-                                        Some(period) if index == 3 => {
-                                            if value == 0 { period.am } else { period.pm }
-                                                .to_owned()
-                                        }
-                                        Some(_) if index == 0 && value == 0 => "12".to_owned(),
-                                        _ => format!("{value:02}"),
+                            let label = {
+                                let value = wrap_time(*value, offset, cycle);
+                                match period {
+                                    Some(period) if index == 3 => {
+                                        if value == 0 { period.am } else { period.pm }.to_owned()
                                     }
-                                },
-                                egui::FontId::monospace(if offset == 0 {
-                                    row * 0.57
-                                } else {
-                                    row * 0.42
-                                }),
-                                if offset == 0 {
-                                    theme.text_primary()
-                                } else {
-                                    theme.text_muted
-                                },
+                                    Some(_) if index == 0 && value == 0 => "12".to_owned(),
+                                    _ => format!("{value:02}"),
+                                }
+                            };
+                            let font_size = if offset == 0 { row * 0.57 } else { row * 0.42 };
+                            let ink = if offset == 0 {
+                                theme.text_primary()
+                            } else {
+                                theme.text_muted
+                            };
+                            let mut galley = painter.layout_no_wrap(
+                                label,
+                                egui::FontId::monospace(font_size),
+                                ink,
                             );
+                            if galley.size().x > width && width > 0.0 {
+                                let size = font_size * width / galley.size().x;
+                                galley = painter.layout_no_wrap(
+                                    galley.text().to_owned(),
+                                    egui::FontId::monospace(size),
+                                    ink,
+                                );
+                            }
+                            let center =
+                                rect.center() + egui::vec2(0.0, f32::from(offset) * row * 0.85);
+                            painter.galley(center - galley.size() * 0.5, galley, ink);
                         }
                         wheel.widget_info(|| {
                             egui::WidgetInfo::slider(wheel.enabled(), f64::from(*value), unit)
@@ -3001,9 +3341,21 @@ fn clock_wheels_impl(
                                 egui::StrokeKind::Inside,
                             );
                         }
-                        ui.add_sized(
-                            [width, row],
-                            egui::Label::new(egui::RichText::new(unit).weak()).truncate(),
+                        let (caption, _) =
+                            ui.allocate_exact_size(egui::vec2(width, row), egui::Sense::hover());
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            unit.to_owned(),
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            theme.text_muted,
+                        );
+                        job.wrap.max_width = width;
+                        job.wrap.max_rows = 1;
+                        let painter = ui.painter_at(caption);
+                        let galley = painter.layout_job(job);
+                        painter.galley(
+                            caption.center() - galley.size() * 0.5,
+                            galley,
+                            theme.text_muted,
                         );
                     });
                 });

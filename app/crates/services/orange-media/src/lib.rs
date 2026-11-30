@@ -116,8 +116,8 @@ pub struct CameraOptions {
 impl Default for CameraOptions {
     fn default() -> Self {
         Self {
-            max_width: 640,
-            max_height: 360,
+            max_width: 1280,
+            max_height: 720,
         }
     }
 }
@@ -264,28 +264,65 @@ impl fmt::Debug for VideoClip {
 
 impl VideoClip {
     fn frame_bytes(&self) -> usize {
-        self.options.width * self.options.height * 4
+        self.options
+            .width
+            .saturating_mul(self.options.height)
+            .saturating_mul(4)
     }
 
     pub fn frame_count(&self) -> usize {
-        self.frames.len() / self.frame_bytes().max(1)
+        self.frames
+            .len()
+            .checked_div(self.frame_bytes())
+            .unwrap_or(0)
     }
 
     pub fn seconds(&self) -> f32 {
         self.frame_count() as f32 / self.options.fps
     }
 
-    /// The frame at `index`, clamped to the last frame.
-    pub fn frame(&self, index: usize) -> Option<Frame> {
+    /// Borrows RGBA8 pixels at `index`, clamped to the last frame for a nonempty clip.
+    pub fn frame_rgba(&self, index: usize) -> Option<&[u8]> {
         let count = self.frame_count();
         let bytes = self.frame_bytes();
         let start = index.min(count.checked_sub(1)?) * bytes;
+        Some(&self.frames[start..start + bytes])
+    }
+
+    /// The owned frame at `index`, clamped to the last frame.
+    pub fn frame(&self, index: usize) -> Option<Frame> {
         Some(Frame {
             width: self.options.width,
             height: self.options.height,
-            rgba: self.frames[start..start + bytes].to_vec(),
+            rgba: self.frame_rgba(index)?.to_vec(),
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn owned_and_borrowed_video_frames_agree_at_the_end_and_on_empty_clips() {
+    let mut clip = VideoClip {
+        options: DecodeOptions {
+            width: 1,
+            height: 1,
+            fps: 30.0,
+            max_seconds: 1.0,
+            audio_rate: 16_000,
+        },
+        frames: vec![1, 2, 3, 255, 4, 5, 6, 255],
+        audio: Vec::new(),
+    };
+    assert_eq!(clip.frame_rgba(usize::MAX), Some(&[4, 5, 6, 255][..]));
+    assert_eq!(
+        clip.frame_rgba(0),
+        Some(clip.frame(0).unwrap().rgba.as_slice())
+    );
+    clip.options.width = usize::MAX;
+    assert_eq!(clip.frame_rgba(0), None);
+    clip.options.width = 0;
+    assert_eq!(clip.frame_count(), 0);
+    assert_eq!(clip.frame_rgba(0), None);
 }
 
 /// Decodes the start of a video file with the system's codecs. Call it off the UI

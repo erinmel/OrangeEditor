@@ -9,6 +9,48 @@ pub enum Region<T> {
     Tool(T),
 }
 
+#[cfg(test)]
+#[test]
+fn narrow_workspace_keeps_center_space_with_all_docks_open() {
+    for size in [egui::vec2(160.0, 100.0), egui::vec2(1280.0, 720.0)] {
+        egui::Context::default()
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| {
+                    let before = ui.available_rect_before_wrap();
+                    let layout = show(
+                        ui,
+                        Id::unique("responsive-dock"),
+                        112.0,
+                        [Some(0); 4],
+                        [400.0; 3],
+                        |_, _| {},
+                    );
+                    let center = ui.available_rect_before_wrap();
+                    assert!(
+                        center.width() >= before.width() * 0.10 - 1.0,
+                        "{before:?} -> {center:?}"
+                    );
+                    assert!(
+                        center.height() >= before.height() * 0.40 - 1.0,
+                        "{before:?} -> {center:?}"
+                    );
+                    for (_, edge, min, max) in layout.splitters {
+                        assert!(min <= max);
+                        assert!(
+                            before.expand(1.0).contains_rect(edge),
+                            "{edge:?} outside {before:?}"
+                        );
+                    }
+                },
+            )
+            .drop_without_applying_deltas();
+    }
+}
+
 /// Panel index, inner drag edge, minimum extent, and maximum extent.
 pub type Splitter = (usize, Rect, f32, f32);
 
@@ -31,6 +73,7 @@ pub fn show<T: Copy>(
 ) -> Layout {
     let mut targets = [egui::Rect::NOTHING; 4];
     let mut rails = [egui::Rect::NOTHING; 4];
+    let rail_width = rail_width.clamp(0.0, ui.available_width().max(0.0) * 0.20);
     for side in 0..2 {
         let rail = if side == 0 {
             Edge::Left.panel(id.with("left-tabs"))
@@ -44,7 +87,8 @@ pub fn show<T: Copy>(
                 let bounds = ui.max_rect().intersect(ui.clip_rect());
                 for area in [side, side + 2] {
                     let at_bottom = area >= 2;
-                    let mut rect = bounds.shrink2(egui::vec2(0.0, 3.0));
+                    let inset = (bounds.height() * 0.25).clamp(0.0, 3.0);
+                    let mut rect = bounds.shrink2(egui::vec2(0.0, inset));
                     if at_bottom {
                         rect.min.y = bounds.center().y;
                     } else {
@@ -71,7 +115,8 @@ pub fn show<T: Copy>(
     let mut splitters = Vec::new();
     let bottom = [active[2], active[3]];
     if bottom.iter().any(Option::is_some) {
-        let max = (ui.available_height() * 0.55).max(70.0);
+        let max = ui.available_height().max(0.0) * 0.55;
+        let min = 70.0_f32.min(max);
         let panel = Edge::Bottom
             .panel(id.with("bottom-content"))
             .resizable(false)
@@ -80,7 +125,7 @@ pub fn show<T: Copy>(
                     .fill(ui.visuals().panel_fill)
                     .inner_margin(egui::Margin::symmetric(3, 4)),
             )
-            .exact_size(sizes[2].clamp(70.0, max))
+            .exact_size(sizes[2].clamp(min, max))
             .show(ui, |ui| {
                 if let [Some(left), Some(right)] = bottom {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -111,11 +156,12 @@ pub fn show<T: Copy>(
         splitters.push((
             2,
             egui::Rect::from_min_max(rect.left_top(), rect.right_top()),
-            70.0,
+            min,
             max,
         ));
     }
-    let side_max = (ui.available_width() * 0.38).max(100.0);
+    let side_max = ui.available_width().max(0.0) * 0.38;
+    let side_min = 100.0_f32.min(side_max);
     for (area, target) in targets.iter_mut().enumerate().take(2) {
         if let Some(tool) = active[area] {
             let content = if area == 0 {
@@ -130,7 +176,7 @@ pub fn show<T: Copy>(
                         .fill(ui.visuals().panel_fill)
                         .inner_margin(egui::Margin::symmetric(3, 4)),
                 )
-                .exact_size(sizes[area].clamp(100.0, side_max))
+                .exact_size(sizes[area].clamp(side_min, side_max))
                 .show(ui, |ui| show(ui, Region::Tool(tool)));
             *target = panel.response.rect;
             let rect = panel.response.rect;
@@ -138,7 +184,7 @@ pub fn show<T: Copy>(
             splitters.push((
                 area,
                 egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())),
-                100.0,
+                side_min,
                 side_max,
             ));
         }

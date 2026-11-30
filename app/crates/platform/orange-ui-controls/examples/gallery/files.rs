@@ -520,10 +520,14 @@ impl Files {
                     )
                     .labelled_by(label.id);
                 }
-                let (mute_changed, volume_changed) = ui
-                    .horizontal_wrapped(|ui| {
+                let mut mute_changed = false;
+                let previous_volume = self.volume;
+                let volume_changed = orange_ui_controls::action_row(
+                    ui,
+                    104.0,
+                    |ui| {
                         let mute_text = if self.muted { "Unmute" } else { "Mute" };
-                        let mute_changed = orange_ui_controls::button(
+                        mute_changed = orange_ui_controls::button(
                             ui,
                             orange_ui_controls::Surface::Card,
                             orange_ui_controls::Action::Secondary,
@@ -534,33 +538,24 @@ impl Files {
                         if mute_changed {
                             self.muted = !self.muted;
                         }
-                        let value = if self.volume <= -60.0 || self.muted {
+                        let value = if previous_volume <= -60.0 || self.muted {
                             "Muted".to_owned()
                         } else {
-                            format!("{:.1} dB", self.volume)
+                            format!("{previous_volume:.1} dB")
                         };
-                        let label = ui.monospace(value);
-                        let width = ui.available_width().clamp(1.0, 144.0);
-                        let volume_changed = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(width, ui.spacing().interact_size.y),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    orange_ui_controls::continuous_slider(
-                                        ui,
-                                        orange_ui_controls::Surface::Card,
-                                        &mut self.volume,
-                                        -60.0..=0.0,
-                                    )
-                                    .accessible_name("Playback volume")
-                                    .labelled_by(label.id)
-                                    .changed()
-                                },
-                            )
-                            .inner;
-                        (mute_changed, volume_changed)
-                    })
-                    .inner;
+                        ui.monospace(value);
+                    },
+                    |ui| {
+                        orange_ui_controls::continuous_slider(
+                            ui,
+                            orange_ui_controls::Surface::Card,
+                            &mut self.volume,
+                            -60.0..=0.0,
+                        )
+                        .accessible_name("Playback volume")
+                        .changed()
+                    },
+                );
                 if (mute_changed || volume_changed)
                     && let Some(playback) = &self.playback
                 {

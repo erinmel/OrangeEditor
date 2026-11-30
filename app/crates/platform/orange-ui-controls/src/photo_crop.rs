@@ -55,6 +55,16 @@ impl PhotoLimits {
 }
 
 const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 1.0..=4.0;
+const GRIPS: [(f32, f32, egui::CursorIcon); 8] = [
+    (-1.0, -1.0, egui::CursorIcon::ResizeNwSe),
+    (0.0, -1.0, egui::CursorIcon::ResizeVertical),
+    (1.0, -1.0, egui::CursorIcon::ResizeNeSw),
+    (1.0, 0.0, egui::CursorIcon::ResizeHorizontal),
+    (1.0, 1.0, egui::CursorIcon::ResizeNwSe),
+    (0.0, 1.0, egui::CursorIcon::ResizeVertical),
+    (-1.0, 1.0, egui::CursorIcon::ResizeNeSw),
+    (-1.0, 0.0, egui::CursorIcon::ResizeHorizontal),
+];
 
 /// The shape of the exported photo.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,6 +148,38 @@ impl PhotoCrop {
         (self.center - half, extent)
     }
 
+    fn resize(&mut self, oriented: Vec2, min: Vec2, old: Vec2, edge: Vec2, delta: Vec2) {
+        let opposite = (Vec2::splat(1.0) - edge) * 0.5;
+        let anchor = min + old * opposite;
+        let limit = |a: f32, side: f32| match side {
+            -1.0 => a,
+            1.0 => 1.0 - a,
+            _ => 2.0 * a.min(1.0 - a),
+        };
+        let max = vec2(limit(anchor.x, edge.x), limit(anchor.y, edge.y)).max(old);
+        let proposed = old + edge * delta;
+        let extent = if self.aspect == Aspect::Free {
+            let minimum = (Vec2::splat(12.0) / oriented).max(old * 0.25).min(old);
+            proposed.clamp(minimum, max)
+        } else {
+            let change = (proposed - old) / old;
+            let dominant = if change.x.abs() >= change.y.abs() {
+                change.x
+            } else {
+                change.y
+            };
+            old * (1.0 + dominant).clamp(0.25, (max / old).min_elem())
+        };
+        let pixels = extent * oriented;
+        if self.aspect == Aspect::Free {
+            self.free_ratio = Some(pixels.x / pixels.y);
+        }
+        let fitted = self.fit(oriented);
+        self.zoom = (fitted.y / pixels.y).clamp(1.0, *ZOOM_RANGE.end());
+        let actual = fitted / oriented / self.zoom;
+        self.center = anchor + (Vec2::splat(0.5) - opposite) * actual;
+    }
+
     fn source_uv(self, at: Vec2) -> Vec2 {
         match self.turns {
             1 => vec2(at.y, 1.0 - at.x),
@@ -182,7 +224,7 @@ impl PhotoCrop {
         self.show_with_tools(ui, tokens, image, labels, None, None);
     }
 
-    /// Adds a counter-clockwise action and an accessible free-crop handle when supplied.
+    /// Adds a counter-clockwise action and accessible edge and corner crop handles.
     pub fn show_with_tools(
         &mut self,
         ui: &mut Ui,
@@ -247,44 +289,47 @@ impl PhotoCrop {
                     * 0.05;
             }
         }
-        let resize = resize_label
-            .filter(|_| self.aspect == Aspect::Free)
-            .map(|label| {
-                let target = egui::Rect::from_center_size(crop.max, Vec2::splat(24.0));
-                ui.interact(target, preview.id.with("resize"), Sense::click_and_drag())
-                    .accessible_name(label)
-                    .on_hover_text(label)
-                    .on_hover_and_drag_cursor(egui::CursorIcon::ResizeNwSe)
-            });
-        if let Some(resize) = &resize
-            && (resize.dragged() || resize.has_focus())
-        {
-            let mut delta = resize.drag_delta();
-            if resize.has_focus() {
-                let [left, right, up, down] = crate::consume_plain_keys(
-                    ui,
-                    [
-                        Key::ArrowLeft,
-                        Key::ArrowRight,
-                        Key::ArrowUp,
-                        Key::ArrowDown,
-                    ],
-                );
-                delta += vec2(
-                    f32::from(right) - f32::from(left),
-                    f32::from(down) - f32::from(up),
-                ) * 3.0;
+        let grips = resize_label.map(|label| {
+            std::array::from_fn::<_, 8, _>(|index| {
+                let (x, y, cursor) = GRIPS[index];
+                let point = crop.center() + vec2(x, y) * crop.size() * 0.5;
+                ui.interact(
+                    egui::Rect::from_center_size(point, Vec2::splat(16.0)),
+                    preview.id.with(("resize", index)),
+                    Sense::click_and_drag(),
+                )
+                .accessible_name(label)
+                .on_hover_text(label)
+                .on_hover_and_drag_cursor(cursor)
+            })
+        });
+        let mut resized = false;
+        if let Some(grips) = &grips {
+            for ((x, y, _), grip) in GRIPS.into_iter().zip(grips) {
+                let mut delta = grip.drag_delta();
+                if grip.has_focus() {
+                    let [left, right, up, down] = crate::consume_plain_keys(
+                        ui,
+                        [
+                            Key::ArrowLeft,
+                            Key::ArrowRight,
+                            Key::ArrowUp,
+                            Key::ArrowDown,
+                        ],
+                    );
+                    delta += vec2(
+                        f32::from(right) - f32::from(left),
+                        f32::from(down) - f32::from(up),
+                    ) * 3.0;
+                }
+                if delta != Vec2::ZERO {
+                    self.resize(oriented, min, extent, vec2(x, y), delta / dimensions);
+                    resized = true;
+                    break;
+                }
             }
-            if delta != Vec2::ZERO {
-                let maximum = Vec2::splat(1.0) - min;
-                let minimum = (Vec2::splat(12.0) / dimensions).min(maximum);
-                let extent = (extent + delta / dimensions).clamp(minimum, maximum);
-                let pixels = extent * oriented;
-                self.free_ratio = Some(pixels.x / pixels.y);
-                self.zoom = (self.fit(oriented).y / pixels.y).clamp(1.0, *ZOOM_RANGE.end());
-                self.center = min + extent * 0.5;
-            }
-        } else if preview.dragged() {
+        }
+        if !resized && preview.dragged() {
             self.center += preview.drag_delta() / dimensions;
         }
 
@@ -331,10 +376,26 @@ impl PhotoCrop {
                 egui::Stroke::new(1.5, Color32::WHITE),
                 egui::StrokeKind::Inside,
             );
-            if let Some(resize) = resize {
-                let corner = egui::Rect::from_min_max(crop.max - Vec2::splat(9.0), crop.max);
-                painter.rect_filled(corner, 1, Color32::WHITE);
-                tokens.theme.focus(ui, &resize);
+            if let Some(grips) = grips {
+                for ((x, y, _), grip) in GRIPS.into_iter().zip(grips) {
+                    let edge = vec2(x, y);
+                    let point = crop.center() + edge * crop.size() * 0.5 - edge * 1.5;
+                    let ink = if grip.hovered() || grip.dragged() {
+                        tokens.theme.primary
+                    } else {
+                        Color32::WHITE
+                    };
+                    let stroke = egui::Stroke::new(3.0, ink);
+                    let length = crop.size().min_elem().min(36.0) * 0.25;
+                    if x == 0.0 || y == 0.0 {
+                        let tangent = vec2(y.abs(), x.abs()) * length * 0.5;
+                        painter.line_segment([point - tangent, point + tangent], stroke);
+                    } else {
+                        painter.line_segment([point, point - vec2(x, 0.0) * length], stroke);
+                        painter.line_segment([point, point - vec2(0.0, y) * length], stroke);
+                    }
+                    tokens.theme.focus(ui, &grip);
+                }
             }
             tokens.theme.focus(ui, &preview);
         }
@@ -486,8 +547,89 @@ fn crop_tool(ui: &mut Ui, label: &str, tool: CropTool) -> egui::Response {
 }
 
 #[cfg(test)]
+#[test]
+fn crop_grips_anchor_the_opposite_edge_and_preserve_fixed_aspect() {
+    let size = vec2(200.0, 100.0);
+    let mut free = PhotoCrop {
+        aspect: Aspect::Free,
+        ..PhotoCrop::default()
+    };
+    let (min, old) = free.window(size);
+    free.resize(size, min, old, -Vec2::X, vec2(0.2, 0.3));
+    let (min, extent) = free.window(size);
+    assert!((min.x - 0.2).abs() < 0.001);
+    assert!((min.x + extent.x - 1.0).abs() < 0.001);
+    assert!((extent.y - 1.0).abs() < 0.001);
+
+    let mut square = PhotoCrop::default();
+    let (min, old) = square.window(size);
+    square.resize(size, min, old, Vec2::Y, vec2(0.0, -0.25));
+    let (min, extent) = square.window(size);
+    let pixels = extent * size;
+    assert!((pixels.x - pixels.y).abs() < 0.001);
+    assert!(min.y.abs() < 0.001);
+    assert!((min.x + extent.x * 0.5 - 0.5).abs() < 0.001);
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_the_left_crop_border_resizes_the_frame_without_panning() {
+        let ctx = egui::Context::default();
+        let mut crop = PhotoCrop {
+            aspect: Aspect::Free,
+            ..PhotoCrop::default()
+        };
+        let mut frame = |events| {
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    crop.show_with_tools(
+                        ui,
+                        UiTokens::resolve(&ctx),
+                        SizedTexture::new(egui::TextureId::User(1), vec2(200.0, 100.0)),
+                        Labels {
+                            preview: "Photo",
+                            rotate: "Rotate",
+                            zoom: "Zoom",
+                            reset: "Reset",
+                        },
+                        None,
+                        Some("Resize crop"),
+                    );
+                },
+            );
+            let frame = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.stroke.width == 1.5 && rect.stroke.color == Color32::WHITE =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            frame.expect("crop outline")
+        };
+        let before = frame(vec![]);
+        let edge = before.left_center();
+        let moved = edge + vec2(28.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(edge), button(edge, true)]);
+        frame(vec![egui::Event::PointerMoved(moved)]);
+        let after = frame(vec![button(moved, false)]);
+        assert!(after.left() > before.left());
+        assert!((after.right() - before.right()).abs() < 0.25);
+    }
 
     #[test]
     fn banner_and_free_crop_export_at_the_selected_aspect() {

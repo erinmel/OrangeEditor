@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use egui::{Button, Response, Ui};
 use orange_ui_controls::{
-    Action, ControlSize, Divider, Surface, UiTokens, button, components,
+    Action, ButtonSpec, ButtonStyle, ButtonTone, ControlSize, Divider, Surface, UiTokens, button,
+    button_with, components,
     navigation::{
         self, CalendarDate, CalendarDayMarker, CalendarDayStyle, CalendarMonthPair,
         CalendarMonthStyle, CalendarPickerConfig, CalendarRange, ClockPickerConfig,
@@ -142,7 +143,7 @@ enum TableVariant {
     Actions,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum TrackValue {
     Name(&'static str),
     Duration(u16),
@@ -257,6 +258,173 @@ fn sorted_and_filtered_track_buttons_keep_identity_for_keyboard_activation() {
         }],
     );
     assert_eq!(activated, Some(2));
+}
+
+#[test]
+fn column_filter_uses_the_available_width_and_applies_only_confirmed_values() {
+    use orange_testkit::ui::{click, text_center};
+
+    let ctx = egui::Context::default();
+    UiTokens::install(
+        &ctx,
+        orange_ui_controls::ThemeMode::Dark,
+        orange_ui_controls::Density::Compact,
+    );
+    let mut catalog = Catalog::default();
+    let mut launch = egui::Pos2::ZERO;
+    let mut render = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320.0, 460.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                launch = ui.next_widget_position() + egui::vec2(12.0, 12.0);
+                catalog.track_filter_popup(
+                    ui,
+                    0,
+                    "Track",
+                    ColumnKind::Text,
+                    TRACKS
+                        .into_iter()
+                        .map(|(name, _)| (TrackValue::Name(name), name))
+                        .collect(),
+                    24.0,
+                );
+            },
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        (
+            shapes,
+            launch,
+            catalog.track_filters[0].active(),
+            catalog.sort.active(),
+        )
+    };
+    let (_, launch, _, _) = render(vec![]);
+    let click_at = |at, render: &mut dyn FnMut(Vec<egui::Event>) -> _| {
+        click(at, egui::PointerButton::Primary, |events| {
+            render(events);
+        });
+    };
+    click_at(launch, &mut render);
+    let (shapes, _, applied, _) = render(vec![]);
+    let bass = text_center(&shapes, "Bass").expect("value row");
+    let viewport = shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Bass" => Some(clipped.clip_rect),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        viewport.width() >= 200.0,
+        "value viewport should span the popup: {viewport:?}"
+    );
+    let rail = shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if (13.0..=18.0).contains(&rect.rect.width())
+                    && (rect.rect.height() - viewport.height()).abs() < 1.0
+                    && rect.rect.left() > viewport.left() + viewport.width() * 0.75
+                    && rect.rect.intersects(viewport) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .expect("wide scroll rail at the right of the value list");
+    assert!(!applied);
+    assert!(text_center(&shapes, "Text filters").is_some());
+    let grab = rail.center();
+    let moved = grab + egui::vec2(0.0, 34.0);
+    let pointer_button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(vec![
+        egui::Event::PointerMoved(grab),
+        pointer_button(grab, true),
+    ]);
+    render(vec![egui::Event::PointerMoved(moved)]);
+    render(vec![pointer_button(moved, false)]);
+    let after_drag = render(vec![]).0;
+    assert!(text_center(&after_drag, "Bass").unwrap().y < bass.y);
+    let descending = text_center(&shapes, "Descending (Z–A)").expect("explicit sort direction");
+    click_at(descending, &mut render);
+    assert_eq!(render(vec![]).3, Some((0, true)));
+    let shapes = render(vec![]).0;
+    let current_bass = text_center(&shapes, "Bass").expect("value after sort");
+    assert_eq!(bass.x, current_bass.x);
+    click_at(egui::pos2(rail.left() - 9.0, current_bass.y), &mut render);
+    let (shapes, _, applied, _) = render(vec![]);
+    assert!(!applied, "value changes stay in the draft");
+    let apply = text_center(&shapes, "Apply filter").expect("visible footer");
+    click_at(apply, &mut render);
+    assert!(render(vec![]).2);
+    click_at(launch, &mut render);
+    let shapes = render(vec![]).0;
+    let condition = text_center(&shapes, "No condition").expect("condition trigger");
+    click_at(condition, &mut render);
+    let shapes = render(vec![]).0;
+    let contains = text_center(&shapes, "Contains").expect("typed condition menu");
+    click_at(contains, &mut render);
+    let shapes = render(vec![]).0;
+    assert!(text_center(&shapes, "Enter text").is_some());
+    assert_eq!(
+        catalog.track_filter_drafts[0].condition,
+        Condition::Contains
+    );
+    assert_eq!(catalog.track_filters[0].draft().condition, Condition::Any);
+    assert!(!catalog.track_filters[0].matches_text(&TrackValue::Name("Bass"), "Bass"));
+    assert!(catalog.track_filters[0].matches_text(&TrackValue::Name("Brass"), "Brass"));
+}
+
+#[test]
+fn selecting_all_search_results_leaves_other_column_values_alone() {
+    use orange_testkit::ui::{click, text_center};
+    let ctx = egui::Context::default();
+    let mut draft = ColumnFilterDraft::default();
+    let mut query = "bra".to_owned();
+    let values = TRACKS
+        .into_iter()
+        .map(|(name, _)| (TrackValue::Name(name), name))
+        .collect();
+    let mut render = |events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                ui.set_width(240.0);
+                filter_values(
+                    ui,
+                    UiTokens::resolve(ui.ctx()),
+                    &mut draft,
+                    &mut query,
+                    &values,
+                );
+            },
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    let shapes = render(vec![]);
+    let at = text_center(&shapes, "Select all results").unwrap();
+    click(at, egui::PointerButton::Primary, |events| {
+        render(events);
+    });
+    assert_eq!(draft.excluded, [TrackValue::Name("Brass")].into());
 }
 
 pub(super) struct Catalog {
@@ -584,6 +752,7 @@ impl Catalog {
                     }
                     Demo::Navigation => {
                         ui.heading("Pagination and steps");
+                        const ITEM_COUNT: usize = 20_000;
                         let first_item = self.page.saturating_mul(self.page_size);
                         let before = self.page_size;
                         let current = format!("{} per page", self.page_size);
@@ -606,7 +775,7 @@ impl Catalog {
                         navigation::pagination_full(
                             ui,
                             &mut self.page,
-                            20_000usize.div_ceil(self.page_size),
+                            ITEM_COUNT.div_ceil(self.page_size),
                             navigation::PageLabels {
                                 first: "First page",
                                 previous: "Previous page",
@@ -617,6 +786,31 @@ impl Catalog {
                                 of: "of",
                             },
                         );
+                        let start = self.page * self.page_size;
+                        let end = (start + self.page_size).min(ITEM_COUNT);
+                        ui.weak(format!(
+                            "Showing {}–{} of {ITEM_COUNT} tracks",
+                            start + 1,
+                            end
+                        ));
+                        let row = tokens.density.row_height();
+                        let mut list = egui::ScrollArea::vertical()
+                            .id_salt("paginated-tracks")
+                            .max_height(4.0 * row);
+                        if start != first_item || before != self.page_size {
+                            list = list.vertical_scroll_offset(0.0);
+                        }
+                        list.show_rows(ui, row, end - start, |ui, rows| {
+                            for index in rows {
+                                let number = start + index;
+                                let (track, _) = TRACKS[number % TRACKS.len()];
+                                ui.add_sized(
+                                    [ui.available_width(), row],
+                                    egui::Label::new(format!("{:05}   {track}", number + 1))
+                                        .truncate(),
+                                );
+                            }
+                        });
                         navigation::stepper(
                             ui,
                             tokens,
@@ -953,72 +1147,36 @@ impl Catalog {
             *draft = applied.draft().clone();
             query.clear();
         }
-        let width = (ui.ctx().content_rect().width() - 24.0).clamp(1.0, 232.0);
+        let width = (ui.ctx().content_rect().width() - 24.0).clamp(1.0, 280.0);
         overlay::show(ui, &toggle, popup_id, Some(width), |ui| {
             ui.set_width(width);
+            let tokens = UiTokens::for_surface(ui, Surface::Dialog);
             ui.strong(name);
-            let sort_labels = match kind {
-                ColumnKind::Text => ["Sort A–Z", "Sort Z–A"],
-                _ => ["Smallest first", "Largest first"],
-            };
-            ui.horizontal_wrapped(|ui| {
-                for (index, label) in sort_labels.into_iter().enumerate() {
-                    let descending = index == 1;
-                    if ui
-                        .selectable_label(self.sort.active() == Some((column, descending)), label)
-                        .clicked()
+            let body_height = (ui.ctx().content_rect().height() - 104.0).max(48.0);
+            orange_ui_controls::scroll_view::ScrollView::default().show_with_middle_pan(
+                ui,
+                tokens,
+                egui::ScrollArea::vertical()
+                    .id_salt("column-filter-body")
+                    .auto_shrink([false, true])
+                    .max_height(body_height),
+                false,
+                |ui| {
+                    filter_sort(ui, tokens, &mut self.sort, column, kind);
+                    filter_conditions(ui, tokens, draft, kind);
+                    filter_values(ui, tokens, draft, query, &values);
+                    if (applied.active()
+                        || draft.condition != Condition::Any
+                        || !draft.excluded.is_empty())
+                        && super::action(ui, "Reset filters")
+                            .on_hover_text("Apply to clear this column's filters")
+                            .clicked()
                     {
-                        self.sort.set(column, descending);
+                        *draft = ColumnFilterDraft::default();
+                        query.clear();
                     }
-                }
-                if self.sort.active().is_some_and(|(key, _)| key == column)
-                    && super::action(ui, "Clear sort").clicked()
-                {
-                    self.sort.clear();
-                }
-            });
-            ui.separator();
-            filter_conditions(ui, draft, kind);
-            ui.separator();
-            ui.label("Values");
-            search_field(ui, "column-values", query, "Find values", width);
-            let search = query.to_lowercase();
-            let visible = || {
-                values
-                    .iter()
-                    .filter(|(_, label)| label.to_lowercase().contains(&search))
-            };
-            egui::ScrollArea::vertical()
-                .max_height(120.0)
-                .show(ui, |ui| {
-                    for (&key, &label) in visible() {
-                        let mut checked = !draft.excluded.contains(&key);
-                        if super::check(ui, &mut checked, label).changed() {
-                            draft.set_included([&key], checked);
-                        }
-                    }
-                });
-            let shown = visible().count();
-            let has_values = shown > 0;
-            if !has_values {
-                ui.weak("No matching values");
-            } else {
-                let selected = visible()
-                    .filter(|(key, _)| !draft.excluded.contains(key))
-                    .count();
-                ui.weak(format!("{selected} of {shown} shown values selected"));
-            }
-            ui.horizontal_wrapped(|ui| {
-                for (button, included) in [("Select shown", true), ("Deselect shown", false)] {
-                    if ui.add_enabled(has_values, Button::new(button)).clicked() {
-                        draft.set_included(visible().map(|(key, _)| key), included);
-                    }
-                }
-                if super::action(ui, "Reset draft").clicked() {
-                    *draft = ColumnFilterDraft::default();
-                    query.clear();
-                }
-            });
+                },
+            );
             let next = draft.apply(kind);
             if let Err(error) = &next {
                 let message = match error {
@@ -1469,21 +1627,19 @@ impl Catalog {
                     }
                     Dialog::Form => {
                         ControlSize::Standard.apply(ui.spacing_mut());
-                        orange_ui_controls::form_grid("rename-project").show(ui, |ui| {
-                            let label = ui.label("Project name");
+                        orange_ui_controls::form_row(ui, "Project name", 104.0, |ui, label| {
                             let input = orange_ui_controls::fields::TextField {
                                 placeholder: "Project name",
                                 char_limit: Some(80),
                                 surface: Some(Surface::Dialog),
                                 ..Default::default()
                             }
-                            .show(ui, label.id.with("edit"), &mut self.draft)
-                            .labelled_by(label.id);
+                            .show(ui, focus.with("edit"), &mut self.draft)
+                            .labelled_by(label);
                             if autofocus && !ui.is_sizing_pass() {
                                 input.request_focus();
                                 ui.data_mut(|data| data.insert_temp(focus, true));
                             }
-                            ui.end_row();
                         });
                     }
                     Dialog::Media => paint_media_preview(ui, tokens),
@@ -1512,28 +1668,36 @@ impl Catalog {
                     Dialog::Form => "Save",
                     Dialog::Settings | Dialog::Media => "Done",
                 };
-                ui.horizontal_wrapped(|ui| {
-                    if matches!(kind, Dialog::Form) {
-                        ControlSize::Standard.apply(ui.spacing_mut());
-                    }
+                if matches!(kind, Dialog::Form) {
+                    ControlSize::Standard.apply(ui.spacing_mut());
+                }
+                if matches!(kind, Dialog::Form | Dialog::Confirm) {
                     let action = if matches!(kind, Dialog::Confirm) {
                         Action::Destructive
                     } else {
                         Action::Primary
                     };
-                    let accept = button(
+                    let (cancel, accept) = orange_ui_controls::dialog_actions(
                         ui,
-                        Surface::Dialog,
+                        "Cancel",
+                        Button::new(label),
                         action,
                         !matches!(kind, Dialog::Form) || *valid,
-                        Button::new(label),
+                    );
+                    (accept.clicked(), cancel.clicked())
+                } else {
+                    (
+                        button(
+                            ui,
+                            Surface::Dialog,
+                            Action::Primary,
+                            true,
+                            Button::new(label),
+                        )
+                        .clicked(),
+                        false,
                     )
-                    .clicked();
-                    let cancel = matches!(kind, Dialog::Form | Dialog::Confirm)
-                        && super::dialog_action(ui, "Cancel").clicked();
-                    (accept, cancel)
-                })
-                .inner
+                }
             },
         );
         let (accept, cancel) = response.action;
@@ -1562,21 +1726,21 @@ impl Catalog {
                 8,
                 CalendarDayMarker {
                     color: theme.primary,
-                    label: "Recording session",
+                    label: "Recording session, 10:00 to 11:30, Studio A",
                 },
             ),
             (
                 17,
                 CalendarDayMarker {
                     color: theme.success(),
-                    label: "Mix approved",
+                    label: "Mix approved at 14:00, ready for mastering",
                 },
             ),
             (
                 23,
                 CalendarDayMarker {
                     color: theme.warning,
-                    label: "Delivery due",
+                    label: "Delivery due by 17:00, send the final WAV",
                 },
             ),
         ];
@@ -1645,8 +1809,9 @@ impl Catalog {
                     Surface::Card,
                     Action::Toggle(date == self.inline_date),
                     true,
-                    Button::new(label),
+                    Button::new((label, egui::Atom::grow())).truncate(),
                 )
+                .on_hover_text(format!("{date}\n{}", event.label))
                 .clicked()
                 {
                     self.inline_date = date;
@@ -2107,9 +2272,140 @@ impl Catalog {
     }
 }
 
-fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, kind: ColumnKind) {
+fn filter_sort(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    sort: &mut TableSort,
+    column: usize,
+    kind: ColumnKind,
+) {
+    ui.strong("Sort");
+    let labels = match kind {
+        ColumnKind::Text => ["Ascending (A–Z)", "Descending (Z–A)"],
+        _ => ["Ascending (smallest first)", "Descending (largest first)"],
+    };
+    for (descending, label) in [false, true].into_iter().zip(labels) {
+        let selected = sort.active() == Some((column, descending));
+        let row = button_with(
+            ui,
+            Surface::Dialog,
+            ButtonSpec::new(ButtonStyle::Ghost, ButtonTone::Secondary).active(selected),
+            Button::new((label, egui::Atom::grow(), if selected { "✓" } else { "" }))
+                .truncate()
+                .selected(selected)
+                .min_size(egui::vec2(
+                    ui.available_width(),
+                    tokens.density.row_height(),
+                )),
+        );
+        if row.clicked() {
+            sort.set(column, descending);
+        }
+    }
+    if sort.active().is_some_and(|(key, _)| key == column)
+        && super::action(ui, "Clear sort").clicked()
+    {
+        sort.clear();
+    }
+}
+
+fn filter_values(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    draft: &mut ColumnFilterDraft<TrackValue>,
+    query: &mut String,
+    values: &std::collections::BTreeMap<TrackValue, &str>,
+) {
+    use orange_ui_controls::scroll_view::{Layout, RailStyle, ScrollView, ThumbShape};
+
+    ui.strong("Filter by values");
+    let search_changed = search_field(
+        ui,
+        "column-values",
+        query,
+        "Search values",
+        ui.available_width(),
+    )
+    .changed();
+    let search = query.trim().to_lowercase();
+    let shown: Vec<_> = values
+        .iter()
+        .filter(|(_, label)| label.to_lowercase().contains(&search))
+        .collect();
+    let selected = shown
+        .iter()
+        .filter(|(key, _)| !draft.excluded.contains(key))
+        .count();
+    let mut all = match selected {
+        0 => CheckState::Off,
+        count if count == shown.len() => CheckState::On,
+        _ => CheckState::Mixed,
+    };
+    let width = ui.available_width();
+    orange_ui_controls::layout::island(tokens, tokens.theme.radii().radius_md)
+        .inner_margin(tokens.density.spacing().sm)
+        .fill(tokens.theme.bg_input())
+        .show(ui, |ui| {
+            let inner_width = ui.available_width().min(width);
+            ui.set_min_width(inner_width);
+            if shown.is_empty() {
+                ui.weak("No matching values");
+                return;
+            }
+            let label = if search.is_empty() {
+                "Select all values"
+            } else {
+                "Select all results"
+            };
+            if patterns::tri_checkbox_row(ui, tokens, label, &mut all).changed() {
+                draft.set_included(shown.iter().map(|&(key, _)| key), all == CheckState::On);
+            }
+            ui.separator();
+            let scroll = egui::ScrollArea::vertical()
+                .id_salt("filter-values-scroll")
+                .auto_shrink([false, true])
+                .max_height(114.0);
+            let scroll = if search_changed {
+                scroll.vertical_scroll_offset(0.0)
+            } else {
+                scroll
+            };
+            ScrollView {
+                layout: Layout::ReservedGutter,
+                thumb: ThumbShape::WidePill,
+                rail: RailStyle::RecessedTrack,
+            }
+            .show_with_middle_pan(ui, tokens, scroll, false, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (&key, &label) in shown {
+                    ui.push_id(key, |ui| {
+                        let mut state = if draft.excluded.contains(&key) {
+                            CheckState::Off
+                        } else {
+                            CheckState::On
+                        };
+                        if patterns::tri_checkbox_row(ui, tokens, label, &mut state).changed() {
+                            draft.set_included([&key], state == CheckState::On);
+                        }
+                    });
+                }
+            });
+        });
+}
+
+fn filter_conditions(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    filter: &mut ColumnFilterDraft<TrackValue>,
+    kind: ColumnKind,
+) {
+    use orange_ui_controls::{
+        fields::TextField,
+        menu::{self, MenuItem, MenuLayout, MenuTrigger},
+    };
+
     let condition_label = |condition| match condition {
-        Condition::Any => "Any value",
+        Condition::Any => "No condition",
         Condition::Contains => "Contains",
         Condition::DoesNotContain => "Does not contain",
         Condition::Equals => "Equals",
@@ -2118,57 +2414,75 @@ fn filter_conditions(ui: &mut Ui, filter: &mut ColumnFilterDraft<TrackValue>, ki
         Condition::LessThan => "Less than",
         Condition::Between => "Between",
     };
-    let kind_label = ui.label(match kind {
-        ColumnKind::Text => "Text condition",
-        ColumnKind::Number => "Number condition",
-        ColumnKind::Duration => "Duration condition",
-    });
-    let trigger = ui
-        .button(condition_label(filter.condition))
-        .labelled_by(kind_label.id);
-    overlay::show(
+    let heading = match kind {
+        ColumnKind::Text => "Text filters",
+        ColumnKind::Number => "Number filters",
+        ColumnKind::Duration => "Duration filters",
+    };
+    ui.strong(heading);
+    let current = condition_label(filter.condition);
+    let trigger = button_with(
         ui,
+        Surface::Dialog,
+        ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Secondary),
+        Button::new((current, egui::Atom::grow(), "▾"))
+            .truncate()
+            .min_size(egui::vec2(
+                ui.available_width(),
+                tokens.density.row_height(),
+            )),
+    )
+    .accessible_name(format!("{heading}, {current}"));
+    let options: Vec<_> = kind
+        .conditions()
+        .iter()
+        .map(|&condition| MenuItem {
+            id: condition,
+            label: condition_label(condition),
+            icon: None,
+            shortcut: None,
+            enabled: true,
+        })
+        .collect();
+    if let Some(condition) = menu::show(
+        ui,
+        tokens,
         &trigger,
-        trigger.id.with("conditions"),
-        Some(145.0),
-        |ui| {
-            for &condition in kind.conditions() {
-                if ui
-                    .selectable_value(&mut filter.condition, condition, condition_label(condition))
-                    .clicked()
-                {
-                    overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
-                }
-            }
-        },
-    );
+        MenuTrigger::Button,
+        MenuLayout::List,
+        &options,
+    ) {
+        filter.condition = condition;
+    }
     let value_hint = match kind {
-        ColumnKind::Text => "Text",
-        ColumnKind::Number => "Number",
+        ColumnKind::Text => "Enter text",
+        ColumnKind::Number => "Enter a number",
         ColumnKind::Duration => "Seconds, M:SS or H:MM:SS",
     };
-    if filter.condition != Condition::Any {
-        let label = if filter.condition == Condition::Between {
-            "Start value"
-        } else {
-            "Condition value"
-        };
-        ui.add(
-            egui::TextEdit::singleline(&mut filter.first)
-                .hint_text(value_hint)
-                .desired_width(ui.available_width())
-                .char_limit(128),
-        )
-        .accessible_name(label);
-    }
-    if filter.condition == Condition::Between {
-        ui.add(
-            egui::TextEdit::singleline(&mut filter.last)
-                .hint_text(value_hint)
-                .desired_width(ui.available_width())
-                .char_limit(32),
-        )
-        .accessible_name("End value");
+    let operand = |ui: &mut Ui, key, label, value: &mut String, limit| {
+        let caption = ui.label(label);
+        TextField {
+            placeholder: value_hint,
+            surface: Some(Surface::Dialog),
+            char_limit: Some(limit),
+            ..Default::default()
+        }
+        .show(ui, trigger.id.with(key), value)
+        .labelled_by(caption.id);
+    };
+    match filter.condition {
+        Condition::Any => {}
+        Condition::Between => {
+            operand(ui, "start", "Start value", &mut filter.first, 32);
+            operand(ui, "end", "End value", &mut filter.last, 32);
+        }
+        _ => operand(
+            ui,
+            "start",
+            condition_label(filter.condition),
+            &mut filter.first,
+            128,
+        ),
     }
 }
 
@@ -2198,22 +2512,44 @@ fn local_day() -> CalendarDate {
 }
 
 fn month_header(ui: &mut Ui, date: &mut CalendarDate, actions: impl FnOnce(&mut Ui)) {
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         let (year, month, day) = date.parts();
-        if super::action(ui, "<")
+        let width = ui.available_width().min(280.0);
+        let gap = ui.spacing().item_spacing.x;
+        let height = ui.spacing().interact_size.y;
+        let arrow = height.min(width * 0.17);
+        let center = (width - 2.0 * arrow - 3.0 * gap).max(2.0);
+        let year_width = center * 0.36;
+        let control = |ui: &mut Ui, label: &str, width, action| {
+            button(
+                ui,
+                Surface::Card,
+                action,
+                true,
+                Button::new(label)
+                    .truncate()
+                    .min_size(egui::vec2(width, height)),
+            )
+        };
+        if control(ui, "<", arrow, Action::Tertiary)
             .accessible_name("Previous month")
             .clicked()
         {
             *date = date.shift_month(-1);
         }
-        let month_button = super::action(ui, MONTHS[usize::from(month - 1)]);
+        let month_button = control(
+            ui,
+            MONTHS[usize::from(month - 1)],
+            center - year_width,
+            Action::Secondary,
+        );
         overlay::show(
             ui,
             &month_button,
             month_button.id.with("months"),
             None,
             |ui| {
-                let width = (ui.ctx().content_rect().width() - 32.0).clamp(150.0, 276.0);
+                let width = (ui.ctx().content_rect().width() - 32.0).clamp(120.0, 276.0);
                 ui.set_width(width);
                 let cell = (width - 2.0 * ui.spacing().item_spacing.x) / 3.0;
                 egui::Grid::new("quick-months")
@@ -2223,12 +2559,13 @@ fn month_header(ui: &mut Ui, date: &mut CalendarDate, actions: impl FnOnce(&mut 
                         for (index, label) in (1u8..=12).zip(MONTHS) {
                             if ui
                                 .add_sized(
-                                    [cell, ui.spacing().interact_size.y],
+                                    [cell, height],
                                     Button::new(label).truncate().selected(month == index),
                                 )
                                 .clicked()
                             {
                                 *date = CalendarDate::new(year, index, day);
+                                month_button.request_focus();
                                 overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
                             }
                             if index % 3 == 0 {
@@ -2238,26 +2575,25 @@ fn month_header(ui: &mut Ui, date: &mut CalendarDate, actions: impl FnOnce(&mut 
                     });
             },
         );
-        let mut year = year;
-        if ui
-            .add(
-                egui::DragValue::new(&mut year)
-                    .range(1..=9999)
-                    .update_while_editing(false),
-            )
-            .accessible_name("Year")
-            .changed()
-        {
-            *date = CalendarDate::new(year, month, day);
-        }
-        if super::action(ui, ">")
+        let year_button = control(ui, &year.to_string(), year_width, Action::Secondary)
+            .accessible_name(format!("Choose year, {year}"));
+        let years = year_button.id.with("years");
+        let reveal = !overlay::is_open(ui.ctx(), years);
+        overlay::show(ui, &year_button, years, Some(120.0), |ui| {
+            if let Some(chosen) = navigation::calendar_year_list(ui, years, year, reveal, 160.0) {
+                *date = CalendarDate::new(chosen, month, day);
+                year_button.request_focus();
+                overlay::close(ui, overlay::MenuCloseBehavior::CloseSelf);
+            }
+        });
+        if control(ui, ">", arrow, Action::Tertiary)
             .accessible_name("Next month")
             .clicked()
         {
             *date = date.shift_month(1);
         }
-        actions(ui);
     });
+    actions(ui);
 }
 
 fn paint_media_preview(ui: &mut Ui, tokens: UiTokens) {

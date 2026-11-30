@@ -58,7 +58,7 @@ pub fn show<T: Copy + std::hash::Hash + std::fmt::Debug>(
                     .flatten()
                     .collect::<Vec<_>>()
                     .join("  ");
-                ui.add(Button::new(text).frame(false))
+                ui.add(Button::new(text).frame(false).truncate())
             }
         },
     )
@@ -107,66 +107,100 @@ fn show_items<T: Copy + std::hash::Hash + std::fmt::Debug>(
                     || (input.modifiers.shift && input.key_pressed(egui::Key::F10))
             }));
     let popup_id = egui::Popup::default_response_id(trigger);
+    let pending_focus = popup_id.with("menu-keyboard-entry");
+    if keyboard_open && !crate::overlay::is_open(ui.ctx(), popup_id) {
+        ui.data_mut(|data| data.insert_temp(pending_focus, true));
+    }
     let width = menu_width(ui, tokens, items, has_icons, layout);
     let open = content(ui, trigger, kind, popup_id, Some(width), |ui| {
         let tokens = UiTokens::for_surface(ui, crate::Surface::Dialog);
         ui.set_width(width);
         let mut choices = Vec::with_capacity(items.len());
         let mut selected = None;
-        let rows = |ui: &mut Ui| {
-            for item in items {
-                ui.push_id(item.id, |ui| {
-                    ui.add_enabled_ui(item.enabled, |ui| {
-                        let response = render(ui, tokens, item);
-                        response.widget_info(|| {
-                            WidgetInfo::labeled(Role::MenuItem, response.enabled(), item.label)
-                        });
-                        if let Some(shortcut) = item.shortcut {
-                            ui.ctx().accesskit_node_builder(response.id, |node| {
-                                node.set_keyboard_shortcut(shortcut)
-                            });
-                        }
-                        if response.clicked() {
-                            selected = Some(item.id);
-                        }
-                        if response.enabled() {
-                            choices.push(response);
-                        }
-                    });
-                });
-            }
-        };
-        match layout {
-            MenuLayout::List => {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.vertical(rows);
-            }
-            MenuLayout::Wrap => {
-                ui.horizontal_wrapped(rows);
-            }
-        }
-        let [up, down, left, right] = crate::consume_plain_keys(
+        let max_height = (ui.ctx().content_rect().height() - 24.0).clamp(1.0, 420.0);
+        crate::scroll_view::ScrollView::default().show_with_middle_pan(
             ui,
-            [
-                egui::Key::ArrowUp,
-                egui::Key::ArrowDown,
-                egui::Key::ArrowLeft,
-                egui::Key::ArrowRight,
-            ],
+            tokens,
+            egui::ScrollArea::vertical().max_height(max_height),
+            false,
+            |ui| {
+                let rows = |ui: &mut Ui| {
+                    for item in items {
+                        ui.push_id(item.id, |ui| {
+                            ui.add_enabled_ui(item.enabled, |ui| {
+                                let response = render(ui, tokens, item);
+                                response.widget_info(|| {
+                                    WidgetInfo::labeled(
+                                        Role::MenuItem,
+                                        response.enabled(),
+                                        item.label,
+                                    )
+                                });
+                                if let Some(shortcut) = item.shortcut {
+                                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                                        node.set_keyboard_shortcut(shortcut)
+                                    });
+                                }
+                                if response.clicked() {
+                                    selected = Some(item.id);
+                                }
+                                if response.enabled() {
+                                    choices.push(response);
+                                }
+                            });
+                        });
+                    }
+                };
+                match layout {
+                    MenuLayout::List => {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.vertical(rows);
+                    }
+                    MenuLayout::Wrap => {
+                        ui.horizontal_wrapped(rows);
+                    }
+                }
+                if ui.is_sizing_pass() {
+                    return;
+                }
+                let enter =
+                    ui.data_mut(|data| data.remove_temp::<bool>(pending_focus).unwrap_or(false));
+                let [up, down, left, right, first, last] = crate::consume_plain_keys(
+                    ui,
+                    [
+                        egui::Key::ArrowUp,
+                        egui::Key::ArrowDown,
+                        egui::Key::ArrowLeft,
+                        egui::Key::ArrowRight,
+                        egui::Key::Home,
+                        egui::Key::End,
+                    ],
+                );
+                let (back, forward) = (up || left, down || right);
+                if !choices.is_empty() && (back || forward || first || last) {
+                    let current = choices.iter().position(Response::has_focus);
+                    let next = if first {
+                        0
+                    } else if last {
+                        choices.len() - 1
+                    } else {
+                        match (current, back) {
+                            (Some(i), false) => (i + 1) % choices.len(),
+                            (Some(i), true) => (i + choices.len() - 1) % choices.len(),
+                            (None, true) => choices.len() - 1,
+                            (None, false) => 0,
+                        }
+                    };
+                    ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                    choices[next].request_focus();
+                    choices[next]
+                        .scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                } else if enter && let Some(first) = choices.first() {
+                    first.request_focus();
+                    first.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+                }
+            },
         );
-        let (back, forward) = (up || left, down || right);
-        if !choices.is_empty() && (back || forward) {
-            let current = choices.iter().position(Response::has_focus);
-            let next = match (current, back) {
-                (Some(i), false) => (i + 1) % choices.len(),
-                (Some(i), true) => (i + choices.len() - 1) % choices.len(),
-                (None, true) => choices.len() - 1,
-                (None, false) => 0,
-            };
-            choices[next].request_focus();
-        } else if keyboard_open && let Some(first) = choices.first() {
-            first.request_focus();
-        }
         if selected.is_some() {
             crate::overlay::close(ui, crate::overlay::MenuCloseBehavior::CloseSelf);
             trigger.request_focus();
@@ -235,6 +269,79 @@ fn narrow_context_menus_grow_only_for_content() {
             assert!(menu_width(ui, tokens, &[wide], true, MenuLayout::List) > compact);
         })
         .drop_without_applying_deltas();
+}
+
+#[cfg(test)]
+#[test]
+fn tall_context_menu_scrolls_keyboard_selection_into_view() {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput};
+    let ctx = egui::Context::default();
+    let names = (0..20)
+        .map(|index| format!("Command {index}"))
+        .collect::<Vec<_>>();
+    let items = names
+        .iter()
+        .enumerate()
+        .map(|(id, label)| MenuItem {
+            id,
+            label,
+            icon: None,
+            shortcut: None,
+            enabled: id != 19,
+        })
+        .collect::<Vec<_>>();
+    let frame = |events| {
+        let mut info = None;
+        let output = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(240.0, 180.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let anchor = ui.button("Open");
+                let selected = show(
+                    ui,
+                    UiTokens::resolve(ui.ctx()),
+                    &anchor,
+                    MenuTrigger::Context,
+                    MenuLayout::List,
+                    &items,
+                );
+                info = Some((anchor.rect.center(), selected));
+            },
+        );
+        (info.unwrap(), output)
+    };
+    let ((at, _), output) = frame(Vec::new());
+    output.drop_without_applying_deltas();
+    orange_testkit::ui::click(at, PointerButton::Secondary, |events| {
+        frame(events).1.drop_without_applying_deltas();
+    });
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![key(egui::Key::End)])
+        .1
+        .drop_without_applying_deltas();
+    let mut visible = false;
+    for _ in 0..6 {
+        let (_, output) = frame(Vec::new());
+        visible |= output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text() == "Command 18"
+                    && shape.clip_rect.contains(text.pos + text.galley.size() * 0.5))
+        });
+        output.drop_without_applying_deltas();
+    }
+    assert!(visible);
+    let ((_, selected), output) = frame(vec![key(egui::Key::Enter)]);
+    output.drop_without_applying_deltas();
+    assert_eq!(selected, Some(18));
 }
 
 /// Opens an owned menu with caller-provided widgets and explicit action semantics.
@@ -333,10 +440,11 @@ fn row_inner(
         );
     }
     theme.focus(ui, &response);
-    let pad = tokens.density.spacing().sm;
+    let pad = tokens.density.spacing().sm.min(rect.width() * 0.12);
+    let has_icons = has_icons && rect.width() >= 50.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut right = rect.right() - pad;
-    if submenu {
+    if submenu && rect.width() >= 18.0 {
         let y = rect.center().y;
         painter.add(egui::Shape::line(
             vec![
@@ -374,6 +482,7 @@ fn row_inner(
     job.wrap.max_width = (right - left).max(1.0);
     job.wrap.max_rows = 1;
     let galley = painter.layout_job(job);
+    let truncated = galley.elided;
     painter.galley(
         pos2(left, rect.center().y - galley.size().y * 0.5),
         galley,
@@ -384,7 +493,11 @@ fn row_inner(
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_keyboard_shortcut(shortcut));
     }
-    response
+    if truncated {
+        response.on_hover_text(label)
+    } else {
+        response
+    }
 }
 
 /// Inserts a single physical pixel separator between menu groups.

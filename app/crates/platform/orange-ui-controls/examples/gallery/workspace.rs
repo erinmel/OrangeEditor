@@ -228,35 +228,42 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens, workspace: &mut Workspace) {
                                 .on_hover_and_drag_cursor(egui::CursorIcon::Grab);
                                 reorder.source(&grip, item);
                                 let move_button = super::action(ui, item.label());
-                                egui::Popup::menu(&move_button).show(|ui| {
-                                    let label = if area == 0 {
-                                        "Remove from toolbar"
-                                    } else {
-                                        "Add to toolbar"
-                                    };
-                                    if super::menu_action(ui, label).clicked() {
-                                        pending_move = Some((item, 1 - area, None));
-                                        ui.close();
-                                    }
-                                    if index > 0 && super::menu_action(ui, "Move up").clicked() {
-                                        pending_move = Some((
-                                            item,
-                                            area,
-                                            Some(workspace.areas[area][index - 1]),
-                                        ));
-                                        ui.close();
-                                    }
-                                    if index + 1 < workspace.areas[area].len()
-                                        && super::menu_action(ui, "Move down").clicked()
-                                    {
-                                        pending_move = Some((
-                                            item,
-                                            area,
-                                            workspace.areas[area].get(index + 2).copied(),
-                                        ));
-                                        ui.close();
-                                    }
-                                });
+                                orange_ui_controls::overlay::show(
+                                    ui,
+                                    &move_button,
+                                    move_button.id.with("move"),
+                                    None,
+                                    |ui| {
+                                        let label = if area == 0 {
+                                            "Remove from toolbar"
+                                        } else {
+                                            "Add to toolbar"
+                                        };
+                                        if super::menu_action(ui, label).clicked() {
+                                            pending_move = Some((item, 1 - area, None));
+                                            ui.close();
+                                        }
+                                        if index > 0 && super::menu_action(ui, "Move up").clicked()
+                                        {
+                                            pending_move = Some((
+                                                item,
+                                                area,
+                                                Some(workspace.areas[area][index - 1]),
+                                            ));
+                                            ui.close();
+                                        }
+                                        if index + 1 < workspace.areas[area].len()
+                                            && super::menu_action(ui, "Move down").clicked()
+                                        {
+                                            pending_move = Some((
+                                                item,
+                                                area,
+                                                workspace.areas[area].get(index + 2).copied(),
+                                            ));
+                                            ui.close();
+                                        }
+                                    },
+                                );
                             })
                         });
                         slots.push((area, item, row.response.rect));
@@ -344,7 +351,10 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
                             if index == 2 {
                                 for &spacing in &workspace.rail_spacing {
                                     let (rect, _) = ui.allocate_exact_size(
-                                        vec2(30.0, spacing.extent(flexible)),
+                                        vec2(
+                                            ui.available_width().clamp(0.0, 30.0),
+                                            spacing.extent(flexible),
+                                        ),
                                         Sense::hover(),
                                     );
                                     spacing.paint(ui, rect, Edge::Left);
@@ -361,7 +371,7 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
                                         ui.painter(),
                                         rect.center(),
                                         item.glyph(),
-                                        16.0,
+                                        rect.width().min(16.0),
                                         ink,
                                     )
                                 },
@@ -756,4 +766,59 @@ fn vertical_toolbar_can_add_after_a_flexible_spacer_and_remove_the_last_item() {
         workspace.rail_spacing,
         [Spacing::Divider, Spacing::Flexible]
     );
+}
+
+#[cfg(test)]
+#[test]
+fn toolbar_drag_moves_a_command_between_sections_and_back() {
+    use egui::{Event, PointerButton};
+    use orange_testkit::ui::text_center;
+
+    let ctx = egui::Context::default();
+    icons::install(&ctx);
+    let mut workspace = Workspace::default();
+    let frame = |workspace: &mut Workspace, events| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(740.0, 680.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| show(ui, UiTokens::resolve(&ctx), workspace),
+        );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
+        shapes
+    };
+    let drag = |workspace: &mut Workspace, destination: &str| {
+        let shapes = frame(workspace, Vec::new());
+        let open = text_center(&shapes, "Open").expect("customize row label");
+        let grip = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(dot) if dot.radius == 1.0 && dot.center.x < open.x => {
+                    Some(dot.center)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| open.distance_sq(*a).total_cmp(&open.distance_sq(*b)))
+            .expect("customize grip");
+        let target = text_center(&shapes, destination).expect("drop region") + vec2(0.0, 20.0);
+        let pointer = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(workspace, vec![Event::PointerMoved(grip)]);
+        frame(workspace, vec![pointer(grip, true)]);
+        frame(workspace, vec![Event::PointerMoved(target)]);
+        frame(workspace, vec![pointer(target, false)]);
+    };
+    drag(&mut workspace, "Available commands");
+    assert_eq!(workspace.areas[1], [Item::Open]);
+    assert!(!workspace.areas[0].contains(&Item::Open));
+    drag(&mut workspace, "Toolbar");
+    assert_eq!(workspace.areas[0].first(), Some(&Item::Open));
+    assert!(workspace.areas[1].is_empty());
 }

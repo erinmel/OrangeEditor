@@ -1613,7 +1613,8 @@ mod tests {
 
     /// Captures what the default output plays (WASAPI loopback), first while this test
     /// plays nothing, then while it plays a quiet 0.6 s tone. Makes a faint sound, so
-    /// qualify it on a machine with a default output device: `cargo test -p orange-audio --features audio-device-tests the_default_microphone_is_measured_livefeatures audio-device-tests --lib what_the_default_output_plays`.
+    /// qualify it on a machine with a default output device:
+    /// `cargo test -p orange-audio --features audio-device-tests --lib what_the_default_output_plays`.
     #[test]
     #[cfg(feature = "audio-device-tests")]
     fn what_the_default_output_plays_is_captured_by_loopback() {
@@ -1661,10 +1662,24 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "audio-device-tests")]
+    fn microphone_check_enabled() -> bool {
+        let enabled = std::env::var_os("CI").is_none()
+            && std::env::var_os("GITHUB_ACTIONS").is_none()
+            && std::env::var_os("ORANGE_RUN_MICROPHONE_TESTS").is_some_and(|value| value == "1");
+        if !enabled {
+            eprintln!("Skipping local microphone check");
+        }
+        enabled
+    }
+
     /// Records one second of the default microphone through Audio in's ring.
     #[test]
     #[cfg(feature = "audio-device-tests")]
     fn the_default_microphone_is_recorded_to_a_file() {
+        if !microphone_check_enabled() {
+            return;
+        }
         let input = InputSession(spawn_input(&Map::new()).unwrap());
         let ring = input.0.wait_ring(Some(OPEN_WAIT), &|| false).unwrap();
         let path = std::env::temp_dir().join("orange-audio-microphone.wav");
@@ -1682,11 +1697,13 @@ mod tests {
         );
     }
 
-    /// Needs a microphone, so it is not part of the normal run:
-    /// `cargo test -p orange-audio --features audio-device-tests the_default_microphone_is_measured_live`.
+    /// Measures the default microphone when explicitly enabled in a local run.
     #[test]
     #[cfg(feature = "audio-device-tests")]
     fn the_default_microphone_is_measured_live() {
+        if !microphone_check_enabled() {
+            return;
+        }
         let probe = InputAdapter.probe(&Map::new()).unwrap().unwrap();
         let mut loudest = SILENCE_DB;
         for _ in 0..20 {

@@ -39,14 +39,43 @@ pub fn tri_checkbox(
     label: &str,
     state: &mut CheckState,
 ) -> Response {
+    tri_checkbox_impl(ui, tokens, label, state, false)
+}
+
+/// A full-width three-state checkbox row for lists with independent values.
+pub fn tri_checkbox_row(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    label: &str,
+    state: &mut CheckState,
+) -> Response {
+    tri_checkbox_impl(ui, tokens, label, state, true)
+}
+
+fn tri_checkbox_impl(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    label: &str,
+    state: &mut CheckState,
+    full_width: bool,
+) -> Response {
     let active = *state == CheckState::On;
     let theme = tokens.theme;
     let size = tokens.density.row_height() * 0.64;
     let mut marker = egui::Rect::NOTHING;
     let mut response = ui
         .horizontal(|ui| {
+            if full_width {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(tokens.density.row_height());
+            }
             marker = ui.allocate_exact_size(vec2(size, size), Sense::hover()).0;
-            ui.add(Label::new(label).wrap().selectable(false));
+            let label = Label::new(label).selectable(false);
+            ui.add(if full_width {
+                label.truncate()
+            } else {
+                label.wrap()
+            });
         })
         .response
         .interact(Sense::click());
@@ -667,13 +696,7 @@ fn render_dialog<R, A>(
                     .show(ui, body)
                     .inner;
                 ui.add_space(tokens.density.spacing().lg);
-                let action = ui
-                    .allocate_ui_with_layout(
-                        vec2(ui.available_width(), tokens.density.row_height()),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| footer(ui, &result),
-                    )
-                    .inner;
+                let action = footer(ui, &result);
                 (action, close)
             })
         })
@@ -737,6 +760,50 @@ fn dialog_dismissal_keeps_explicit_confirmations_open_on_escape() {
         render(DialogDismissal::Escape, vec![escape(true)]),
         Some(DialogClose::Escape)
     );
+}
+
+#[cfg(test)]
+#[test]
+fn compact_dialog_wraps_its_footer_in_cancel_first_order() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(154.0, 340.0));
+    for pass in 0..3 {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                let dialog = dialog(
+                    ui.ctx(),
+                    egui::Id::unique("compact-form-footer"),
+                    UiTokens::resolve(ui.ctx()),
+                    DialogOptions {
+                        size: DialogSize::Compact,
+                        ..DialogOptions::new("Project")
+                    },
+                    |ui| ui.label("Enter a project name."),
+                    |ui, _| {
+                        crate::dialog_actions(
+                            ui,
+                            "Cancel",
+                            egui::Button::new("Save project"),
+                            crate::Action::Primary,
+                            false,
+                        )
+                    },
+                );
+                if pass > 0 {
+                    let (cancel, save) = dialog.action;
+                    assert!(screen.contains_rect(cancel.rect));
+                    assert!(screen.contains_rect(save.rect));
+                    assert!(cancel.rect.bottom() <= save.rect.top());
+                    assert!(cancel.enabled() && !save.enabled());
+                }
+            },
+        )
+        .drop_without_applying_deltas();
+    }
 }
 
 #[cfg(test)]

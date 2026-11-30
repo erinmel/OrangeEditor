@@ -82,7 +82,13 @@ pub fn dropdown_with_actions(
             Surface::Panel,
             ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Secondary)
                 .geometry(ButtonGeometry::PILL),
-            Button::new((summary.dot(tokens), format!("{label}  ▾"))),
+            Button::new((
+                summary.dot(tokens),
+                label,
+                Atom::paint(Vec2::splat(12.0), |ui, args| {
+                    crate::paint_chevron(ui, args.rect.center(), 0.0, args.fallback_text_color);
+                }),
+            )),
         );
         let width = (ui.ctx().content_rect().width() - 32.0).clamp(1.0, 296.0);
         overlay::show(ui, &response, id.with("services"), Some(width), |ui| {
