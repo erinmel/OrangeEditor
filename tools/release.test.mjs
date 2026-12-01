@@ -48,6 +48,12 @@ test('library, unknown package and unlicensed executable are rejected', () => {
   assert.equal(inspectConfig(config, unlicensed), unlicensed.packages[0]);
   assert.throws(() => releasePlan(config, unlicensed, 'v1.2.3', () => true), /license/);
 });
+test('unsigned_stable lets an unsigned release use a stable tag', () => {
+  const stable = {...config, unsigned_preview: true, unsigned_stable: true};
+  assert.equal(releasePlan(stable, metadata, 'v1.2.3', () => true).unsigned, true);
+  assert.throws(() => inspectConfig({...config, unsigned_stable: true}, metadata), /needs unsigned_preview/);
+  assert.throws(() => inspectConfig({...stable, unsigned_stable: 'yes'}, metadata), /boolean/);
+});
 test('an unsigned preview publishes only prerelease tags and may skip signing checks', () => {
   const preview = {...config, unsigned_preview: true};
   const prerelease = {...metadata, packages: [{...member, version: '1.2.3-preview.1'}]};

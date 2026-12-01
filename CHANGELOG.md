@@ -1,0 +1,36 @@
+# Changelog
+
+Notable changes to OrangeEditor, newest first. Versions follow
+[Semantic Versioning](https://semver.org/) for the `0.x` series: a minor version
+(0.2, 0.3) may change the supported Rust API described in
+[docs/02](docs/02-architecture.md#embedding-surface), with a migration note here;
+a patch version does not. Graph and package formats are versioned on their own
+([12](docs/12-graph-data-structures.md), [04](docs/04-expansion-plugins.md)).
+
+## Unreleased (0.2.0)
+
+The first stable release. Desktop packages are not code-signed yet; the release
+notes explain the first-launch warnings on Windows and macOS.
+
+### Added
+
+- Comments on the canvas, and a system status view in the desktop app (#217).
+- Unsigned stable releases: `unsigned_stable` in `.github/release.json`.
+
+### Changed
+
+- Every bundled operation family declares its nodes in one table
+  (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
+- Release qualification of the desktop package on Linux, Windows and macOS (#210–#213).
+
+### Migration
+
+- None yet for embedders.
+
+## 0.1.1-preview
+
+- Licensed under MIT or Apache-2.0 (#209).
+
+## 0.1.0-preview.1
+
+- First unsigned preview of the editor, terminal runner, embeddable core and SDK.

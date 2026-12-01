@@ -2,5 +2,6 @@
   "qualified": true,
   "package": "orange-desktop",
   "binary": "orange-editor",
-  "unsigned_preview": true
+  "unsigned_preview": true,
+  "unsigned_stable": true
 }

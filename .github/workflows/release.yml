@@ -204,5 +204,7 @@ jobs:
           mapfile -t packages < "$RUNNER_TEMP/release/publish-files.txt"
           flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
-          if [[ "$RELEASE_UNSIGNED" == true ]]; then flags+=(--notes-file tools/release/unsigned-preview.md); else flags+=(--generate-notes); fi
+          if [[ "$RELEASE_UNSIGNED" != true ]]; then flags+=(--generate-notes)
+          elif [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--notes-file tools/release/unsigned-preview.md)
+          else flags+=(--notes-file tools/release/unsigned-release.md); fi
           gh release create "$RELEASE_TAG" "${packages[@]}" "$RUNNER_TEMP/release/SHA256SUMS" --verify-tag --title "$RELEASE_TAG" "${flags[@]}"
