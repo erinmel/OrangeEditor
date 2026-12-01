@@ -1645,17 +1645,20 @@ impl Editor {
         let display = match action {
             Action::ZoomWidget => detail.clone(),
             Action::UnsavedWidget => String::new(),
+            // No reading shows the icon alone, dimmed, rather than a dash that reads
+            // like a broken value; the hover and the menu say why.
             Action::CpuWidget => self
                 .system_status
                 .cpu_percent
-                .map_or_else(|| "—".to_owned(), |percent| format!("{percent:.0}%")),
+                .map_or_else(String::new, |percent| format!("{percent:.0}%")),
             Action::NetworkWidget => self
                 .system_status
                 .network_kib_per_second
-                .map_or_else(|| "—".to_owned(), |[rx, tx]| format!("↓{rx} ↑{tx}")),
+                .map_or_else(String::new, |[rx, tx]| format!("↓{rx} ↑{tx}")),
             _ => unreachable!("only workspace widgets are drawn here"),
         };
         let has_value = !display.is_empty();
+        let reading = display.clone();
         let icon_rect = if has_value {
             egui::Rect::from_center_size(
                 egui::pos2(rect.left() + 11.0, rect.center().y),
@@ -1682,6 +1685,7 @@ impl Editor {
                 ),
                 false,
             ),
+            Action::CpuWidget | Action::NetworkWidget if !has_value => (palette.muted_text, false),
             _ => (ink, false),
         };
         match action {
@@ -1737,6 +1741,15 @@ impl Editor {
         let response = response
             .accessible_name(accessible_name)
             .on_hover_text(description);
+        if matches!(action, Action::CpuWidget | Action::NetworkWidget) {
+            orange_ui_controls::overlay::show(
+                ui,
+                &response,
+                response.id.with("status-details"),
+                Some(248.0),
+                |ui| self.status_widget_menu(ui, action, &reading),
+            );
+        }
         if action == Action::ZoomWidget {
             orange_ui_controls::overlay::show(
                 ui,
@@ -1762,21 +1775,100 @@ impl Editor {
 
     fn workspace_zoom_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_width(ui.available_width().min(216.0));
-        let label = ui.strong(t("canvas-zoom"));
-        let mut zoom = self.canvas.zoom();
+        let zoom_now = self.canvas.zoom();
+        let label = ui
+            .horizontal(|ui| {
+                let label = ui.strong(t("canvas-zoom"));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(format!("{:.0}%", zoom_now * 100.0));
+                });
+                label
+            })
+            .inner;
+        let mut zoom = zoom_now;
         if orange_ui_controls::continuous_slider(ui, Surface::Dialog, &mut zoom, canvas::ZOOM_RANGE)
             .labelled_by(label.id)
             .changed()
         {
             self.canvas.zoom_around_center(zoom);
         }
+        // Common steps, one click each; the current one is marked.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for preset in [0.5_f32, 0.75, 1.0, 1.5] {
+                let current = (zoom_now - preset).abs() < 0.005;
+                if orange_ui_controls::button(
+                    ui,
+                    Surface::Dialog,
+                    orange_ui_controls::Action::Toggle(current),
+                    true,
+                    egui::Button::new(format!("{:.0}%", preset * 100.0))
+                        .min_size(egui::vec2(44.0, 0.0)),
+                )
+                .clicked()
+                {
+                    self.canvas.zoom_around_center(preset);
+                }
+            }
+        });
         ui.separator();
-        if menu::menu_item(ui, t("fit-to-view"), Some(icons::FIT), true).clicked() {
-            self.canvas.fit();
-            ui.close();
+        let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+        let fit_key = self.canvas.keys.label("fit");
+        let fit_key = (fit_key != t("unassigned")).then_some(fit_key.as_str());
+        let rows: [(&str, char, Option<&str>, u8); 3] = [
+            (t("fit-readable"), icons::FIT, fit_key, 0),
+            (t("fit-whole-graph"), icons::FIT, None, 1),
+            (t("actual-size"), icons::ACTUAL_SIZE, None, 2),
+        ];
+        for (label, icon, shortcut, which) in rows {
+            if orange_ui_controls::menu::row_with_icon(
+                ui,
+                tokens,
+                label,
+                shortcut,
+                false,
+                |ui, rect, ink| icons::paint_command(ui, rect, icon, ink),
+            )
+            .clicked()
+            {
+                match which {
+                    0 => self.canvas.fit(),
+                    1 => self.canvas.fit_whole(),
+                    _ => self.canvas.reset_zoom(),
+                }
+                ui.close();
+            }
         }
-        if menu::menu_item(ui, t("actual-size"), Some(icons::ACTUAL_SIZE), true).clicked() {
-            self.canvas.reset_zoom();
+    }
+
+    /// What a status reading means, and a way to take it off the status bar.
+    fn status_widget_menu(&mut self, ui: &mut egui::Ui, action: Action, reading: &str) {
+        ui.set_width(ui.available_width().min(248.0));
+        let (title, about) = match action {
+            Action::CpuWidget => (t("status-cpu"), t("status-cpu-about")),
+            _ => (t("status-network"), t("status-network-about")),
+        };
+        ui.strong(title);
+        let reading = if reading.is_empty() {
+            t("status-no-reading")
+        } else {
+            reading
+        };
+        ui.label(egui::RichText::new(reading).heading());
+        ui.add(egui::Label::new(egui::RichText::new(about).weak()).wrap());
+        ui.separator();
+        let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+        if orange_ui_controls::menu::row_with_icon(
+            ui,
+            tokens,
+            t("status-hide"),
+            None,
+            false,
+            |ui, rect, ink| icons::paint_command(ui, rect, icons::CLOSE, ink),
+        )
+        .clicked()
+        {
+            self.toolbar_options.set_visible(action, false);
             ui.close();
         }
     }

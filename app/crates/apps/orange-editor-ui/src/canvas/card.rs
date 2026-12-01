@@ -28,6 +28,9 @@ const OVERVIEW_PORT_STEP: f32 = 14.0;
 /// A line of an overview card's summary, in graph units: tall, so its text stays
 /// legible while the canvas is zoomed far out.
 pub(super) const OVERVIEW_TEXT_LINE: f32 = 44.0;
+/// An overview card's header: a thin band in the node family's color, leaving the
+/// rest of the card to the summary.
+pub(super) const OVERVIEW_STRIPE: f32 = 12.0;
 /// The summary's lines: the name, what the node does, and its wires.
 const OVERVIEW_SUMMARY_LINES: f32 = 3.0;
 
@@ -672,14 +675,14 @@ impl<'a> Card<'a> {
         let most = inputs.len().max(outputs.len()) as f32;
         // Never taller than the full card, so cards laid out for their full size do
         // not run into each other; a short card shows fewer summary lines.
-        let full_body = self.size.y - BODY_TOP - END;
+        let full_body = self.size.y - OVERVIEW_STRIPE - END;
         let body = (OVERVIEW_SUMMARY_LINES * OVERVIEW_TEXT_LINE)
             .max(most * OVERVIEW_PORT_STEP)
             .min(full_body)
             .max(0.0);
         // Each side spreads its dots evenly over the body.
         let spread = |count: usize, index: usize| {
-            BODY_TOP + body * (index as f32 + 0.5) / count.max(1) as f32
+            OVERVIEW_STRIPE + body * (index as f32 + 0.5) / count.max(1) as f32
         };
         let row = |anchor: f32, left, right| Row {
             top: anchor - OVERVIEW_PORT_STEP / 2.0,
@@ -702,7 +705,7 @@ impl<'a> Card<'a> {
                 .map(|(index, port)| row(spread(outputs.len(), index), None, Some(*port))),
         );
         Self {
-            size: Vec2::new(self.size.x, BODY_TOP + body + END),
+            size: Vec2::new(self.size.x, OVERVIEW_STRIPE + body + END),
             rows,
             sole_primary_exit: self.sole_primary_exit,
             empty: self.empty,

@@ -71,7 +71,6 @@ pub(crate) fn result_row(
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let visuals = ui.style().interact_selectable(&response, highlighted);
     if let Some((node, size, zoom)) = preview {
         let preview_rect = egui::Rect::from_center_size(rect.center(), size);
         let mut preview_ui = ui.new_child(
@@ -88,7 +87,10 @@ pub(crate) fn result_row(
         return response;
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let color = visuals.text_color();
+    // A result's name reads as body text, highlighted or not: the row's fill is chosen
+    // to keep the theme's text legible, while the selectable widget's own text color
+    // was gray on the highlight, worst in high contrast.
+    let color = orange_ui_controls::ControlColors::of(ui).text;
     let mut job = egui::text::LayoutJob::default();
     job.wrap.max_rows = 1;
     let left = if let Some(definition) = definition {
@@ -119,7 +121,7 @@ pub(crate) fn result_row(
     ui.painter().galley(
         egui::pos2(rect.min.x + left, rect.center().y - galley.size().y / 2.0),
         galley,
-        visuals.text_color(),
+        color,
     );
     response
 }
@@ -2277,6 +2279,35 @@ mod tests {
             matches!(&shape.shape, egui::Shape::Rect(layer) if layer.rect == rect && layer.fill == fill)
         }));
         output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn a_highlighted_search_result_keeps_the_full_text_color_in_light_and_high_contrast() {
+        for high_contrast in [false, true] {
+            let ctx = egui::Context::default();
+            crate::icons::install(&ctx);
+            orange_ui_controls::apply_desktop_theme(
+                &ctx,
+                orange_ui_controls::ThemeMode::Light,
+                high_contrast,
+            );
+            let mut text = egui::Color32::PLACEHOLDER;
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                text = orange_ui_controls::ControlColors::of(ui).text;
+                result_row(ui, "Absolute", "", None, true, ResultPreview::None, None);
+            });
+            let painted = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(shape) if shape.galley.text() == "Absolute" => shape
+                    .galley
+                    .job
+                    .sections
+                    .first()
+                    .map(|section| section.format.color),
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            assert_eq!(painted, Some(text), "high contrast: {high_contrast}");
+        }
     }
 
     #[test]

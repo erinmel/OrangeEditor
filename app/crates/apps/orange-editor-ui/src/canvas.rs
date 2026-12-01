@@ -1303,6 +1303,12 @@ impl Canvas {
         self.fit = true;
     }
 
+    /// Shows the whole graph at the next frame, however far out that is.
+    pub fn fit_whole(&mut self) {
+        self.fit_whole = true;
+        self.fit = true;
+    }
+
     /// Returns to actual size, keeping the top left corner where it is.
     pub fn reset_zoom(&mut self) {
         self.zoom = 1.0;
@@ -3023,6 +3029,7 @@ impl Canvas {
                             ],
                         ),
                     ],
+                    fire.is_some(),
                 );
             }
             let focused = ui.memory(|memory| memory.focused());
@@ -3204,18 +3211,41 @@ impl Canvas {
                 let part = row.input().and_then(|port| {
                     crate::properties::log_part_label(node, &port.id).map(|label| (port, label))
                 });
-                if controls && let Some((port, label)) = &part {
-                    let target = Rect::from_center_size(
-                        Pos2::new(
-                            rect.right() - inset - 8.0 * zoom,
-                            rect.top() + row.anchor() * zoom,
-                        ),
-                        Vec2::splat(18.0 * zoom),
+                // Any added instance of a port the node has as many of as it is given
+                // (a Log part, a Fork branch, an And condition) can be taken off from
+                // the card, as long as the node keeps the fewest it needs.
+                let removable = |port: &&PortView| removable_port(node, port);
+                let remove_in = row.input().filter(removable);
+                let remove_out = row.right.filter(removable).filter(|_| remove_in.is_none());
+                if controls && let Some(port) = remove_in.or(remove_out) {
+                    let y = rect.top() + row.anchor() * zoom;
+                    let x = if remove_out.is_some() {
+                        let title = node_port_title(&node.definition, port);
+                        let width = painter
+                            .layout_no_wrap(title, label_font.clone(), colors.text)
+                            .size()
+                            .x;
+                        rect.right() - inset - width - 20.0 * zoom
+                    } else if row.right.is_some() {
+                        rect.center().x - 8.0 * zoom
+                    } else {
+                        rect.right() - inset - 8.0 * zoom
+                    };
+                    let target = Rect::from_center_size(Pos2::new(x, y), Vec2::splat(18.0 * zoom));
+                    let label = part.as_ref().map_or_else(
+                        || node_port_title(&node.definition, port),
+                        |(_, label)| label.clone(),
                     );
-                    let remove = tf("log-remove-part", &[("part", label.as_str().into())]);
+                    let remove = if part.is_some() {
+                        tf("log-remove-part", &[("part", label.as_str().into())])
+                    } else {
+                        tf("remove-added-port", &[("port", label.as_str().into())])
+                    };
                     let touched = ui.interact(
                         target,
-                        response.id.with(("remove-log-part", node.id, &port.id)),
+                        response
+                            .id
+                            .with(("remove-added-port", node.id, &port.id, port.input)),
                         Sense::click(),
                     );
                     touched.widget_info(|| {
@@ -3274,7 +3304,11 @@ impl Canvas {
                         } - name_width
                             - 2.0 * inset
                             - gap
-                            - if part.is_some() { 20.0 * zoom } else { 0.0 };
+                            - if part.is_some() || remove_in.is_some() {
+                                20.0 * zoom
+                            } else {
+                                0.0
+                            };
                         (
                             Pos2::new(rect.left() + inset + name_width + gap, y),
                             Align2::LEFT_CENTER,
@@ -3946,52 +3980,59 @@ pub fn documentation_card_view(host: &orange_host::Host, definition: &str) -> Op
 /// Draws one card. Returns whether its trigger or failure routes button was pressed.
 /// `flags` are whether the card is selected, has a trigger button and shows controls
 /// for its values. Also returns where each input's control goes.
+/// Whether `port` is an added instance of a variadic port (`branch#2`) that the
+/// node can lose and still have the fewest instances it needs.
+fn removable_port(node: &NodeView, port: &PortView) -> bool {
+    let Some((name, _)) = port.id.split_once('#') else {
+        return false;
+    };
+    node.variadic.iter().any(|variadic| {
+        variadic.port == name && variadic.input == port.input && variadic.count > variadic.min
+    })
+}
+
 /// The body of a card drawn in overview: the node's name, its wires and what it
-/// does, one tall line each, as many as the card has room for, cut short to its
-/// width. A card too short for even one line names the node in its header.
+/// does, one line each under the card's thin header band, as many as the card has
+/// room for, cut short to its width. A manual trigger's body is its Fire button
+/// instead, which carries its name.
 fn draw_overview_summary(
     painter: &egui::Painter,
     rect: Rect,
     zoom: f32,
     colors: &Palette,
     [name, what, wires]: [&str; 3],
+    trigger: bool,
 ) {
+    if trigger {
+        return;
+    }
     let pad = CARD_PADDING * zoom;
     let width = (rect.width() - 2.0 * pad).max(0.0);
-    let line = card::OVERVIEW_TEXT_LINE * zoom;
-    let top = rect.top() + BODY_TOP * zoom;
-    let room = ((rect.bottom() - card::END * zoom - top) / line)
-        .floor()
-        .max(0.0) as usize;
+    let top = rect.top() + card::OVERVIEW_STRIPE * zoom;
+    let bottom = rect.bottom() - card::END * zoom;
     // Wires come before the kind: how a card connects matters most when reading a
     // graph from far out.
-    let lines = [
+    let mut y = top;
+    for (text, size, ink) in [
         (name, 30.0, colors.text),
         (wires, 24.0, colors.weak),
         (what, 24.0, colors.weak),
-    ];
-    if room == 0 {
-        let font = FontId::proportional((30.0 * zoom).max(8.0));
-        let (shown, _) = elide(painter, name, &font, width);
-        let _ = painter.text(
-            Pos2::new(rect.left() + pad, rect.top() + HEADER_HEIGHT * zoom / 2.0),
-            Align2::LEFT_CENTER,
-            shown,
-            font,
-            colors.text,
-        );
-        return;
-    }
-    for (index, (text, size, ink)) in lines.into_iter().take(room).enumerate() {
+    ] {
         let font = FontId::proportional((size * zoom).max(8.0));
+        let line = (card::OVERVIEW_TEXT_LINE * zoom).max(font.size * 1.25);
+        // The name always shows; later lines only when they fit.
+        if y + line > bottom + 1.0 && y > top {
+            break;
+        }
         let (shown, _) = elide(painter, text, &font, width);
         let _ = painter.text(
-            Pos2::new(rect.left() + pad, top + line * (index as f32 + 0.5)),
+            Pos2::new(rect.left() + pad, y + line / 2.0),
             Align2::LEFT_CENTER,
             shown,
             font,
             ink,
         );
+        y += line;
     }
 }
 
@@ -4012,7 +4053,13 @@ fn draw_node<'a>(
     (connection, profile): (Option<&str>, Option<&str>),
 ) -> (bool, bool, Vec<(card::FieldOf<'a>, Rect)>) {
     let radius = card_rounding(zoom);
-    let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HEADER_HEIGHT * zoom));
+    // Zoomed out, the header is a thin band so the summary has the card's room.
+    let header_height = if layout.overview {
+        card::OVERVIEW_STRIPE
+    } else {
+        HEADER_HEIGHT
+    };
+    let header = Rect::from_min_size(rect.min, Vec2::new(rect.width(), header_height * zoom));
     painter.rect_filled(rect, radius, colors.card);
     // The header carries the node family's color: a tint, and a line along its foot,
     // so nodes of one package are told apart at a glance, even zoomed out.
@@ -4108,6 +4155,72 @@ fn draw_node<'a>(
             FontId::proportional(11.5 * zoom),
             colors.weak,
         );
+    }
+    // Zoomed out, a manual trigger's whole body is its Fire button: the one thing
+    // worth doing to it from far away.
+    if layout.overview
+        && let Some((live, typed)) = fire
+    {
+        let body = Rect::from_min_max(Pos2::new(rect.left(), header.bottom()), rect.max)
+            .shrink2(Vec2::splat((4.0 * zoom).max(1.0)));
+        if body.is_positive() {
+            let sense = if live { Sense::click() } else { Sense::hover() };
+            let touched = ui
+                .interact(body, canvas.with(("trigger", node.id)), sense)
+                .on_hover_text(if live {
+                    t("fire-now-hint")
+                } else {
+                    t("fire-run-first-hint")
+                });
+            let fill = match (live, touched.hovered()) {
+                (false, _) => colors.weak.gamma_multiply(0.35),
+                (true, true) => colors.selected,
+                (true, false) => colors.exec,
+            };
+            painter.rect_filled(body, FIELD_RADIUS * zoom, fill);
+            let ink = if live { colors.card } else { colors.weak };
+            let size = (body.height() * 0.62).clamp(8.0, 16.0);
+            let caption = if typed {
+                t("fire-with-value")
+            } else {
+                t("fire")
+            };
+            // The button carries the trigger's name, since it is the whole card.
+            let label = if name.is_empty() { caption } else { name };
+            let font = FontId::proportional(size);
+            let (shown, _) = elide(painter, label, &font, (body.width() - size * 2.5).max(0.0));
+            let galley = painter.layout_no_wrap(shown, font, ink);
+            let icon = size * 1.1;
+            let total = icon + size * 0.4 + galley.size().x;
+            let left = body.center().x - total / 2.0;
+            crate::icons::paint_centered(
+                painter,
+                Pos2::new(left + icon / 2.0, body.center().y),
+                crate::icons::RUN,
+                icon,
+                ink,
+            );
+            painter.galley(
+                Pos2::new(
+                    left + icon + size * 0.4,
+                    body.center().y - galley.size().y / 2.0,
+                ),
+                galley,
+                ink,
+            );
+            touched.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    live,
+                    if typed {
+                        caption
+                    } else {
+                        t("fire-manual-trigger")
+                    },
+                )
+            });
+            pressed = live && touched.clicked();
+        }
     }
     let half = rect.width() / 2.0 - 1.5 * pad;
     for row in &layout.rows {
@@ -5105,6 +5218,35 @@ mod tests {
         canvas.fit();
         draw(&mut canvas);
         assert!(canvas.zoom < READABLE_FIT_ZOOM);
+    }
+
+    #[test]
+    fn every_added_port_above_the_minimum_can_be_removed_from_the_card() {
+        let mut fork = node(
+            1,
+            vec![
+                port("in", true, true),
+                port("branch#0", false, true),
+                port("branch#1", false, true),
+                port("branch#2", false, true),
+            ],
+        );
+        fork.variadic = vec![orange_host::VariadicView {
+            port: "branch".into(),
+            input: false,
+            count: 3,
+            min: 2,
+            max: None,
+        }];
+        let removable: Vec<_> = fork
+            .ports
+            .iter()
+            .filter(|port| removable_port(&fork, port))
+            .map(|port| port.id.as_str())
+            .collect();
+        assert_eq!(removable, ["branch#0", "branch#1", "branch#2"]);
+        fork.variadic[0].count = 2;
+        assert!(!fork.ports.iter().any(|port| removable_port(&fork, port)));
     }
 
     #[test]

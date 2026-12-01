@@ -179,7 +179,14 @@ impl TextField<'_> {
                     egui::TextEdit::singleline(value)
                         .id(id)
                         .password(masked)
-                        .hint_text(egui::RichText::new(self.placeholder).color(colors.muted_text))
+                        .hint_text(egui::RichText::new(self.placeholder).color(
+                            // Muted, but still readable on the field in every theme.
+                            crate::theme::ensure_contrast(
+                                colors.muted_text,
+                                colors.inset,
+                                crate::theme::TEXT_CONTRAST,
+                            ),
+                        ))
                         .text_color(colors.text)
                         .char_limit(self.char_limit.unwrap_or(usize::MAX))
                         .frame(egui::Frame::NONE)

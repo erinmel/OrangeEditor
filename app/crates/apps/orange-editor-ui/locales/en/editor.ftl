@@ -804,6 +804,7 @@ log-message-hint = Enter the message to write to the log
 log-add-part = Add part
 log-part = Part { $number }
 log-remove-part = Remove { $part }
+remove-added-port = Remove { $port }
 new-variable-for-node = The new variable will be selected on { $name }.
 connection-use-count = { $count ->
     [one] Used by one node
@@ -1055,6 +1056,12 @@ status-cpu-reading = CPU { $percent }%
 status-network-reading = Network ↓ { $rx } ↑ { $tx } KiB/s
 status-cpu-unavailable = CPU unavailable
 status-network-unavailable = OrangeEditor network usage unavailable
+fit-readable = Fit readable
+fit-whole-graph = Show whole graph
+status-cpu-about = The share of all CPU cores OrangeEditor is using, sampled once a second.
+status-network-about = Network traffic isn't measured yet. Connections still work; this reading stays empty until it is.
+status-hide = Hide from status bar
+status-no-reading = No reading
 toolbar-saved-indicator = Saved
 
 radius-docks = Dock panels
