@@ -1,6 +1,7 @@
 //! Main toolbar actions and persistent customization.
 use super::*;
 use crate::bar_spacing::{Spacing, SpacingLabels};
+use orange_ui_controls::icons::Lucide;
 use orange_ui_controls::toolbar::{self, Edge, GroupPositions, ToolbarFocus};
 
 const GROUP_GAP: f32 = 4.0;
@@ -108,7 +109,7 @@ impl Action {
             Self::Divider => ("divider-layout", icons::MINIMIZE, "", "spacer"),
             Self::DividerTwo => ("dividertwo-layout", icons::MINIMIZE, "", "spacer"),
             Self::DividerThree => ("dividerthree-layout", icons::MINIMIZE, "", "spacer"),
-            Self::ZoomWidget => ("zoom-controls", icons::FIT, "", "status"),
+            Self::ZoomWidget => ("zoom-controls", icons::ZOOM, "", "status"),
             Self::UnsavedWidget => ("toolbar-unsaved-indicator", icons::SAVE, "", "status"),
             Self::CpuWidget => ("status-cpu", icons::DISPLAY, "", "status"),
             Self::NetworkWidget => ("status-network", icons::NETWORK, "", "status"),
@@ -163,7 +164,7 @@ impl Action {
     fn widget_width(self) -> f32 {
         match self {
             Self::ZoomWidget => 72.0,
-            Self::UnsavedWidget => 42.0,
+            Self::UnsavedWidget => icons::BUTTON_WIDTH,
             Self::CpuWidget => 58.0,
             Self::NetworkWidget => 76.0,
             _ => icons::BUTTON_WIDTH,
@@ -545,6 +546,21 @@ fn close_toolbar_overflow(ui: &mut egui::Ui) {
     );
 }
 
+fn group_insertion(
+    slots: &[(usize, Action, egui::Rect)],
+    group: usize,
+    direction: egui::Direction,
+    pointer: egui::Pos2,
+) -> Option<(Action, egui::Rect)> {
+    toolbar::insertion(
+        slots
+            .iter()
+            .filter_map(|&(index, action, rect)| (index == group).then_some((action, rect))),
+        direction,
+        pointer,
+    )
+}
+
 fn toolbar_reorder(ui: &egui::Ui) -> toolbar::Reorder {
     toolbar::Reorder::new(ui.scope_id().with("toolbar-reorder"))
 }
@@ -878,12 +894,7 @@ impl Editor {
         let Some((group, zone)) = toolbar::target_at(ui, pointer, zones.iter().copied()) else {
             return;
         };
-        let before = toolbar::insertion(
-            rows.iter()
-                .filter_map(|&(index, action, rect)| (index == group).then_some((action, rect))),
-            egui::Direction::TopDown,
-            pointer,
-        );
+        let before = group_insertion(rows, group, egui::Direction::TopDown, pointer);
         let visible = zone.intersect(clip);
         let target = before
             .map_or(zone.bottom() - 3.0, |(_, rect)| rect.top())
@@ -1229,13 +1240,7 @@ impl Editor {
             return;
         };
         self.toolbar_drag_preview(ui, *action, pointer);
-        let before = toolbar::insertion(
-            slots
-                .iter()
-                .filter_map(|&(index, action, rect)| (index == group).then_some((action, rect))),
-            egui::Direction::LeftToRight,
-            pointer,
-        );
+        let before = group_insertion(slots, group, egui::Direction::LeftToRight, pointer);
         let x = before.map_or_else(
             || {
                 slots
@@ -1550,10 +1555,13 @@ impl Editor {
         sense: egui::Sense,
     ) -> egui::Response {
         let (label, _, _, _) = action.details();
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(action.widget_width(), ui.spacing().interact_size.y),
-            sense,
-        );
+        let height = if action == Action::UnsavedWidget {
+            icons::BUTTON_WIDTH
+        } else {
+            ui.spacing().interact_size.y
+        };
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(action.widget_width(), height), sense);
         let fill = if response.hovered() {
             ui.visuals().widgets.hovered.weak_bg_fill
         } else {
@@ -1661,24 +1669,18 @@ impl Editor {
                     orange_ui_controls::icons::paint_svg(
                         ui,
                         badge.shrink(2.0),
-                        orange_ui_controls::icons::Lucide::X,
+                        Lucide::X,
                         theme.on_primary,
                     );
                 }
             }
-            Action::CpuWidget => orange_ui_controls::icons::paint_svg(
-                ui,
-                icon_rect,
-                orange_ui_controls::icons::Lucide::Cpu,
-                icon_ink,
-            ),
-            Action::NetworkWidget => orange_ui_controls::icons::paint_svg(
-                ui,
-                icon_rect,
-                orange_ui_controls::icons::Lucide::Network,
-                icon_ink,
-            ),
-            _ => icons::paint_command(ui, icon_rect, icons::ACTUAL_SIZE, icon_ink),
+            Action::CpuWidget => {
+                orange_ui_controls::icons::paint_svg(ui, icon_rect, Lucide::Cpu, icon_ink)
+            }
+            Action::NetworkWidget => {
+                orange_ui_controls::icons::paint_svg(ui, icon_rect, Lucide::Network, icon_ink)
+            }
+            _ => icons::paint_command(ui, icon_rect, icons::ZOOM, icon_ink),
         }
         if has_value {
             let value_rect = egui::Rect::from_min_max(
@@ -1703,9 +1705,13 @@ impl Editor {
             .accessible_name(accessible_name)
             .on_hover_text(description);
         if action == Action::ZoomWidget {
-            egui::Popup::menu(&response)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| self.workspace_zoom_menu(ui));
+            orange_ui_controls::overlay::show(
+                ui,
+                &response,
+                response.id.with("canvas-zoom"),
+                Some(216.0),
+                |ui| self.workspace_zoom_menu(ui),
+            );
             if response.hovered() {
                 let delta = ui.input_mut(|input| {
                     let delta = input.smooth_scroll_delta.y;
@@ -1722,58 +1728,21 @@ impl Editor {
     }
 
     fn workspace_zoom_menu(&mut self, ui: &mut egui::Ui) {
-        let label = ui.label(t("canvas-zoom"));
+        ui.set_width(ui.available_width().min(216.0));
+        let label = ui.strong(t("canvas-zoom"));
         let mut zoom = self.canvas.zoom();
-        let start = *canvas::ZOOM_RANGE.start();
-        let end = *canvas::ZOOM_RANGE.end();
-        let guides = [50, 75, 100, 125, 150, 175].map(|percent| orange_ui_controls::SliderGuide {
-            fraction: ((f64::from(percent) / 100.0 - f64::from(start))
-                / (f64::from(end) - f64::from(start))) as f32,
-            label: match percent {
-                50 => "50%",
-                75 => "75%",
-                100 => "100%",
-                125 => "125%",
-                150 => "150%",
-                _ => "175%",
-            },
-        });
-        if orange_ui_controls::guided_slider(
-            ui,
-            Surface::Dialog,
-            &mut zoom,
-            canvas::ZOOM_RANGE,
-            orange_ui_controls::SliderBehavior::Free,
-            orange_ui_controls::SliderMarks::NotchesAndValues,
-            &guides,
-        )
-        .labelled_by(label.id)
-        .changed()
+        if orange_ui_controls::continuous_slider(ui, Surface::Dialog, &mut zoom, canvas::ZOOM_RANGE)
+            .labelled_by(label.id)
+            .changed()
         {
             self.canvas.zoom_around_center(zoom);
         }
-        ui.add_space(6.0);
-        if orange_ui_controls::button(
-            ui,
-            Surface::Panel,
-            controls::Action::Secondary,
-            true,
-            egui::Button::new(t("fit-to-view")),
-        )
-        .clicked()
-        {
+        ui.separator();
+        if menu::menu_item(ui, t("fit-to-view"), Some(icons::FIT), true).clicked() {
             self.canvas.fit();
             ui.close();
         }
-        if orange_ui_controls::button(
-            ui,
-            Surface::Panel,
-            controls::Action::Secondary,
-            true,
-            egui::Button::new(t("actual-size")),
-        )
-        .clicked()
-        {
+        if menu::menu_item(ui, t("actual-size"), Some(icons::ACTUAL_SIZE), true).clicked() {
             self.canvas.reset_zoom();
             ui.close();
         }
@@ -1887,6 +1856,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zoom_popup_opens_and_actual_size_restores_one_hundred_percent() {
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let mut editor = Editor::new();
+        editor.canvas.zoom_around_center(1.5);
+        let frame = |editor: &mut Editor, events| {
+            let mut trigger = egui::Pos2::ZERO;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(640.0, 480.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    trigger = editor
+                        .toolbar_workspace_widget(ui, Action::ZoomWidget, egui::Sense::click())
+                        .rect
+                        .center();
+                },
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            (trigger, shapes)
+        };
+        let (trigger, _) = frame(&mut editor, vec![]);
+        orange_testkit::ui::click(trigger, egui::PointerButton::Primary, |events| {
+            frame(&mut editor, events);
+        });
+        let (_, shapes) = frame(&mut editor, vec![]);
+        let actual_size = orange_testkit::ui::text_center(&shapes, t("actual-size"))
+            .expect("actual size command in the zoom popup");
+        orange_testkit::ui::click(actual_size, egui::PointerButton::Primary, |events| {
+            frame(&mut editor, events);
+        });
+        assert_eq!(editor.canvas.zoom(), 1.0);
+    }
+
+    #[test]
     fn command_edges_and_bottom_alignment_round_trip_as_single_placements() {
         let mut editor = Editor::new();
         editor.toolbar_options.customize_edge = Some(Edge::Bottom);
@@ -1980,7 +1990,7 @@ mod tests {
         icons::set_command_painter(
             &ctx,
             Some(std::sync::Arc::new(move |_, _, icon, _| {
-                if [icons::ACTUAL_SIZE, icons::SAVE].contains(&icon) {
+                if [icons::ZOOM, icons::SAVE].contains(&icon) {
                     captured.lock().unwrap().push(icon);
                     true
                 } else {
@@ -2000,7 +2010,7 @@ mod tests {
         );
 
         let painted = painted.lock().unwrap();
-        for icon in [icons::ACTUAL_SIZE, icons::SAVE] {
+        for icon in [icons::ZOOM, icons::SAVE] {
             assert!(painted.contains(&icon), "missing status icon {icon:?}");
         }
         assert!(text_center(&output.shapes, "100%").is_some());
@@ -2094,13 +2104,7 @@ mod tests {
         frame(&mut editor, vec![]);
         let from = position.lock().unwrap().unwrap();
         let to = egui::pos2(540.0, 483.0);
-        let button = orange_testkit::ui::primary_button;
-        for events in [
-            vec![egui::Event::PointerMoved(from)],
-            vec![button(from, true)],
-            vec![egui::Event::PointerMoved(to)],
-            vec![button(to, false)],
-        ] {
+        for events in orange_testkit::ui::drag_frames(from, to) {
             frame(&mut editor, events);
         }
         assert_eq!(editor.toolbar_options.edge(Action::Fit), Edge::Bottom);
@@ -2109,12 +2113,7 @@ mod tests {
         let from = position.lock().unwrap().unwrap();
         assert!((from.x - 550.0).abs() < 6.0, "bottom Center is at {from:?}");
         let to = egui::pos2(15.0, 100.0);
-        for events in [
-            vec![egui::Event::PointerMoved(from)],
-            vec![button(from, true)],
-            vec![egui::Event::PointerMoved(to)],
-            vec![button(to, false)],
-        ] {
+        for events in orange_testkit::ui::drag_frames(from, to) {
             frame(&mut editor, events);
         }
         assert_eq!(editor.toolbar_options.edge(Action::Fit), Edge::Left);
@@ -2163,13 +2162,7 @@ mod tests {
                 _ => None,
             })
             .expect("rendered divider");
-        let button = orange_testkit::ui::primary_button;
-        for events in [
-            vec![egui::Event::PointerMoved(start)],
-            vec![button(start, true)],
-            vec![egui::Event::PointerMoved(end)],
-            vec![button(end, false)],
-        ] {
+        for events in orange_testkit::ui::drag_frames(start, end) {
             frame(&mut editor, events);
         }
         assert_eq!(editor.toolbar_options.group(Action::Divider), 2);
@@ -2374,14 +2367,9 @@ mod tests {
             })
             .expect("center group is visible");
         let target = center + egui::vec2(220.0, 5.0);
-        let button = orange_testkit::ui::primary_button;
-        for events in [
-            vec![egui::Event::PointerMoved(grip)],
-            vec![button(grip, true)],
-            vec![egui::Event::PointerMoved(grip + egui::vec2(12.0, 0.0))],
-            vec![egui::Event::PointerMoved(target)],
-            vec![button(target, false)],
-        ] {
+        for events in
+            orange_testkit::ui::staged_drag_frames(grip, grip + egui::vec2(12.0, 0.0), target)
+        {
             render(&mut editor, events);
         }
         assert_eq!(editor.toolbar_options.group(Action::ZoomWidget), 1);
@@ -2430,31 +2418,19 @@ mod tests {
         frame(&mut editor, vec![]);
         let shapes = frame(&mut editor, vec![]);
         let at = |label: &str| {
-            shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == label => {
-                        Some(text.pos + text.galley.size() * 0.5)
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
+            orange_testkit::ui::label_centers(&shapes, label)
+                .next()
+                .unwrap()
         };
-        let grip = at(&icons::DRAG.to_string())[0];
-        let center = at(t("toolbar-center"))[0];
-        let button = orange_testkit::ui::primary_button;
+        let grip = at(&icons::DRAG.to_string());
+        let center = at(t("toolbar-center"));
         let target = center + egui::vec2(180.0, 3.0);
         let mut saw_preview = false;
         let mut saw_drop_marker = false;
-        for (step, events) in [
-            vec![egui::Event::PointerMoved(grip)],
-            vec![button(grip, true)],
-            vec![egui::Event::PointerMoved(grip + egui::vec2(12.0, 0.0))],
-            vec![egui::Event::PointerMoved(target)],
-            vec![button(target, false)],
-        ]
-        .into_iter()
-        .enumerate()
+        for (step, events) in
+            orange_testkit::ui::staged_drag_frames(grip, grip + egui::vec2(12.0, 0.0), target)
+                .into_iter()
+                .enumerate()
         {
             let shapes = frame(&mut editor, events);
             if step == 3 {

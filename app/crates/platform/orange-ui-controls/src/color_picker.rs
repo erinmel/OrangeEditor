@@ -9,6 +9,32 @@ use egui::{
 
 mod eyedropper;
 
+/// An accessible selectable swatch. The caller owns the selection.
+pub fn swatch_choice(ui: &mut Ui, rgba: [u8; 4], label: &str, selected: bool) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::splat(crate::ICON_BUTTON_SIDE), Sense::click());
+    let tokens = crate::UiTokens::for_surface(ui, crate::Surface::Dialog);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, response.enabled(), selected, label)
+    });
+    swatch(ui, rect.shrink(4.0), rgba);
+    if selected || response.hovered() || response.has_focus() {
+        let fill = ui.visuals().panel_fill;
+        let ring = if response.has_focus() || selected {
+            tokens.theme.focus_ring
+        } else {
+            Stroke::new(1.0, tokens.theme.text)
+        };
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            crate::control_radius(ui.ctx()),
+            crate::focus_against(ring, fill),
+            StrokeKind::Inside,
+        );
+    }
+    response.on_hover_text(label)
+}
+
 /// Labels supplied by the calling application's locale.
 #[derive(Debug, Clone, Copy)]
 pub struct Labels<'a> {

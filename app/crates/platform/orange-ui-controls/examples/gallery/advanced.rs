@@ -1226,7 +1226,7 @@ impl Catalog {
                     Surface::Dialog,
                     "Apply filter",
                     "Cancel",
-                    orange_ui_controls::ButtonTone::Primary,
+                    ButtonTone::Primary,
                     next.is_ok(),
                 );
                 if apply.clicked()
@@ -1980,7 +1980,7 @@ impl Catalog {
                     Surface::Card,
                     "Apply dates",
                     "Cancel",
-                    orange_ui_controls::ButtonTone::Primary,
+                    ButtonTone::Primary,
                     !self.range_crossed
                         && (self.range.end.is_some() == self.range.start.is_some())
                         && self.range != self.applied_range,

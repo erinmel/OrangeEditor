@@ -965,7 +965,7 @@ fn shortcut_edit_button(
         Surface::Dialog,
         role,
         enabled,
-        egui::Button::new(icons::centered(icon)).min_size(egui::Vec2::splat(20.0)),
+        egui::Button::new(icons::centered(icon)).min_size(egui::Vec2::splat(icons::BUTTON_WIDTH)),
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response

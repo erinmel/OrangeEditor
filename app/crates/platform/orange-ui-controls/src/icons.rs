@@ -123,7 +123,7 @@ impl ControlIcon {
 
 pub const FAMILY: &str = egui_material_icons::FONT_FAMILY_OUTLINED;
 pub const SIZE: f32 = 16.0;
-pub const WIDTH: f32 = 32.0;
+pub const WIDTH: f32 = crate::ICON_BUTTON_SIDE;
 pub const SEARCH: char = '\u{ef7a}';
 pub const CLOSE: char = '\u{e5cd}';
 pub const CHECK: char = '\u{f0be}';

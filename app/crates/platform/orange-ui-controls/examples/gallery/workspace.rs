@@ -1004,13 +1004,7 @@ fn live_gallery_dividers_can_be_dragged_in_both_orientations() {
         } else {
             start - vec2(35.0, 0.0)
         };
-        let button = orange_testkit::ui::primary_button;
-        for events in [
-            vec![egui::Event::PointerMoved(start)],
-            vec![button(start, true)],
-            vec![egui::Event::PointerMoved(target)],
-            vec![button(target, false)],
-        ] {
+        for events in orange_testkit::ui::drag_frames(start, target) {
             frame(&mut workspace, events);
         }
         if vertical {
@@ -1022,6 +1016,23 @@ fn live_gallery_dividers_can_be_dragged_in_both_orientations() {
 }
 
 #[cfg(test)]
+fn vertical_rail_frame(
+    ctx: &egui::Context,
+    rail: egui::Id,
+    workspace: &mut Workspace,
+    events: Vec<egui::Event>,
+) {
+    ctx.run_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| vertical_toolbar(ui, UiTokens::resolve(ctx), rail, workspace),
+    )
+    .drop_without_applying_deltas();
+}
+
+#[cfg(test)]
 #[test]
 fn dragging_a_vertical_rail_command_reorders_the_bar() {
     let ctx = egui::Context::default();
@@ -1029,16 +1040,7 @@ fn dragging_a_vertical_rail_command_reorders_the_bar() {
     let rail = egui::Id::unique("gallery-rail-reorder");
     let mut workspace = Workspace::default();
     let mut frame = |events| {
-        ctx.run_ui(
-            egui::RawInput {
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                vertical_toolbar(ui, UiTokens::resolve(&ctx), rail, &mut workspace);
-            },
-        )
-        .drop_without_applying_deltas();
+        vertical_rail_frame(&ctx, rail, &mut workspace, events);
         workspace.rail_items
     };
     frame(vec![]);
@@ -1087,16 +1089,7 @@ fn dock_rail_uses_one_tab_stop_and_vertical_arrows() {
                 modifiers: egui::Modifiers::NONE,
             })
             .collect();
-        ctx.run_ui(
-            egui::RawInput {
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                vertical_toolbar(ui, UiTokens::resolve(&ctx), rail, &mut workspace);
-            },
-        )
-        .drop_without_applying_deltas();
+        vertical_rail_frame(&ctx, rail, &mut workspace, events);
         ctx.memory(|memory| memory.focused())
     };
     frame(None);

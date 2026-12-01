@@ -2158,7 +2158,7 @@ impl Editor {
                     .inner_margin(egui::Margin::symmetric(0, 2)),
             )
             .show(ui, |ui| {
-                ui.spacing_mut().interact_size.y = 28.0;
+                ui.spacing_mut().interact_size.y = icons::BUTTON_WIDTH;
                 if ui.available_width() < if self.window_toolbar { 820.0 } else { 720.0 } {
                     ui.spacing_mut().item_spacing.x = 1.0;
                 }
@@ -2283,7 +2283,7 @@ impl Editor {
 
     fn workspace_bar_inner(&mut self, ui: &mut egui::Ui, host: Option<&mut Host>) {
         use orange_ui_controls::toolbar::Edge;
-        orange_ui_controls::toolbar::Edge::Bottom
+        Edge::Bottom
             .panel("orange-workspace-bar")
             .frame(
                 egui::Frame::NONE
@@ -2291,7 +2291,7 @@ impl Editor {
                     .inner_margin(egui::Margin::symmetric(0, 2)),
             )
             .show(ui, |ui| {
-                ui.spacing_mut().interact_size.y = 28.0;
+                ui.spacing_mut().interact_size.y = icons::BUTTON_WIDTH;
                 ui.horizontal(|ui| {
                     let reserve = icons::BUTTON_WIDTH + ui.spacing().item_spacing.x;
                     let (mut focus, mut commands) = if let Some(host) = host {

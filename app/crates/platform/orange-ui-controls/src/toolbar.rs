@@ -43,10 +43,12 @@ pub fn rail_button(
     use egui::{Rect, StrokeKind, TextStyle, Vec2, pos2, vec2};
 
     let available = ui.available_size_before_wrap().x.max(0.0);
+    let side = crate::ICON_BUTTON_SIDE;
     let width = label
-        .map_or(26.0, |_| (available - 4.0).max(26.0))
+        .map_or(side, |_| (available - 4.0).max(side))
         .min(available);
-    let (_, rect) = ui.allocate_space(vec2(width, 26.0));
+    let height = if label.is_some() { side } else { width };
+    let (_, rect) = ui.allocate_space(vec2(width, height));
     let response = ui.interact(rect, id, sense);
     let visuals = ui.visuals();
     let palette = crate::ControlColors::of(ui);
@@ -82,13 +84,13 @@ pub fn rail_button(
             StrokeKind::Inside,
         );
     }
-    let icon_slot = width.min(26.0);
+    let icon_slot = width.min(side);
     if icon_slot > 0.0 {
         paint_icon(
             ui,
             Rect::from_center_size(
                 pos2(rect.left() + icon_slot * 0.5, rect.center().y),
-                Vec2::splat((icon_slot - 4.0).clamp(0.0, 18.0)),
+                Vec2::splat((icon_slot - 4.0).clamp(0.0, 16.0)),
             ),
             icon_ink,
         );

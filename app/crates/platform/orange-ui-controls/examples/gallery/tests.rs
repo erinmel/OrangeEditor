@@ -114,13 +114,8 @@ fn every_page_shows_its_components_at_narrow_and_wide_widths() {
                 .native_pixels_per_point = Some(scale);
             let output = context.run_ui(input, |ui| gallery.canvas(ui));
             labels.extend(
-                output
-                    .shapes
-                    .iter()
-                    .filter_map(|clipped| match &clipped.shape {
-                        egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
-                        _ => None,
-                    }),
+                orange_testkit::ui::painted_text(&output.shapes)
+                    .map(|text| text.galley.job.text.clone()),
             );
             output.drop_without_applying_deltas();
         }
@@ -129,7 +124,7 @@ fn every_page_shows_its_components_at_narrow_and_wide_widths() {
             .map(|entry| entry.title)
             .chain(pages::PAGES.iter().map(|page| page.title))
             .chain(["System"])
-            .chain(PALETTES.map(orange_ui_controls::theme::ThemePreset::name))
+            .chain(PALETTES.map(ThemePreset::name))
             .chain([
                 "Parametric EQ and trumpet spectrum",
                 "Sortable track table",
@@ -342,13 +337,8 @@ fn searching_filters_the_single_view_and_enter_jumps_back_to_browsing() {
         },
         |ui| gallery.canvas(ui),
     );
-    let labels: std::collections::HashSet<_> = output
-        .shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
-            _ => None,
-        })
+    let labels: std::collections::HashSet<_> = orange_testkit::ui::painted_text(&output.shapes)
+        .map(|text| text.galley.job.text.clone())
         .collect();
     output.drop_without_applying_deltas();
     assert!(labels.contains("Recording, video and camera"));

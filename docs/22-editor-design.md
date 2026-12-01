@@ -19,7 +19,8 @@ placement, order, visibility, and panel sizes in application preferences.
 
 Nodes, Variables, Types, and Connections start on the left, Properties starts on the
 right, Graph Info starts at the bottom left, and Problems and Log start at the bottom
-right. Right-click an icon to hide it, then right-click free space on a rail to add
+right. Graph Info uses a document icon and Problems uses a warning triangle.
+Right-click an icon to hide it, then right-click free space on a rail to add
 an icon that is currently hidden. The Add icon menu shows each available tool’s glyph
 and name; tools already visible on another rail are moved by dragging. Note colors
 use a restrained surface tint and readable text.
@@ -234,7 +235,7 @@ combination in the selected language.
 | Run feedback | The reported execution route glows along the whole wire and fades in 160 ms. A stream wire with a current runtime sample shows small moving dots. A failed step retains its diagnostic dot until it succeeds. |
 | Empty | A graph with no nodes shows, at the centre of the canvas, how to begin: Tab or right-click to add a node, or drag one from the Nodes panel. |
 | Groups | Frames are drawn under cards and move by their title bars, including when collapsed. Nodes and comments are members; snapping moves every member by the same offset and anchors the frame at its upper-left corner. The context menu can arrange the group's nodes along their wires. Clicking a collapsed frame selects it for Ungroup. |
-| Comments | Canvas comments are portless editor annotations, not graph nodes. Click their body to edit plain text in place; the text area scrolls when needed. Drag the prominent lower-right grip to resize, and drag the card to move it. Text commits on focus loss or Command/Ctrl+Enter; Escape discards the current edit. The context menu provides rename, copy, duplicate, delete, 30 note icons, ten theme-adaptive colors, custom colors, and group membership. |
+| Comments | Canvas comments are portless editor annotations, not graph nodes. Click their body to edit plain text in place; the text area scrolls when needed. Drag the prominent lower-right grip to resize, and drag the card to move it. Text commits on focus loss or Command/Ctrl+Enter; Escape discards the current edit. The context menu provides rename, copy, duplicate, delete, 30 note icons, five theme-adaptive swatches, recent and custom colors, and group membership. |
 
 Comment text scrolls within the card while editing. Duplicating a comment preserves
 its appearance and text in a single undo step. The canvas culls cards and wireless
@@ -342,6 +343,8 @@ Click either connector, then click the opposite endpoint to wire without draggin
   continuous and stepped sliders, marked sliders and circular knobs, checkboxes,
   switches, simple and emphasized radios, text fields and text areas, shared
   dialog and popup frames, and reusable level-meter and chart representations.
+  Standalone toolbar and dock icons use 28-point square targets. Controls that
+  show a value or label size for their content.
   Each family has one home. `tree` owns disclosure branches, keyboard
   navigation across visible rows, and `TreeView`, a data-driven tree that
   filters by label, keywords and ancestors and opens matching branches while
@@ -724,7 +727,7 @@ Click either connector, then click the opposite endpoint to wire without draggin
   step with the wheel or arrow keys, ten with Page Up and Page Down, or double-click the
   centered readout to enter a number.
   Continuous marked sliders show guide notches without snapping. Canvas zoom
-  uses guides at 50%, 75%, 100%, 125%, 150% and 175%, but accepts every value within 20–175%.
+  uses a continuous slider from 20% to 175% in a compact anchored popup.
   A guided slider may hide guides, show only notches, show only labels, or show
   notches and labels. A strict guided slider snaps to its configured step; a free
   guided slider never snaps. Circular controls share the same guide and step

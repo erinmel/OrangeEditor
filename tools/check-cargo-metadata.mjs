@@ -1,3 +1,4 @@
+import process from 'node:process';
 import {execFileSync} from 'node:child_process';
 
 // Every workspace member, whether it is graph core, and the first-party crates it may depend

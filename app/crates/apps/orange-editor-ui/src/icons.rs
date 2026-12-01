@@ -43,7 +43,8 @@ pub const LOG: char = '\u{eb8e}'; // terminal
 pub const SNAP: char = '\u{f016}'; // grid_4x4
 pub const GRID: char = '\u{e9b0}'; // grid_view
 pub const FIT: char = '\u{ea10}'; // fit_screen
-pub const ACTUAL_SIZE: char = '\u{e8ff}'; // zoom_in
+pub const ACTUAL_SIZE: char = '\u{efcd}'; // 1x_mobiledata
+pub(crate) const ZOOM: char = '\u{e8ff}'; // zoom_in
 pub const LANGUAGE: char = '\u{e8e2}'; // translate
 pub const DISPLAY: char = '\u{e30c}'; // desktop_windows
 pub const EXPAND: char = '\u{e5cc}'; // chevron_right
@@ -61,7 +62,7 @@ pub const LEFT_CLOSE: char = '\u{f717}'; // left_panel_close
 pub const RIGHT_OPEN: char = '\u{f704}'; // right_panel_open
 pub const RIGHT_CLOSE: char = '\u{f705}'; // right_panel_close
 pub const FLOW: char = '\u{e5c8}'; // arrow_forward
-pub(crate) const INFO: char = '\u{e88e}'; // info
+pub(crate) const GRAPH_INFO: char = '\u{e873}'; // description
 pub const ERROR: char = '\u{f8b6}'; // error
 pub const WARNING: char = '\u{f083}'; // warning
 pub const MATH: char = '\u{ea5f}'; // calculate
@@ -115,6 +116,7 @@ pub const ALL: &[char] = &[
     SNAP,
     GRID,
     ACTUAL_SIZE,
+    ZOOM,
     LANGUAGE,
     DISPLAY,
     KEYBOARD,
@@ -135,7 +137,7 @@ pub const ALL: &[char] = &[
     RIGHT_OPEN,
     RIGHT_CLOSE,
     FLOW,
-    INFO,
+    GRAPH_INFO,
     ERROR,
     WARNING,
     SEARCH,

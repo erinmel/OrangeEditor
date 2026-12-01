@@ -468,11 +468,6 @@ package-unavailable = 利用不可
 dock-resize = ドックのサイズを変更
 
 select-visible-problems = 表示中の問題をすべて選択
-canvas-comment-color-info = 情報
-canvas-comment-color-success = 成功
-canvas-comment-color-warning = 警告
-canvas-comment-color-important = 重要
-canvas-comment-color-neutral = 標準
 
 toolbar-move-action = 移動
 toolbar-more-commands = その他のコマンド

@@ -451,6 +451,17 @@ pub fn palette(host: &Host, search: &str) -> Vec<(String, Vec<PaletteItem>)> {
     palette_in(host, search, orange_host::SOURCE_LANGUAGE)
 }
 
+fn push_palette_item<K: PartialEq>(
+    groups: &mut Vec<(K, Vec<PaletteItem>)>,
+    key: K,
+    item: PaletteItem,
+) {
+    match groups.iter_mut().find(|(existing, _)| *existing == key) {
+        Some((_, items)) => items.push(item),
+        None => groups.push((key, vec![item])),
+    }
+}
+
 /// The host's nodes that match `search` in `language` or a bundled search language.
 /// With a search, the best match comes first in its category and the category of the
 /// best match first; without one both are in alphabetical order.
@@ -472,10 +483,7 @@ pub fn palette_in(host: &Host, search: &str, language: &str) -> Vec<(String, Vec
             package: found.package,
             purpose,
         };
-        match groups.iter_mut().find(|(name, _)| *name == category) {
-            Some((_, items)) => items.push(item),
-            None => groups.push((category, vec![item])),
-        }
+        push_palette_item(&mut groups, category, item);
     }
     if search.trim().is_empty() {
         groups.sort_by(|a, b| {
@@ -515,11 +523,7 @@ fn conversion_groups(host: &Host, search: &str, language: &str) -> Vec<(String, 
     let conversions = host.conversions();
     let mut groups: Vec<(&str, Vec<PaletteItem>)> = Vec::new();
     for (conversion, item) in ranked_conversions(conversions.iter(), search, language) {
-        let source = conversion.from.as_str();
-        match groups.iter_mut().find(|(ty, _)| *ty == source) {
-            Some((_, items)) => items.push(item),
-            None => groups.push((source, vec![item])),
-        }
+        push_palette_item(&mut groups, conversion.from.as_str(), item);
     }
     let mut groups: Vec<_> = groups
         .into_iter()

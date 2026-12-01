@@ -351,21 +351,14 @@ impl Canvas {
                                 ui.close();
                             }
                         }
-                        let custom = ui
-                            .add(
-                                egui::Button::new(crate::icons::centered(crate::icons::ADD))
-                                    .min_size(Vec2::splat(26.0))
-                                    .selected(was_open || !GROUP_COLORS.contains(&group.color)),
-                            )
-                            .on_hover_text(t("group-custom-color"));
-                        custom.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::Role::Button,
-                                true,
-                                was_open,
-                                t("group-custom-color"),
-                            )
-                        });
+                        let custom = crate::icons::toggle_button_with_sense(
+                            ui,
+                            crate::icons::ADD,
+                            was_open || !GROUP_COLORS.contains(&group.color),
+                            t("group-custom-color"),
+                            "",
+                            egui::Sense::click(),
+                        );
                         custom.clicked()
                     })
                     .inner;

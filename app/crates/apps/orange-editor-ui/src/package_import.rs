@@ -236,7 +236,9 @@ pub(super) fn grant_choices(ui: &mut egui::Ui, requested: Grants, approved: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::tests::remember_archive;
+    use orange_testkit::ui::label_centers;
 
     #[test]
     fn package_manager_keeps_import_and_search_inline_and_filters_by_id() {
@@ -356,29 +358,16 @@ mod tests {
             let mut remove = None;
             for _ in 0..3 {
                 let output = frame(Vec::new());
-                let found: Vec<_> = output
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == label => {
-                            Some(text.pos + text.galley.size() * 0.5)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                assert!(found.len() <= 1, "one switch is shown");
-                toggle = found.first().copied().or(toggle);
-                remove = output
-                    .shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == t("remove-package") => {
-                            Some(text.pos + text.galley.size() * 0.5)
-                        }
-                        _ => None,
-                    })
+                let (position, duplicate) = {
+                    let mut found = label_centers(&output.shapes, label);
+                    (found.next(), found.next().is_some())
+                };
+                toggle = position.or(toggle);
+                remove = label_centers(&output.shapes, t("remove-package"))
+                    .next()
                     .or(remove);
                 output.drop_without_applying_deltas();
+                assert!(!duplicate, "one switch is shown");
             }
             let pos = toggle.expect("package switch");
             let remove = remove.expect("package removal button");
@@ -469,15 +458,8 @@ mod tests {
         let mut install = None;
         for _ in 0..3 {
             let output = frame(Vec::new());
-            install = output
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == t("install-package") => {
-                        Some(text.pos + text.galley.size() * 0.5)
-                    }
-                    _ => None,
-                })
+            install = label_centers(&output.shapes, t("install-package"))
+                .next()
                 .or(install);
             output.drop_without_applying_deltas();
         }
@@ -510,16 +492,8 @@ mod tests {
         let mut button = None;
         for _ in 0..3 {
             let output = frame(vec![]);
-            button = output
-                .shapes
-                .iter()
-                .rev()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == t("remove-package") => {
-                        Some(text.pos + text.galley.size() * 0.5)
-                    }
-                    _ => None,
-                })
+            button = label_centers(&output.shapes, t("remove-package"))
+                .next_back()
                 .or(button);
             output.drop_without_applying_deltas();
         }

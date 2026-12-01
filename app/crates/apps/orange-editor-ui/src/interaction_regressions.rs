@@ -25,7 +25,9 @@ fn toolbar_button_centers(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Po
     let mut centers: Vec<_> = shapes
         .iter()
         .filter_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.rect.size() == egui::vec2(32.0, 28.0) => {
+            egui::Shape::Rect(rect)
+                if rect.rect.size() == egui::Vec2::splat(icons::BUTTON_WIDTH) =>
+            {
                 Some(rect.rect.center())
             }
             _ => None,

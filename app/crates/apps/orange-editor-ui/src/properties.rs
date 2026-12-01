@@ -2230,20 +2230,14 @@ impl Editor {
             row(ui, &words(&variadic.port), Some(hover), |ui| {
                 ui.label(variadic.count.to_string());
                 let fewer = variadic.count > variadic.min && last.is_some();
-                if ui
-                    .add_enabled(fewer, egui::Button::new("−"))
-                    .on_hover_text(t("remove-last-input-hint"))
+                if icons::button(ui, fewer, icons::MINIMIZE, t("remove-last-input-hint"), "")
                     .clicked()
                     && let Some(last) = &last
                 {
                     change = Some(Change::RemovePort(last.clone()));
                 }
                 let more = variadic.max.is_none_or(|max| variadic.count < max);
-                if ui
-                    .add_enabled(more, egui::Button::new(icons::text(icons::ADD)))
-                    .on_hover_text(t("add-one-more"))
-                    .clicked()
-                {
+                if icons::button(ui, more, icons::ADD, t("add-one-more"), "").clicked() {
                     change = Some(Change::AddPort(variadic.port.clone()));
                 }
             });

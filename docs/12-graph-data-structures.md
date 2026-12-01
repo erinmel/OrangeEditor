@@ -391,7 +391,7 @@ in canvas graph units, `text`, and optional `size: [width, height]` in graph uni
 Missing `size` reads as `[244, 116]` for documents saved before resizable comments.
 Writers persist size; accepted dimensions are finite and bounded to
 `[120, 72]`–`[2000, 1200]`. Optional `title` names the note, `icon` is one of the
-editor's note glyph keys. The `color` field accepts `theme-0` through `theme-9`,
+editor's note glyph keys. The `color` field accepts `theme-0` through `theme-9`, `note-accent`,
 `note-info`, `note-success`, `note-warning`, `note-important`, `note-neutral`, and
 custom `#RRGGBB` values. Theme and note keys resolve against the active UI theme.
 New notes and notes without a saved color use `note-info`.

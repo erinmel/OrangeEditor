@@ -2275,15 +2275,7 @@ fn section_heading(ui: &mut egui::Ui, title: &str, add: &str) -> bool {
     ui.horizontal(|ui| {
         ui.heading(title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            button(
-                ui,
-                Surface::Panel,
-                Action::Secondary,
-                true,
-                egui::Button::new(icons::text(icons::ADD)),
-            )
-            .on_hover_text(add)
-            .clicked()
+            icons::button(ui, true, icons::ADD, add, "").clicked()
         })
         .inner
     })

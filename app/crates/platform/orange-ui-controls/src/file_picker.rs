@@ -909,13 +909,12 @@ fn drop_zone_centers_a_wrapped_prompt_inside_its_configured_bounds() {
 fn paint_selection_kind(ui: &Ui, rect: egui::Rect, kind: SelectionKind, ink: egui::Color32) {
     let center = rect.center();
     let scale = rect.width().min(rect.height()) / 16.0;
+    let point = |(x, y)| center + scale * egui::vec2(x, y);
+    let stroke = egui::Stroke::new(1.2 * scale, ink);
     if !kind.single() {
         let line = [(-3.0, -6.5), (6.0, -6.5), (7.0, -5.5), (7.0, 2.0)];
-        ui.painter().add(egui::Shape::line(
-            line.map(|(x, y)| center + scale * egui::vec2(x, y))
-                .to_vec(),
-            egui::Stroke::new(1.2 * scale, ink),
-        ));
+        ui.painter()
+            .add(egui::Shape::line(line.map(point).to_vec(), stroke));
     }
     let points = match kind {
         SelectionKind::SingleFolder | SelectionKind::MultiFolder => [
@@ -937,12 +936,8 @@ fn paint_selection_kind(ui: &Ui, rect: egui::Rect, kind: SelectionKind, ink: egu
             (-4.0, 5.0),
         ],
     };
-    ui.painter().add(egui::Shape::line(
-        points
-            .map(|(x, y)| center + scale * egui::vec2(x, y))
-            .to_vec(),
-        egui::Stroke::new(1.2 * scale, ink),
-    ));
+    ui.painter()
+        .add(egui::Shape::line(points.map(point).to_vec(), stroke));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1031,9 +1026,7 @@ fn drops_replace_single_paths_and_append_distinct_multi_paths() {
         let anchor = draw(egui::RawInput::default()).rect.center();
         let dropped_files: Vec<_> = dropped
             .into_iter()
-            .map(|path| {
-                std::sync::Arc::new(TestFile(PathBuf::from(path))) as egui::DroppedFileHandle
-            })
+            .map(|path| Arc::new(TestFile(PathBuf::from(path))) as egui::DroppedFileHandle)
             .collect();
         let outside = draw(egui::RawInput {
             events: vec![egui::Event::PointerGone],

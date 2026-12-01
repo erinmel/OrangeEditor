@@ -49,16 +49,16 @@ function showSearch() {
   if (dialog.open) return;
   dialog.showModal();
   input.focus();
-  update();
+  void update();
 }
 
 async function update() {
   pending += 1;
   const current = pending;
-  const query = input.value.trim();
-  results.replaceChildren();
-  status.textContent = '';
   try {
+    const query = input.value.trim();
+    results.replaceChildren();
+    status.textContent = '';
     const index = await loadIndex();
     if (current !== pending) return;
     if (!query) {
@@ -96,13 +96,13 @@ function addResult(entry) {
 if (typeof dialog.showModal === 'function') {
   open.hidden = false;
   open.addEventListener('click', showSearch);
-  input.addEventListener('input', update);
+  input.addEventListener('input', () => { void update(); });
   for (const button of filters) {
     button.addEventListener('click', () => {
       filter = button.dataset.searchFilter;
       for (const option of filters) option.setAttribute('aria-pressed', String(option === button));
       input.focus();
-      update();
+      void update();
     });
   }
   dialog.addEventListener('keydown', event => {

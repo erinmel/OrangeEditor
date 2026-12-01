@@ -1,6 +1,7 @@
 // Builds the probe guest (sdk/guests/probe) for wasm32-unknown-unknown and wraps it as a
 // component. Default output is the committed host test fixture; `--out <path>` writes
 // elsewhere, as CI does before running the host tests against the fresh build.
+import process from 'node:process';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';

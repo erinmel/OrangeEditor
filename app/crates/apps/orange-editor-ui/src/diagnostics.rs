@@ -688,16 +688,7 @@ impl Editor {
                 ui.label(level.icon(ui)).on_hover_text(level.hint());
                 if let Some(node) = location.node {
                     let label = t("show-node");
-                    let response = controls::button(
-                        ui,
-                        Surface::Panel,
-                        Action::Menu,
-                        true,
-                        egui::Button::new(icons::centered(icons::FIT)),
-                    )
-                    .on_hover_text(label);
-                    response
-                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+                    let response = icons::button(ui, true, icons::FIT, label, "");
                     if response.clicked() {
                         focus = Some((node, location.output.as_ref().map(ToString::to_string)));
                     }

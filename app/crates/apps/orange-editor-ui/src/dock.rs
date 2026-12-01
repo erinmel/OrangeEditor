@@ -43,13 +43,13 @@ impl Tool {
 
     fn icon(self) -> char {
         match self {
-            Self::Nodes => icons::ARRANGE,
+            Self::Nodes => icons::NODE,
             Self::Properties => icons::PROPERTIES,
             Self::Variables => icons::VARIABLE,
             Self::Types => icons::TYPES,
             Self::Connections => icons::CONNECTIONS,
-            Self::GraphInfo => icons::INFO,
-            Self::Problems => icons::ERROR,
+            Self::GraphInfo => icons::GRAPH_INFO,
+            Self::Problems => icons::WARNING,
             Self::Log => icons::RUN_LOG,
         }
     }
@@ -515,7 +515,7 @@ impl Editor {
         let fixed_height = items
             .iter()
             .map(|item| match item {
-                DockItem::Tool(_) => 26.0,
+                DockItem::Tool(_) => icons::BUTTON_WIDTH,
                 DockItem::Spacing { kind, .. } => kind.extent(0.0).max(Spacing::MIN_DRAG_EXTENT),
             })
             .sum::<f32>()
@@ -825,6 +825,20 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_info_and_problems_use_distinct_symbols() {
+        use orange_ui_controls::icons::material::{ICON_DESCRIPTION, ICON_REPORT_PROBLEM};
+
+        assert_eq!(
+            Tool::GraphInfo.icon().to_string(),
+            ICON_DESCRIPTION.codepoint
+        );
+        assert_eq!(
+            Tool::Problems.icon().to_string(),
+            ICON_REPORT_PROBLEM.codepoint
+        );
+    }
 
     #[test]
     fn add_icon_moves_and_restores_a_hidden_tool_through_a_bounded_submenu() {
@@ -1270,7 +1284,6 @@ mod tests {
             output.drop_without_applying_deltas();
             (handles, grips)
         };
-        let button = orange_testkit::ui::primary_button;
         for (area, motion) in [
             egui::vec2(25.0, 0.0),
             egui::vec2(-25.0, 0.0),
@@ -1291,12 +1304,7 @@ mod tests {
             assert!(handle.is_positive() && hit_width >= 24.0);
             let start = handle.center() + motion.normalized() * 6.0;
             let end = start + motion;
-            for events in [
-                vec![egui::Event::PointerMoved(start)],
-                vec![button(start, true)],
-                vec![egui::Event::PointerMoved(end)],
-                vec![button(end, false)],
-            ] {
+            for events in orange_testkit::ui::drag_frames(start, end) {
                 frame(&mut editor, events);
             }
             let mut expected = before;

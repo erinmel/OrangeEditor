@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run the same locked acceptance checks from CI or a local checkout.
+import process from 'node:process';
 import {spawnSync} from 'node:child_process';
 import {createConnection, createServer} from 'node:net';
 import {fileURLToPath} from 'node:url';

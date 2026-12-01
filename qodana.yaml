@@ -25,6 +25,7 @@ profile:
         - .artifacts
         - target
         - site/dist
+        - reports
 
 # The Rust image has no C toolchain. Without one every build script (libc, serde,
 # proc-macro2, ...) fails, the Cargo project model loads degraded, and Qodana reports

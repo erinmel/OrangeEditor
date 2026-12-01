@@ -13,7 +13,7 @@ pub enum NoteTone {
 }
 
 impl NoteTone {
-    /// The theme.tone(tone) tone the note is drawn in.
+    /// The semantic tone used to draw the note.
     pub const fn tone(self) -> crate::Tone {
         match self {
             Self::Info => crate::Tone::Info,

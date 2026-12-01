@@ -2180,7 +2180,10 @@ pub fn anchored_popup<R>(
         })
 }
 
-/// Draws a compact icon button and gives the painter a centered square.
+/// Standard side length for standalone toolbar and rail icon buttons.
+pub const ICON_BUTTON_SIDE: f32 = 28.0;
+
+/// Draws a square icon button and gives the painter a centered square.
 pub fn icon_button(
     ui: &mut Ui,
     width: f32,
@@ -2207,7 +2210,7 @@ pub fn icon_button_with_sense(
     sense: egui::Sense,
     paint: impl FnOnce(&Ui, egui::Rect, egui::Color32),
 ) -> Response {
-    let size = egui::vec2(width, ui.spacing().interact_size.y);
+    let size = egui::Vec2::splat(width);
     let (rect, response) = ui.allocate_exact_size(size, sense);
     if ui.is_rect_visible(rect) {
         let visuals = ui.style().interact(&response);
@@ -2624,6 +2627,7 @@ mod tests {
                         painted = Some(rect);
                     });
                     let painted = painted.unwrap();
+                    assert_eq!(button.rect.size(), egui::Vec2::splat(width));
                     assert_eq!(painted.center(), button.rect.center());
                     assert!(button.rect.contains_rect(painted));
                     assert_eq!(painted.width(), painted.height());

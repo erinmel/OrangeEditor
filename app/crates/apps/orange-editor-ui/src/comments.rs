@@ -73,39 +73,33 @@ fn icon(key: &str) -> char {
         .unwrap_or(ICONS[0].1)
 }
 
-const NOTE_TONES: [(&str, &str, orange_ui_controls::Tone); 5] = [
-    (
-        "note-info",
-        "canvas-comment-color-info",
-        orange_ui_controls::Tone::Info,
-    ),
-    (
-        "note-success",
-        "canvas-comment-color-success",
-        orange_ui_controls::Tone::Success,
-    ),
-    (
-        "note-warning",
-        "canvas-comment-color-warning",
-        orange_ui_controls::Tone::Warning,
-    ),
-    (
-        "note-important",
-        "canvas-comment-color-important",
-        orange_ui_controls::Tone::Danger,
-    ),
-    (
-        "note-neutral",
-        "canvas-comment-color-neutral",
-        orange_ui_controls::Tone::Neutral,
-    ),
+const NOTE_COLORS: [&str; 5] = [
+    "note-accent",
+    "note-info",
+    "note-success",
+    "note-warning",
+    "note-important",
 ];
 
 fn note_accent(ui: &egui::Ui, value: &str) -> egui::Color32 {
     if let Some(color) = orange_host::parse_rgba_hex(value) {
         return egui::Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
     }
-    if let Some((_, _, tone)) = NOTE_TONES.iter().find(|(key, _, _)| *key == value) {
+    use orange_ui_controls::Tone;
+    let tone = match value {
+        "note-accent" => {
+            return orange_ui_controls::UiTokens::resolve(ui.ctx())
+                .theme
+                .primary;
+        }
+        "note-info" => Some(Tone::Info),
+        "note-success" => Some(Tone::Success),
+        "note-warning" => Some(Tone::Warning),
+        "note-important" => Some(Tone::Danger),
+        "note-neutral" => Some(Tone::Neutral),
+        _ => None,
+    };
+    if let Some(tone) = tone {
         return tone.ink(orange_ui_controls::UiTokens::resolve(ui.ctx()));
     }
     let index = value
@@ -410,14 +404,14 @@ pub(super) fn card(
         comment_submenu(ui, t("canvas-comment-icon"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (key, glyph, label) in ICONS {
-                    let button = ui
-                        .add(
-                            egui::Button::new(icons::centered(glyph))
-                                .selected(current.icon == key)
-                                .min_size(egui::vec2(28.0, 28.0)),
-                        )
-                        .accessible_name(t(label))
-                        .on_hover_text(t(label));
+                    let button = icons::toggle_button_with_sense(
+                        ui,
+                        glyph,
+                        current.icon == key,
+                        t(label),
+                        "",
+                        egui::Sense::click(),
+                    );
                     if button.clicked() {
                         result = Some(Action::SetIcon(current.id.clone(), key.to_owned()));
                         overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
@@ -427,23 +421,10 @@ pub(super) fn card(
         });
         comment_submenu(ui, t("canvas-comment-color"), |ui| {
             ui.horizontal_wrapped(|ui| {
-                for (key, label, _) in NOTE_TONES {
+                for key in NOTE_COLORS {
                     let color = note_accent(ui, key);
-                    let chip = egui::RichText::new(t(label)).color(color);
-                    if ui
-                        .add(egui::Button::new(chip).selected(current.color == key))
-                        .clicked()
-                    {
-                        result = Some(Action::SetColor(current.id.clone(), key.into()));
-                        overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                for (index, color) in theme_palette(ui).into_iter().enumerate() {
-                    let key = format!("theme-{index}");
                     if note_swatch(ui, color.to_srgba_unmultiplied(), current.color == key) {
-                        result = Some(Action::SetColor(current.id.clone(), key));
+                        result = Some(Action::SetColor(current.id.clone(), key.to_owned()));
                         overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
                     }
                 }
@@ -687,26 +668,8 @@ fn comment_command(ui: &mut egui::Ui, icon: char, label: &str) -> egui::Response
 }
 
 fn note_swatch(ui: &mut egui::Ui, color: [u8; 4], selected: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(25.0), egui::Sense::click());
-    let label = color_token(color);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::RadioButton,
-            response.enabled(),
-            selected,
-            &label,
-        )
-    });
-    orange_ui_controls::color_picker::swatch(ui, rect.shrink(4.0), color);
-    if selected || response.hovered() || response.has_focus() {
-        ui.painter().rect_stroke(
-            rect.shrink(1.0),
-            5.0,
-            egui::Stroke::new(1.0, ui.visuals().text_color()),
-            egui::StrokeKind::Inside,
-        );
-    }
-    response.on_hover_text(label).clicked()
+    orange_ui_controls::color_picker::swatch_choice(ui, color, &color_token(color), selected)
+        .clicked()
 }
 
 fn comment_rename(ui: &mut egui::Ui, comment: &CanvasComment) -> Option<Action> {
@@ -958,6 +921,16 @@ mod tests {
             orange_ui_controls::UiTokens::install(&ctx, mode, orange_ui_controls::Density::Compact);
             ctx.run_ui(egui::RawInput::default(), |ui| {
                 let theme = orange_ui_controls::UiTokens::resolve(ui.ctx()).theme;
+                assert_eq!(
+                    NOTE_COLORS.map(|key| note_accent(ui, key)),
+                    [
+                        theme.primary,
+                        theme.info,
+                        theme.tip,
+                        theme.warning,
+                        theme.danger
+                    ]
+                );
                 assert_eq!(note_accent(ui, "note-success"), theme.tip);
                 assert_eq!(note_accent(ui, "note-important"), theme.danger);
                 assert_eq!(note_accent(ui, "theme-1"), theme_palette(ui)[1]);
@@ -970,9 +943,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn dragging_a_comment_commits_the_entire_distance_in_graph_units() {
-        let ctx = egui::Context::default();
+    fn comment_fixture(zoom: f32) -> (CanvasComment, egui::Rect) {
         let comment = CanvasComment {
             id: "test".into(),
             at: [10.0, 20.0],
@@ -984,11 +955,15 @@ mod tests {
         };
         let rect = egui::Rect::from_min_size(
             egui::pos2(50.0, 50.0),
-            egui::vec2(
-                CanvasComment::DEFAULT_SIZE[0],
-                CanvasComment::DEFAULT_SIZE[1],
-            ) * 0.5,
+            egui::vec2(comment.size[0], comment.size[1]) * zoom,
         );
+        (comment, rect)
+    }
+
+    #[test]
+    fn dragging_a_comment_commits_the_entire_distance_in_graph_units() {
+        let ctx = egui::Context::default();
+        let (comment, rect) = comment_fixture(0.5);
         let start = rect.min + egui::vec2(10.0, 10.0);
         let end = start + egui::vec2(42.0, 19.0);
         let button = orange_testkit::ui::primary_button;
@@ -1026,22 +1001,7 @@ mod tests {
     #[test]
     fn resizing_a_comment_commits_bounded_graph_dimensions() {
         let ctx = egui::Context::default();
-        let comment = CanvasComment {
-            id: "test".into(),
-            at: [10.0, 20.0],
-            size: CanvasComment::DEFAULT_SIZE,
-            title: None,
-            icon: "note".into(),
-            color: "theme-0".into(),
-            text: String::new(),
-        };
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(50.0, 50.0),
-            egui::vec2(
-                CanvasComment::DEFAULT_SIZE[0],
-                CanvasComment::DEFAULT_SIZE[1],
-            ),
-        );
+        let (comment, rect) = comment_fixture(1.0);
         let start = rect.right_bottom() - egui::vec2(5.0, 5.0);
         let end = start + egui::vec2(40.0, 35.0);
         let button = orange_testkit::ui::primary_button;
@@ -1078,22 +1038,7 @@ mod tests {
     #[test]
     fn the_inline_comment_editor_clips_long_text_and_escape_discards_it() {
         let ctx = egui::Context::default();
-        let comment = CanvasComment {
-            id: "test".into(),
-            at: [10.0, 20.0],
-            size: CanvasComment::DEFAULT_SIZE,
-            title: None,
-            icon: "note".into(),
-            color: "theme-0".into(),
-            text: String::new(),
-        };
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(50.0, 50.0),
-            egui::vec2(
-                CanvasComment::DEFAULT_SIZE[0],
-                CanvasComment::DEFAULT_SIZE[1],
-            ),
-        );
+        let (comment, rect) = comment_fixture(1.0);
         let mut editing = comment.clone();
         editing.text = "line of note text\n".repeat(30);
         let mut frame = |events, focus| {
@@ -1220,12 +1165,7 @@ mod tests {
         };
         frame(&mut editor, vec![]).drop_without_applying_deltas();
         let output = frame(&mut editor, vec![]);
-        let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == note => {
-                Some(text.pos + text.galley.size() * 0.5)
-            }
-            _ => None,
-        });
+        let pos = orange_testkit::ui::label_centers(&output.shapes, note).next();
         output.drop_without_applying_deltas();
         orange_testkit::ui::click(pos.unwrap(), egui::PointerButton::Primary, |events| {
             frame(&mut editor, events).drop_without_applying_deltas();
