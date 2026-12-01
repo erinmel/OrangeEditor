@@ -14,6 +14,8 @@ pub enum NoteTone {
 
 impl NoteTone {
     /// The semantic tone used to draw the note.
+    // The note palette is an explicit mapping from annotation intent.
+    //noinspection DuplicatedCode
     pub const fn tone(self) -> crate::Tone {
         match self {
             Self::Info => crate::Tone::Info,

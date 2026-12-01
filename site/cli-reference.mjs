@@ -13,8 +13,11 @@ export function loadCliUsage(root) {
   return text.slice(start).trim();
 }
 
-// Blank lines separate blocks. A block whose lines are indented, or the usage
-// synopsis, is shown as code; any other block is a paragraph with `code` spans.
+/**
+ * Render the usage synopsis and indented blocks as code.
+ * @param {string} usage
+ * @param {(text: string) => string} escape
+ */
 export function renderCliReference(usage, escape) {
   const inline = text => escape(text).replace(/`([^`]+)`/g, '<code>$1</code>');
   const blocks = usage.split(/\n\s*\n/);

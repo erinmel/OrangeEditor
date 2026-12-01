@@ -443,6 +443,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // These URLs exercise the cleartext grant and malformed URL checks.
+    //noinspection HttpUrlsUsage
     #[test]
     fn http_local_reaches_only_local_addresses_and_https_needs_the_http_grant() {
         let access = GuestAccess {

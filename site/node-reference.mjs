@@ -1,7 +1,11 @@
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {icon} from './icons.mjs';
+import {commonPorts as englishExecutionPorts} from './locales/en.mjs';
+import {commonPorts as spanishExecutionPorts, portLabels as spanishPortLabels} from './locales/es.mjs';
 import {locales} from './locales/index.mjs';
+
+const executionPorts = {en: englishExecutionPorts, es: spanishExecutionPorts};
 
 const graphPath = 'app/crates/apps/orange-cli/graphs/';
 const exampleSlugs = [
@@ -27,7 +31,7 @@ export async function loadNodeExamples(root) {
 }
 
 const portLabel = (port, language) => port.label ??
-  locales[language].portLabels?.[port.id] ?? port.id.replaceAll('_', ' ');
+  (language === 'es' ? spanishPortLabels[port.id] : undefined) ?? port.id.replaceAll('_', ' ');
 
 export function renderCounterWire(example, catalogue, nodePath, escape, language) {
   const {nodes, edges} = example.graph;
@@ -98,7 +102,7 @@ function portUse(port, schema, node, language) {
   if (specific) return specific;
   if (port.implicit_failure && port.id === 'error') return es ? 'Error disponible en la ruta Falló.' : 'Fault value available on the Failed route.';
   if (node.kind === 'entry' && port.execution && !port.input && port.id === 'then') return es ? 'Se ejecuta al activarse el disparador.' : 'Runs when the trigger fires.';
-  if (port.execution) return locales[language].commonPorts[port.id] ??
+  if (port.execution) return executionPorts[language][port.id] ??
     (port.input ? (es ? 'Recibe la ejecución.' : 'Execution enters the node here.') :
       (es ? 'Conecta el siguiente paso de esta ruta.' : 'Connect the next step for this outcome here.'));
   if (port.input) return port.optional ? (es ? 'Acepta un valor opcional.' : 'Accepts an optional value.') :

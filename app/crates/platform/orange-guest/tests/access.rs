@@ -124,6 +124,8 @@ const BOTH: Grants = Grants {
     websocket: false,
 };
 
+// The test uses an injected host client and checks that it rejects public cleartext URLs.
+//noinspection HttpUrlsUsage
 #[test]
 fn granted_imports_reach_only_the_data_directory_and_the_hosts_client() {
     let outside = std::env::temp_dir().join(format!("orange-guest-access-{}", std::process::id()));

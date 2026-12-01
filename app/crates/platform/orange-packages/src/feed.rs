@@ -357,6 +357,8 @@ mod tests {
         assert_eq!(feed.update_for(&manifest("0.10.0", None)), None);
     }
 
+    // The test checks rejection of an insecure feed entry.
+    //noinspection HttpUrlsUsage
     #[test]
     fn a_malformed_feed_is_refused_with_the_field_named() {
         let release = |name: &str, value: Json| {
@@ -438,6 +440,8 @@ mod tests {
         );
     }
 
+    // The test checks rejection of an insecure feed URL.
+    //noinspection HttpUrlsUsage
     #[test]
     fn an_update_source_names_an_optional_signing_key() {
         use crate::UpdateSource;

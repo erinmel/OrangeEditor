@@ -16,6 +16,8 @@ pub enum Status {
 
 impl Status {
     /// The semantic tone the status is drawn in.
+    // The status palette is an explicit mapping from connection state.
+    //noinspection DuplicatedCode
     pub const fn tone(self) -> crate::Tone {
         match self {
             Self::Connected => crate::Tone::Success,
