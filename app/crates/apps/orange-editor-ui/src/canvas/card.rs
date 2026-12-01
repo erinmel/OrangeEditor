@@ -23,16 +23,9 @@ const DIAL_CONTROL: f32 = 66.0;
 const GAP: f32 = 8.0;
 /// The space under a card's last row.
 pub(super) const END: f32 = 8.0;
-/// The room between two port dots on a card drawn in overview.
-const OVERVIEW_PORT_STEP: f32 = 14.0;
-/// A line of an overview card's summary, in graph units: tall, so its text stays
-/// legible while the canvas is zoomed far out.
-pub(super) const OVERVIEW_TEXT_LINE: f32 = 44.0;
 /// An overview card's header: a thin band in the node family's color, leaving the
 /// rest of the card to the summary.
 pub(super) const OVERVIEW_STRIPE: f32 = 12.0;
-/// The summary's lines: the name, what the node does, and its wires.
-const OVERVIEW_SUMMARY_LINES: f32 = 3.0;
 
 /// What changes a value in a field block.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -665,52 +658,12 @@ impl<'a> Card<'a> {
         }
     }
 
-    /// The card as it is drawn when zoomed too far out to read its rows: a summary
-    /// of the node (its name, what it does and how many wires it has) with its port
-    /// dots spread down each edge, so every wire stays attached while the card keeps
-    /// little more than the room its summary needs (22 §2, Overview).
-    pub fn overview(self) -> Self {
-        let inputs: Vec<_> = self.rows.iter().filter_map(Row::input).collect();
-        let outputs: Vec<_> = self.rows.iter().filter_map(|row| row.right).collect();
-        let most = inputs.len().max(outputs.len()) as f32;
-        // Never taller than the full card, so cards laid out for their full size do
-        // not run into each other; a short card shows fewer summary lines.
-        let full_body = self.size.y - OVERVIEW_STRIPE - END;
-        let body = (OVERVIEW_SUMMARY_LINES * OVERVIEW_TEXT_LINE)
-            .max(most * OVERVIEW_PORT_STEP)
-            .min(full_body)
-            .max(0.0);
-        // Each side spreads its dots evenly over the body.
-        let spread = |count: usize, index: usize| {
-            OVERVIEW_STRIPE + body * (index as f32 + 0.5) / count.max(1) as f32
-        };
-        let row = |anchor: f32, left, right| Row {
-            top: anchor - OVERVIEW_PORT_STEP / 2.0,
-            height: OVERVIEW_PORT_STEP,
-            left,
-            right,
-            field_inset: CARD_PADDING,
-            field_end: None,
-            paired_input_anchor: Some(anchor),
-        };
-        let mut rows: Vec<_> = inputs
-            .iter()
-            .enumerate()
-            .map(|(index, port)| row(spread(inputs.len(), index), Some(Left::Port(port)), None))
-            .collect();
-        rows.extend(
-            outputs
-                .iter()
-                .enumerate()
-                .map(|(index, port)| row(spread(outputs.len(), index), None, Some(*port))),
-        );
-        Self {
-            size: Vec2::new(self.size.x, OVERVIEW_STRIPE + body + END),
-            rows,
-            sole_primary_exit: self.sole_primary_exit,
-            empty: self.empty,
-            overview: true,
-        }
+    /// The card as it is drawn when zoomed too far out to read its rows. It keeps its
+    /// full size and every port where it was, so nothing moves or shrinks as the view
+    /// zooms; only what is painted inside changes to a summary (22 §2, Overview).
+    pub fn overview(mut self) -> Self {
+        self.overview = true;
+        self
     }
 
     /// Where a port's dot is, from the card's top-left.

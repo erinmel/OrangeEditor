@@ -1910,7 +1910,7 @@ impl Canvas {
                     .chain(comments())
                     .reduce(Rect::union)
             };
-            let (full, overview) = (extent(false), extent(true));
+            let full = extent(false);
             let cards: Vec<Rect> = graph
                 .nodes
                 .iter()
@@ -1934,16 +1934,6 @@ impl Canvas {
                     let zoom = READABLE_FIT_ZOOM;
                     let origin = Self::densest_window(&cards, entry, size / zoom, 40.0 / zoom);
                     (self.zoom, self.origin, self.fitted_readable) = (zoom, origin, true);
-                } else if self.zoom < OVERVIEW_ZOOM
-                    && let Some(overview) = overview
-                {
-                    // The whole graph, too far out to read: cards take their overview
-                    // form, which is shorter, so fit that, staying in the overview
-                    // range where cards are drawn that way.
-                    let (zoom, _) = Self::frame(overview, size);
-                    let zoom = zoom.min(OVERVIEW_ZOOM - 0.01);
-                    let spare = size / zoom - overview.size();
-                    (self.zoom, self.origin) = (zoom, overview.min - spare / 2.0);
                 }
                 self.fitted = Some((self.zoom, self.origin));
             }
@@ -3009,26 +2999,26 @@ impl Canvas {
                         .filter(|wire| (if incoming { wire.to.0 } else { wire.from.0 }) == node.id)
                         .count()
                 };
-                let what = node.detail.as_deref().map_or_else(
-                    || self.kind_name(node).to_owned(),
-                    |detail| format!("{} · {detail}", self.kind_name(node)),
+                let wires = tf(
+                    "card-overview-wires",
+                    &[
+                        ("inputs", wired(true).into()),
+                        ("outputs", wired(false).into()),
+                    ],
                 );
                 draw_overview_summary(
                     &painter,
+                    (node, layout),
                     rect,
                     zoom,
                     &colors,
-                    [
-                        title,
-                        &what,
-                        &tf(
-                            "card-overview-wires",
-                            &[
-                                ("inputs", wired(true).into()),
-                                ("outputs", wired(false).into()),
-                            ],
-                        ),
-                    ],
+                    OverviewText {
+                        name: title,
+                        kind: self.kind_name(node),
+                        formula: formula.as_deref(),
+                        connection,
+                        wires: &wires,
+                    },
                     fire.is_some(),
                 );
             }
@@ -3991,48 +3981,173 @@ fn removable_port(node: &NodeView, port: &PortView) -> bool {
     })
 }
 
-/// The body of a card drawn in overview: the node's name, its wires and what it
-/// does, one line each under the card's thin header band, as many as the card has
-/// room for, cut short to its width. A manual trigger's body is its Fire button
-/// instead, which carries its name.
+/// What an overview card says about its node, besides its fields.
+struct OverviewText<'a> {
+    name: &'a str,
+    kind: &'a str,
+    /// What a variable write does, such as `Counter ← Counter + 1`.
+    formula: Option<&'a str>,
+    connection: Option<&'a str>,
+    wires: &'a str,
+}
+
+/// The type sizes of an overview card: a title and its facts, in screen points,
+/// big enough to read however far out the canvas is.
+fn overview_fonts(zoom: f32) -> (FontId, FontId) {
+    (
+        FontId::proportional((30.0 * zoom).clamp(10.0, 16.0)),
+        FontId::proportional((24.0 * zoom).clamp(9.0, 13.0)),
+    )
+}
+
+/// Where an overview card's title line ends, and where a manual trigger's Fire
+/// button sits: under the title, or, on a card too short for both, over the whole
+/// body, carrying the name itself (`true`).
+fn overview_title_and_fire(rect: Rect, zoom: f32) -> (f32, Rect, bool) {
+    let (title, _) = overview_fonts(zoom);
+    let pad = (CARD_PADDING * zoom).max(3.0);
+    let top = rect.top() + card::OVERVIEW_STRIPE * zoom;
+    let title_bottom = top + title.size * 1.5;
+    let room = rect.bottom() - title_bottom - pad;
+    if room < title.size * 1.6 {
+        let body = Rect::from_min_max(Pos2::new(rect.left(), top), rect.max)
+            .shrink2(Vec2::splat((3.0 * zoom).max(1.0)));
+        return (title_bottom, body, true);
+    }
+    let height = (room * 0.4).clamp(title.size * 1.6, title.size * 3.0);
+    let fire = Rect::from_min_max(
+        Pos2::new(rect.left() + pad, title_bottom),
+        Pos2::new(rect.right() - pad, title_bottom + height),
+    );
+    (title_bottom, fire, false)
+}
+
+/// The body of a card drawn in overview. The card keeps its full size, so its room
+/// goes to what matters from far out, in type big enough to read: the node's icon
+/// and name, then its settings and typed values as `name value` lines (a key, a
+/// threshold, a variable, a connection), then its wires. A manual trigger also has
+/// a big Fire button under its name, drawn by [`draw_node`].
 fn draw_overview_summary(
     painter: &egui::Painter,
+    (node, layout): (&NodeView, &card::Card<'_>),
     rect: Rect,
     zoom: f32,
     colors: &Palette,
-    [name, what, wires]: [&str; 3],
+    text: OverviewText<'_>,
     trigger: bool,
 ) {
-    if trigger {
+    let (title_bottom, fire, combined) = overview_title_and_fire(rect, zoom);
+    // A short trigger is all Fire button, which carries its name.
+    if trigger && combined {
         return;
     }
-    let pad = CARD_PADDING * zoom;
+    let (title_font, fact_font) = overview_fonts(zoom);
+    let pad = (CARD_PADDING * zoom).max(3.0);
     let width = (rect.width() - 2.0 * pad).max(0.0);
     let top = rect.top() + card::OVERVIEW_STRIPE * zoom;
-    let bottom = rect.bottom() - card::END * zoom;
-    // Wires come before the kind: how a card connects matters most when reading a
-    // graph from far out.
-    let mut y = top;
-    for (text, size, ink) in [
-        (name, 30.0, colors.text),
-        (wires, 24.0, colors.weak),
-        (what, 24.0, colors.weak),
-    ] {
-        let font = FontId::proportional((size * zoom).max(8.0));
-        let line = (card::OVERVIEW_TEXT_LINE * zoom).max(font.size * 1.25);
-        // The name always shows; later lines only when they fit.
-        if y + line > bottom + 1.0 && y > top {
+    let line = fact_font.size * 1.35;
+    // The name, led by the node family's icon.
+    let icon = title_font.size;
+    crate::icons::paint_centered(
+        painter,
+        Pos2::new(rect.left() + pad + icon / 2.0, top + title_font.size * 0.75),
+        family_icon(node),
+        icon,
+        family_color(&node.definition),
+    );
+    let (shown, _) = elide(
+        painter,
+        text.name,
+        &title_font,
+        (width - icon * 1.3).max(0.0),
+    );
+    let _ = painter.text(
+        Pos2::new(rect.left() + pad + icon * 1.3, top + title_font.size * 0.75),
+        Align2::LEFT_CENTER,
+        shown,
+        title_font.clone(),
+        colors.text,
+    );
+    let mut y = if trigger {
+        fire.bottom() + line * 0.25
+    } else {
+        title_bottom
+    };
+    // The wires take the last line when there is room for anything below the name.
+    let bottom = rect.bottom() - pad;
+    let wires_line = (bottom - y >= line).then_some(bottom - line);
+    let facts_bottom = wires_line.unwrap_or(bottom);
+    let mut facts: Vec<(String, String, bool)> = Vec::new();
+    if let Some(formula) = text.formula {
+        facts.push((String::new(), formula.to_owned(), false));
+    }
+    for row in &layout.rows {
+        let Some(card::Left::Field { editor, .. }) = row.left else {
+            continue;
+        };
+        match editor {
+            card::FieldOf::AddPort(_)
+            | card::FieldOf::AddSignalReceiver
+            | card::FieldOf::MapPairs => {}
+            card::FieldOf::Connection => facts.push((
+                t("connection").to_owned(),
+                text.connection.unwrap_or(t("choose-connection")).to_owned(),
+                text.connection.is_none(),
+            )),
+            _ => {
+                let (value, default) = fields::shown(node, editor);
+                facts.push((fields::name(node, editor, text.connection), value, default));
+            }
+        }
+    }
+    if facts.is_empty() {
+        facts.push((String::new(), text.kind.to_owned(), true));
+    }
+    for (name, value, default) in facts {
+        if y + line > facts_bottom + 0.5 {
             break;
         }
-        let (shown, _) = elide(painter, text, &font, width);
-        let _ = painter.text(
-            Pos2::new(rect.left() + pad, y + line / 2.0),
-            Align2::LEFT_CENTER,
-            shown,
-            font,
-            ink,
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        job.wrap.overflow_character = Some('…');
+        if !name.is_empty() {
+            job.append(
+                &name,
+                0.0,
+                egui::TextFormat::simple(fact_font.clone(), colors.weak),
+            );
+        }
+        job.append(
+            &value,
+            if name.is_empty() {
+                0.0
+            } else {
+                fact_font.size * 0.5
+            },
+            egui::TextFormat::simple(
+                fact_font.clone(),
+                if default { colors.weak } else { colors.text },
+            ),
+        );
+        let galley = painter.layout_job(job);
+        painter.galley(
+            Pos2::new(rect.left() + pad, y + (line - galley.size().y) / 2.0),
+            galley,
+            colors.text,
         );
         y += line;
+    }
+    if let Some(at) = wires_line {
+        let (shown, _) = elide(painter, text.wires, &fact_font, width);
+        let _ = painter.text(
+            Pos2::new(rect.left() + pad, at + line / 2.0),
+            Align2::LEFT_CENTER,
+            shown,
+            fact_font,
+            colors.weak,
+        );
     }
 }
 
@@ -4161,8 +4276,7 @@ fn draw_node<'a>(
     if layout.overview
         && let Some((live, typed)) = fire
     {
-        let body = Rect::from_min_max(Pos2::new(rect.left(), header.bottom()), rect.max)
-            .shrink2(Vec2::splat((4.0 * zoom).max(1.0)));
+        let (_, body, combined) = overview_title_and_fire(rect, zoom);
         if body.is_positive() {
             let sense = if live { Sense::click() } else { Sense::hover() };
             let touched = ui
@@ -4186,7 +4300,11 @@ fn draw_node<'a>(
                 t("fire")
             };
             // The button carries the trigger's name, since it is the whole card.
-            let label = if name.is_empty() { caption } else { name };
+            let label = if combined && !name.is_empty() {
+                name
+            } else {
+                caption
+            };
             let font = FontId::proportional(size);
             let (shown, _) = elide(painter, label, &font, (body.width() - size * 2.5).max(0.0));
             let galley = painter.layout_no_wrap(shown, font, ink);
@@ -4312,7 +4430,10 @@ fn draw_node<'a>(
                 );
             }
             Some(card::Left::Fire) => {
-                let Some((live, typed)) = fire else { continue };
+                // Zoomed out, the card's big Fire button stands in for this one.
+                let Some((live, typed)) = fire.filter(|_| !layout.overview) else {
+                    continue;
+                };
                 let size = Vec2::new(if typed { 124.0 } else { 64.0 }, 22.0) * zoom;
                 let caption = if typed {
                     t("fire-with-value")
@@ -5275,24 +5396,16 @@ mod tests {
     }
 
     #[test]
-    fn an_overview_card_keeps_every_port_and_is_no_taller_than_the_full_card() {
+    fn an_overview_card_keeps_its_full_size_and_every_port_in_place() {
         let graph = graph();
         let canvas = Canvas::new();
         for node in &graph.nodes {
             let full = canvas.card_at(node, false);
             let overview = canvas.card_at(node, true);
-            assert!(overview.size.y <= full.size.y);
-            assert_eq!(overview.size.x, full.size.x);
+            assert!(overview.overview && !full.overview);
+            assert_eq!(overview.size, full.size);
             for port in &node.ports {
-                assert_eq!(
-                    full.offset(port).is_some(),
-                    overview.offset(port).is_some(),
-                    "{}",
-                    port.id
-                );
-                if let Some(at) = overview.offset(port) {
-                    assert!(at.y > HEADER_HEIGHT && at.y < overview.size.y);
-                }
+                assert_eq!(overview.offset(port), full.offset(port), "{}", port.id);
             }
         }
     }
