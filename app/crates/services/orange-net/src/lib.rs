@@ -112,6 +112,8 @@ fn endpoint_debug_reports_port_and_redacts_user_info() {
     assert_eq!(refused, "<invalid endpoint>");
 }
 
+// The test checks that malformed endpoints fail before network I/O.
+//noinspection HttpUrlsUsage
 #[cfg(test)]
 #[test]
 fn web_adapters_refuse_malformed_endpoints_before_network_io() {

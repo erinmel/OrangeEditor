@@ -9,6 +9,8 @@ button.addEventListener('click', async () => {
   button.disabled = true;
   status.textContent = spanish ? 'Cargando la demo de controles.' : 'Loading the controls demo.';
   try {
+    // The site builder writes this wasm-bindgen module into the published asset directory.
+    //noinspection JSFileReferences
     const {default: init, ControlsDemo} = await import('./controls/orange_docs_web.js');
     await init();
     canvas.hidden = false;

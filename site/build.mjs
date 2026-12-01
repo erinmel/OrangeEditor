@@ -127,7 +127,16 @@ async function render(route, title, description, body, selected, authored = fals
   <link rel="stylesheet" href="${assets}assets/docs.css">
   ${values['node-previews'] ? '<link rel="stylesheet" href="' + assets + 'assets/editor-theme.css">' : ''}
   <link rel="icon" href="${assets}assets/favicon.svg" type="image/svg+xml">
-  <script>try { const t = localStorage.getItem('orange-docs-theme'); if (["light","dark","contrast"].includes(t)) document.documentElement.dataset.theme = t; } catch {}</script>
+  <script>
+    try {
+      const theme = localStorage.getItem('orange-docs-theme');
+      if (['light', 'dark', 'contrast'].includes(theme)) {
+        document.documentElement.dataset.theme = theme;
+      }
+    } catch {
+      // Storage can be unavailable. The stylesheet uses the system preference.
+    }
+  </script>
   <script type="module" src="${assets}assets/theme.mjs"></script>
   <script type="module" src="${assets}assets/search.mjs"></script>
   ${selected === 'controls' && demo ? '<script type="module" src="' + assets + 'assets/controls-demo.mjs"></script>' : ''}
@@ -389,8 +398,11 @@ await write('es/llms.txt', '# Documentación de OrangeEditor\n\n' +
   editions.es.map(([slug, title, description]) =>
     '- [' + title + '](' + new URL('es/' + pathOf(slug), base).href + '): ' + description).join('\n') +
   '\n\n- [Catálogo de nodos JSON](' + new URL('nodes.json', base).href + ')\n');
+// The namespace is an identifier in the sitemap format and is never fetched.
+//noinspection HttpUrlsUsage
+const sitemapNamespace = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 await write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n' +
-  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+  '<urlset xmlns="' + sitemapNamespace + '">\n' +
   [...sitemap, ...apiCrates.map(crate => new URL('api/' + crate + '/', base).href)]
     .map(url => '  <url><loc>' + escape(url) + '</loc></url>').join('\n') + '\n</urlset>\n');
 await write('llms.txt', '# OrangeEditor documentation\n\n' +

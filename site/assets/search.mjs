@@ -12,19 +12,37 @@ const unavailable = spanish ? 'La búsqueda no está disponible. Usa los enlaces
   'Search is unavailable. Browse the documentation links instead.';
 const starterPaths = ['getting-started/', 'nodes/', 'examples/', 'controls/', 'sdk/'];
 const starterNodes = ['nodes/core/on-manual/1/', 'nodes/core/branch/1/', 'nodes/core/update-variable/1/'];
+const resultLimit = 12;
 const isNode = entry => /^(es\/)?nodes\/.+/.test(entry.path);
 let request;
 let pending = 0;
 let filter = 'all';
 
 function loadIndex() {
-  return request ??= fetch(new URL(spanish ? 'es/search.json' : 'search.json', root)).then(response => {
-    if (!response.ok) throw new Error('Search index unavailable');
+  if (request) return request;
+  const url = new URL(spanish ? 'es/search.json' : 'search.json', root);
+  request = fetch(url).then(response => {
+    if (!response.ok) {
+      throw new Error('Search index unavailable');
+    }
     return response.json();
   }).then(prepareIndex).catch(error => {
     request = undefined;
     throw error;
   });
+  return request;
+}
+
+function filtered(entry) {
+  if (filter === 'nodes') return isNode(entry);
+  if (filter === 'guides') return !isNode(entry);
+  return true;
+}
+
+function statusFor(count, total) {
+  if (count === 0) return spanish ? 'Sin resultados.' : 'No results.';
+  if (spanish) return `Mostrando ${count} de ${total} resultados.`;
+  return `Showing ${count} of ${total} results.`;
 }
 
 function showSearch() {
@@ -35,11 +53,12 @@ function showSearch() {
 }
 
 async function update() {
-  const current = ++pending;
-  const query = input.value.trim();
-  results.replaceChildren();
-  status.textContent = '';
+  pending += 1;
+  const current = pending;
   try {
+    const query = input.value.trim();
+    results.replaceChildren();
+    status.textContent = '';
     const index = await loadIndex();
     if (current !== pending) return;
     if (!query) {
@@ -50,13 +69,10 @@ async function update() {
       }
       return;
     }
-    const matches = searchIndex(index, query).filter(entry =>
-      filter === 'all' || (filter === 'nodes' ? isNode(entry) : !isNode(entry)));
-    const count = Math.min(12, matches.length);
-    status.textContent = spanish
-      ? (count ? 'Mostrando ' + count + ' de ' + matches.length + ' resultados.' : 'Sin resultados.')
-      : (count ? 'Showing ' + count + ' of ' + matches.length + ' results.' : 'No results.');
-    for (const entry of matches.slice(0, 12)) addResult(entry);
+    const matches = searchIndex(index, query).filter(filtered);
+    const shown = matches.slice(0, resultLimit);
+    status.textContent = statusFor(shown.length, matches.length);
+    shown.forEach(addResult);
   } catch {
     if (current === pending) status.textContent = unavailable;
   }
@@ -80,7 +96,7 @@ function addResult(entry) {
 if (typeof dialog.showModal === 'function') {
   open.hidden = false;
   open.addEventListener('click', showSearch);
-  input.addEventListener('input', update);
+  input.addEventListener('input', () => { void update(); });
   for (const button of filters) {
     button.addEventListener('click', () => {
       filter = button.dataset.searchFilter;

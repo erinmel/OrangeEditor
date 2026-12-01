@@ -1,3 +1,5 @@
+import process from 'node:process';
+import {Buffer} from 'node:buffer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectConfig, releasePlan, rehearsalPlan, inspectReceipt} from './release.mjs';
@@ -88,32 +90,34 @@ test('package paths and duplicate or empty artifact lists are rejected', () => {
   assert.deepEqual(inspectReceipt(receipt, 'windows', '1.2.3', 'abc'), receipt.files);
 });
 
-test('package collection requires all three native receipts and hashes actual package bytes', () => {
+test('package collection requires all three native receipts and hashes actual package bytes', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orange-release-'));
-  try {
-    const targets = {linux: ['x86_64-unknown-linux-gnu', ['dependencies', 'installation', 'launch']], windows: [receipt.target, Object.keys(receipt.checks)], macos: ['aarch64-apple-darwin', ['signature', 'notarization', 'staple', 'installation', 'launch']]};
-    const invoke = () => spawnSync(process.execPath, [fileURLToPath(new URL('./release.mjs', import.meta.url)), 'collect', root], {encoding: 'utf8', env: {...process.env, RELEASE_VERSION: '1.2.3', RELEASE_COMMIT: 'abc'}});
-    assert.notEqual(invoke().status, 0);
-    for (const [platform, [target, checks]] of Object.entries(targets)) {
-      const directory = path.join(root, `release-${platform}`);
-      fs.mkdirSync(directory);
-      const filename = `OrangeEditor-${platform}.zip`;
-      fs.writeFileSync(path.join(directory, filename), 'abc');
-      fs.writeFileSync(path.join(directory, 'SHA256SUMS'), `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ${filename}\n`);
-      fs.writeFileSync(path.join(directory, 'receipt.json'), JSON.stringify({...receipt, target, files: [filename], checks: Object.fromEntries(checks.map(check => [check, true]))}));
+  t.after(() => {
+    const directory = fs.realpathSync(root);
+    const relative = path.relative(fs.realpathSync(os.tmpdir()), directory);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error('Refusing cleanup outside the temporary test directory.');
     }
-    const result = invoke();
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(fs.readFileSync(path.join(root, 'SHA256SUMS'), 'utf8'), /ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad/);
-    assert.equal(fs.readFileSync(path.join(root, 'publish-files.txt'), 'utf8').trim().split('\n').length, 3);
-    fs.writeFileSync(path.join(root, 'release-linux', 'OrangeEditor-linux.zip'), 'tampered');
-    assert.notEqual(invoke().status, 0);
-    fs.writeFileSync(path.join(root, 'release-linux', 'OrangeEditor-linux.zip'), 'abc');
-    fs.writeFileSync(path.join(root, 'release-linux', 'unexpected.env'), 'not-a-secret');
-    assert.notEqual(invoke().status, 0);
-  } finally {
-    const relative = path.relative(fs.realpathSync(os.tmpdir()), fs.realpathSync(root));
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Refusing cleanup outside the temporary test directory.');
-    fs.rmSync(root, {recursive: true, force: true});
+    fs.rmSync(directory, {recursive: true, force: true});
+  });
+  const targets = {linux: ['x86_64-unknown-linux-gnu', ['dependencies', 'installation', 'launch']], windows: [receipt.target, Object.keys(receipt.checks)], macos: ['aarch64-apple-darwin', ['signature', 'notarization', 'staple', 'installation', 'launch']]};
+  const invoke = () => spawnSync(process.execPath, [fileURLToPath(new URL('./release.mjs', import.meta.url)), 'collect', root], {encoding: 'utf8', env: {...process.env, RELEASE_VERSION: '1.2.3', RELEASE_COMMIT: 'abc'}});
+  assert.notEqual(invoke().status, 0);
+  for (const [platform, [target, checks]] of Object.entries(targets)) {
+    const directory = path.join(root, `release-${platform}`);
+    fs.mkdirSync(directory);
+    const filename = `OrangeEditor-${platform}.zip`;
+    fs.writeFileSync(path.join(directory, filename), 'abc');
+    fs.writeFileSync(path.join(directory, 'SHA256SUMS'), `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  ${filename}\n`);
+    fs.writeFileSync(path.join(directory, 'receipt.json'), JSON.stringify({...receipt, target, files: [filename], checks: Object.fromEntries(checks.map(check => [check, true]))}));
   }
+  const result = invoke();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(fs.readFileSync(path.join(root, 'SHA256SUMS'), 'utf8'), /ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad/);
+  assert.equal(fs.readFileSync(path.join(root, 'publish-files.txt'), 'utf8').trim().split('\n').length, 3);
+  fs.writeFileSync(path.join(root, 'release-linux', 'OrangeEditor-linux.zip'), 'tampered');
+  assert.notEqual(invoke().status, 0);
+  fs.writeFileSync(path.join(root, 'release-linux', 'OrangeEditor-linux.zip'), 'abc');
+  fs.writeFileSync(path.join(root, 'release-linux', 'unexpected.env'), 'not-a-secret');
+  assert.notEqual(invoke().status, 0);
 });

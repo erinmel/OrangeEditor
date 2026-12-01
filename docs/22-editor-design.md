@@ -6,14 +6,108 @@ exists. It draws on node editors people already know (Blender's node editors, Un
 Blueprints, Houdini, ComfyUI, Warudo) and on the owner's review of the current editor.
 It changes no graph semantics; where a change needs one (11), it is called out.
 
+## Workspace docks
+
+Icon tabs live on the left and right rails. Top icons open side panels, and
+icons at the foot of each rail open the corresponding half of the bottom tray.
+Drag a tab or spacing item to another area or between rail items; a preview
+follows the pointer and a thin line marks the insertion point. The tab's
+context menu offers the same four destinations for moving between areas. The
+icon rails have fixed widths. The side panels and bottom tray are resizable, and the two
+bottom areas appear side by side when both are open. The editor remembers tab
+placement, order, visibility, and panel sizes in application preferences.
+
+Nodes, Variables, Types, and Connections start on the left, Properties starts on the
+right, Graph Info starts at the bottom left, and Problems and Log start at the bottom
+right. Graph Info uses a document icon and Problems uses a warning triangle.
+Right-click an icon to hide it, then right-click free space on a rail to add
+an icon that is currently hidden. The Add icon menu shows each available tool’s glyph
+and name; tools already visible on another rail are moved by dragging. Note colors
+use a restrained surface tint and readable text.
+Context menus on an icon or empty rail can add fixed or flexible spacers and
+separators; drag these items to reorder them. Spacer slots use small, muted marks so they remain discoverable on the rail. Flexible spacers share available
+rail height. Docks use padded surfaces and gutters to separate adjacent panels.
+Resize edges keep a broad invisible drag target and show the resize cursor without
+a visible grip. Scrollbars stay thin and inset within their reserved gutter.
+The central graph workspace sits inside a rounded shared-controls island.
+
+The Settings sidebar groups General display, Panels, Toolbar, and Canvas under
+Display and canvas. Search narrows the tree to matching pages. General display
+offers System, Light and Dark appearance choices, plus a separate High contrast
+switch. High contrast takes precedence over the selected appearance while on.
+General display also sets separate corner radii for docks, windows, menus, and controls.
+The shared controls palette supplies surfaces, text, semantic colors and selected
+states throughout the editor. The graph workspace uses the same raised surface as dock
+tools, distinct from the base toolbar chrome. Light and dark appearances use the same
+roles with palette-specific values; high contrast replaces the active palette while enabled.
+Panels controls dock tools and icon names. Optional CPU readings measure the
+OrangeEditor process. The desktop does not yet have a portable per-process network
+counter, so its network widget reports unavailable rather than showing machine-wide
+traffic as if it belonged to OrangeEditor.
+
+The bottom toolbar shows icon-led workspace widgets for zoom, save state, CPU and
+network readings; hovering or using assistive technology gives their full labels and
+readings. Settings → Toolbar configures the top and bottom bars. Its Bottom page lets
+each widget be shown or hidden, dragged or moved between Left, Center and Right, and
+ordered alongside commands. The status bar visibility switch hides the whole bottom
+bar. CPU and network sampling runs only while the matching widget is visible. Run and
+Stop show execution state on their command. Scrolling over the zoom percentage zooms
+the canvas around its center.
+
+Use a placement menu or Customize toolbar to move commands among the top toolbar,
+bottom toolbar, and side rails. Both horizontal bars have Left, Center, and Right
+groups. The top bar's commands, spacers, and separators stay in place when dragged.
+The bottom bar supports direct rearrangement. Its commands can also move to either
+side rail by drag, while its status widgets and spacing stay on the bottom bar.
+Customize toolbar provides placement controls for hidden and overflowed commands. Dock panel icons move
+between dock rails. Add icon can restore a hidden panel icon or move one from
+another rail into the current rail.
+
+The toolbar menu shows or hides commands and adds fixed or flexible spacers and
+separators. At narrow widths labelled overflow actions remain executable. Run,
+Check and Save have priority over less frequent commands. In Customize toolbar,
+drag a command or spacing item, or use its Move controls, to reorder it or move
+it between the left, center, and right groups. Toolbar and dock reorder share
+typed drag targets and previews. Customize toolbar shows a capped, tinted insertion
+line for the destination. Fixed spacers use paired ticks, flexible spacers use
+three dots when there is room, and dividers span the cross-axis with small insets. These
+marks match the toolbar, customization rows and drag previews. Drag a spacing
+mark directly on the bottom toolbar or dock rail to move it. Flexible gaps keep a small
+grab area and share the remaining room, with up to 96 additional points per
+toolbar gap.
+The Gallery shows an icon toolbar with a resizable width, a Save menu, command
+overflow, and a separate dock rail. Tab enters each bar once. Arrow keys move
+between enabled controls. Keyboard activation of overflow focuses its first
+enabled command and Escape returns focus to the trigger.
+Gallery toolbar order, dock rail command order and rail spacers are restored across
+launches. Drag a gallery rail command or spacing item vertically. Commands also offer Move up and Move down
+from its context menu. The same menu can hide or restore commands.
+Keyboard shortcuts has its own action and key search, collapsible groups, and
+a destructive confirmation before restoring defaults. The recorder reserves bare
+Enter to accept and bare Escape to cancel. Manage packages and graph bundles in
+Settings → Extensions → Packages. Native library approvals are on the Native
+plugins page.
+
 ## Finding nodes and connecting distant sections
 
-The picker groups built-in nodes by task, including Triggers & signals, Control
-flow, Loops, Variables, JSON, Files and Network. Sections within those groups
-keep closely related nodes together, such as Wireless links and HTTP Request.
-Search matches group and section names alongside node labels and aliases. Hover
-a heading for its purpose. Nodes opens by default and the application remembers
-the last sidebar tab chosen explicitly.
+In Nodes, Conversions expands into groups by source type. The catalogue generally
+uses one or two group levels, with related nodes in expandable subgroups. Search
+opens matching branches for keyboard navigation. Settings → Display can show or hide
+branch guides and disclosure arrows and tint each branch and its contents. Related
+nodes stay together in sections such as Wireless links and HTTP Request. Search
+includes group and section names, node labels, and aliases; a heading explains its
+purpose on hover.
+
+Right-click the main canvas and choose **Add comment**, or search for **Comment**,
+**note**, or **annotation** in the Nodes catalogue or canvas picker. The pointer
+shows a full-size note preview before placement. Click a comment’s body to edit it
+in place; its contextual menu can rename it, copy its text, duplicate or delete
+it, and change its icon, theme-aware color, or group. Custom colors are kept as the
+ten most recently used in editor preferences. A comment can be moved into or out
+of a group; grouped comments move with their frame and are hidden when it
+collapses. A group’s **Arrange** action arranges its nodes along their wires.
+Comments have no ports and do not execute. They are saved with the graph and
+included when sharing it as a bundle.
 
 Guard searches find Branch. Rising Edge and Falling Edge each have a Boolean
 input and a trigger output. When Value Changes Enough shows its tolerance on
@@ -134,7 +228,7 @@ combination in the selected language.
 | Area | Decision |
 |---|---|
 | Wheel | Zooms about the pointer by default. Shift+wheel scrolls sideways, Ctrl+wheel up and down. A setting gives back scroll-first for trackpads. |
-| Grid | A magnet icon toggles Snap to grid. Grid settings uses one segmented radio group for Dots, Lines and Hidden, with one highlighted choice and arrow-key navigation. The spacing slider shows four stops at 12, 24, 36 and 48 graph units. The same controls are available in Display and canvas. Grid visibility is independent of snapping. The default spacing is 24 graph units. Round dots and pixel-aligned lines use stronger marks every four steps. Below 12 points between minor marks, only the stronger grid is drawn. Both grids keep their alignment as the canvas pans and zooms. Alt while dragging moves freely. The zoom ranges from 20% to 175%. The zoom percentage opens a continuous slider, Fit and Actual size. The slider keeps the center point of the viewport fixed. |
+| Grid | A magnet icon toggles Snap to grid. Grid settings uses one segmented radio group for Dots, Lines and Hidden, with one highlighted choice and arrow-key navigation. The spacing slider shows four stops at 12, 24, 36 and 48 graph units. The same controls are available in Display and canvas → Canvas. Grid visibility is independent of snapping. The default spacing is 24 graph units. Round dots and pixel-aligned lines use stronger marks every four steps. Below 12 points between minor marks, only the stronger grid is drawn. Both grids keep their alignment as the canvas pans and zooms. Alt while dragging moves freely. The zoom ranges from 20% to 175%. The zoom percentage opens a continuous slider, Fit and Actual size. The slider keeps the center point of the viewport fixed. |
 | Resize | The desktop uses the platform window frame for resizing. Resizing the window or a dock preserves the graph point at the center of the canvas. |
 | Overlap | Selection, dragging, and completed inline edits bring a card forward. The last active card stays in front when selection clears. A front card covers only the area it overlaps and receives pointer input there. Exposed controls on rear cards stay visible and usable. |
 | Wires | Execution ports are diamonds, stream ports are squares, and other data ports are circles. Execution wires are thicker. Connector hues are adjusted for contrast against the canvas and card surfaces. Hovering a port shows its full label and type. A wire can be hovered (it thickens), clicked to select (Delete removes it), and right-clicked to insert a node, set or remove a reroute point, or delete the wire. Reroute points can be dragged and are saved as layout, independent of execution. Dragging a node over a wire highlights it; letting go inserts the node between both ends when its ports fit (the model's insertion transaction, 12). |
@@ -142,7 +236,13 @@ combination in the selected language.
 | Problems | A small red or amber indicator at the top-right of the header reveals details on hover. Faulty ports and wires use the same diagnostic colour. A port outline shares the connector centre and follows its diamond, square or circle at every zoom. Clicking a validation marker opens Problems and clicking a runtime failure opens Log. The two views have independent search, filters and scroll positions. |
 | Run feedback | The reported execution route glows along the whole wire and fades in 160 ms. A stream wire with a current runtime sample shows small moving dots. A failed step retains its diagnostic dot until it succeeds. |
 | Empty | A graph with no nodes shows, at the centre of the canvas, how to begin: Tab or right-click to add a node, or drag one from the Nodes panel. |
-| Groups | Frames are drawn under cards and move by their title bars, including when collapsed. Snapping moves every member by the same offset and anchors the frame at its upper-left corner. Clicking a collapsed frame selects it for Ungroup. |
+| Groups | Frames are drawn under cards and move by their title bars, including when collapsed. Nodes and comments are members; snapping moves every member by the same offset and anchors the frame at its upper-left corner. The context menu can arrange the group's nodes along their wires. Clicking a collapsed frame selects it for Ungroup. |
+| Comments | Canvas comments are portless editor annotations, not graph nodes. Click their body to edit plain text in place; the text area scrolls when needed. Drag the prominent lower-right grip to resize, and drag the card to move it. Text commits on focus loss or Command/Ctrl+Enter; Escape discards the current edit. The context menu provides rename, copy, duplicate, delete, 30 note icons, five theme-adaptive swatches, recent and custom colors, and group membership. |
+
+Comment text scrolls within the card while editing. Duplicating a comment preserves
+its appearance and text in a single undo step. The canvas culls cards and wireless
+links against the visible workspace clip. Active card drags finish even outside
+that clip, and insertion uses the wire at release.
 
 Click either connector, then click the opposite endpoint to wire without dragging.\nPress Escape, click the starting port again, or click the background to cancel.\n\n## 3. Cards
 
@@ -237,16 +337,54 @@ Click either connector, then click the opposite endpoint to wire without draggin
   glyphs use the same centered renderer and support a host painter. The live
   shortcut is shown when assigned. Dropdowns use the local surface fill, a
   centered chevron and the theme's selection outline on focus or when open.
+  `ControlIcon` resolves per-context glyphs or painters for shared icon roles.
+  `MediaGlyph` accepts per-context painters for media controls.
 
   The private `orange-ui-controls` crate owns button roles, dropdowns, search
   layout, icon button geometry, disclosure rows, notebook tabs, segmented radios,
   continuous and stepped sliders, marked sliders and circular knobs, checkboxes,
   switches, simple and emphasized radios, text fields and text areas, shared
   dialog and popup frames, and reusable level-meter and chart representations.
+  Standalone toolbar and dock icons use 28-point square targets. Controls that
+  show a value or label size for their content.
+  Each family has one home. `tree` owns disclosure branches, keyboard
+  navigation across visible rows, and `TreeView`, a data-driven tree that
+  filters by label, keywords and ancestors and opens matching branches while
+  searching. `menu` owns item-list menus, menu rows and owned menu content.
+  Comment and group context commands use the shared flat dialog menu rows.
+  Comment menus expose Rename, Icon, Color and Group directly. Rename commits
+  on Apply or Enter. Closing the submenu discards the draft.
+  A canvas card uses the same rounding for its body, header and focus outline.
+  Text on tinted canvas headers adjusts to the actual fill for contrast.
+  `crate::modal` is the only modal builder: it applies the shared scrim and
+  overlay surface. `patterns::dialog` adds a title, body, footer and a typed
+  close reason. Package import and removal use this shared dialog. The editor
+  owns the pending request and selected grants, and the host enforces grants and
+  package lifetime rules. `settings` owns the searchable settings shell: a sidebar with a
+  search field and section navigation, a separately scrolling page, an optional
+  footer, and label-and-control rows that stack when the page narrows.
+  `ControlColors` holds the control roles resolved from the installed
+  `theme::Theme` palette. `fields::TextField` is the one single-line
+  field: `text_field` and `search` are shorthands, and secret mode with an
+  optional reveal replaces separate password fields. Text, decorative icons,
+  and inline actions share one vertical centerline. In a narrow field, icon
+  slots and gaps shrink to keep everything on one row. Multiline text goes through
+  `text_area_with_options`. `components::switch_with` is the one switch;
+  `checkbox` draws simple checkboxes, `check_list` is the one checkbox list
+  that `multi_select` and the searchable `MultiSelect` build on, and
+  `settings::switch_row` places a switch in a settings row. `step_buttons` is
+  the one minus and plus pair, used by `fields::NumberField`;
+  `navigation::stepper` shows wizard steps and `scroll_view::ScrollButtons`
+  scrollbar arrows. `shortcut` captures, parses, formats and records
+  shortcuts for every host. `theme::Tone` is the one semantic tone set; notes
+  and service status map onto it, and `Tone::on` keeps its ink legible.
+  Table columns use `table_filter::ColumnKind`; `frequency::FilterKind` names
+  EQ filters. `dialog_frame` is the one overlay surface for windows, modals
+  and dialogs.
   Notebooks support horizontal and vertical orientations with compact or
   comfortable padding. Editor dock tabs fill the available width and move to an
   overflow menu when the labels no longer fit. The tab row and search field use
-  the visible panel width during resizing. Buttons expose solid, outline, ghost and subtle visual
+  the visible panel width during resizing. Buttons expose solid, tonal, outline, ghost and link visual
   styles plus persistent toggle state, hover, pressed, focused and disabled states.
   The editor owns card layout, port geometry, wiring, document settings and commit rules.
   Both search and placement previews use the same card layout as the live canvas.
@@ -263,9 +401,26 @@ Click either connector, then click the opposite endpoint to wire without draggin
   The semantic
   palette exposes text, muted text, panel, dialog and inset layers, plus colors
   and foregrounds for primary, secondary and destructive actions. Apps can
-  override those tokens per egui context. Tertiary actions and quiet menu
-  buttons gain emphasis on hover. Hover and press transitions follow egui's
-  animation time, including immediate state changes when it is zero.
+  override those tokens per egui context. The desktop appearance adapter
+  derives native egui visuals and shared controls from the same palettes.
+  The Islands palette resolves the
+  base, raised, control and overlay roles through `SurfaceLayer`. `RadiusTokens`
+  supplies small, medium, large and pill geometry. `Theme::nested_surface`
+  resolves four levels for islands nested within cards and overlays.
+  `BorderPolicy::TonalIslands` uses rounded surfaces for section boundaries.
+  High Contrast Light, High Contrast Dark and Midnight Contrast add 1.75-point
+  container and control strokes. A container outline override can change a
+  section's framing independently of input strokes or focus rings. The control
+  outline toggle affects ordinary controls. Explicit Outline buttons and the
+  High Contrast input strokes remain visible.
+
+  `AnimationConfig` exposes a context preset and independent micro-interaction,
+  selection and overlay durations. Switches, segmented controls, tab indicators
+  and shared button hover and press feedback use the configured curve.
+  Hosts can install a custom curve for shared transitions and disable motion
+  across the context. A host animation time of zero and the instant preset also
+  disable motion. Native disclosures use their egui layout easing with the
+  configured selection duration.
   Apps supply their own icons and labels. Connection form actions wrap as the
   panel narrows. Notebook tabs never change height: when a narrow dock cannot
   show every tab, overflow tabs move into a fixed-height dropdown while the
@@ -294,48 +449,287 @@ Click either connector, then click the opposite endpoint to wire without draggin
   borders and two-point focus rings. Notes and validation states pair color with
   a symbol or text. Hosts supply localized accessibility labels, and custom
   actionable shapes expose egui widget roles and state. The component defaults
-  are Compact at 24 points and Comfy at 40 points, with spacing multiples
+  are Compact at 24 points and Comfy at 36 points, with spacing multiples
   `[1, 2, 4, 6, 8]` of two and three points respectively. Editor desktop
-  defaults use Compact. The shared modal opts into Comfy.
+  defaults use Compact. The command palette opts its modal content into Comfy.
 
-  Run `cargo run -p orange-ui-controls --locked --example gallery` to see all
-  component examples on one scrollable canvas. Appearance tiles follow the
-  Settings layout, including the split System preview, and apply the palette
-  to the whole gallery. Compact and Comfy apply the density across the page.
-  Button roles, continuous and stepped sliders, disabled controls and
-  validation examples appear inline. Gallery rows measure their tallest card
-  from child content. Menu lists use full-width borderless rows, a dedicated
-  icon column and muted shortcut hints. Structured dialogs use a fullscreen
-  dim backdrop, separate header, scrollable body and footer, and Escape close.
-  The WAV preview decodes on a worker and optionally plays a bounded mono
-  preview on the default playback device after explicit activation.
-  Section links live in the header so the canvas uses the full window width.
-  File fixtures browse or accept file drops and list selected names. Clock
-  wheels support focused arrow keys, scrolling and vertical pointer drags. They wrap hours at 24 and minutes and seconds at 60, independently.
-  Search has a pill-shaped inset field and leading icon. Plain inputs use a
-  rectangular inset, dropdowns add a chevron, and text areas offer resize grips.
-  Input borders and active toggle text meet the gallery contrast checks.
+  Run `cargo run -p orange-ui-controls --locked --example gallery` to explore
+  the controls. The gallery uses the same settings shell as the editor's
+  settings window. Its sidebar tree groups pages by section: Foundations,
+  Actions, Inputs and pickers, Selection, Navigation, Overlays and feedback,
+  Data, Media and People. One registry lists every page, and each catalog entry
+  and demo belongs to exactly one page, so similar controls are shown together.
+  All pages scroll in one view; offscreen pages keep their measured height
+  without drawing. The tree works like a menu: selecting a page scrolls to it,
+  and the tree follows the page at the top of the view. The sidebar search
+  (Ctrl+K) filters the tree and the view by title, keywords and section. Up and
+  Down preview a match, Enter jumps to it in the full view and Escape clears.
+  Below the compact width, a page selector replaces the tree. The appearance
+  menu provides A-Z page sorting, density, outlines and theme selection. The
+  toolbars page exercises toolbar overflow and icon drag handles. The trees page
+  shows a `TreeView` command catalogue with grouped, alphabetical and searchable
+  views and a settings example that uses the same row renderer as the editor.
+  `TreeAppearance::scope` customizes indentation, guide ink, branch fill and
+  disclosure painting. The grouped views expose
+  separate arrow and guide toggles. A query opens matching groups temporarily.
+  Arrow keys move between matches and Enter selects a command. Leaving search
+  returns to the previous disclosure state. The
+  System tile previews Light and Dark together. `ResponsiveGrid` reflows these
+  previews with the available width. Grid cells keep their column width and
+  contribute their measured height to the row. Nested grids keep their own
+  row direction, and `show_with_gap` configures horizontal and vertical gaps
+  independently. Table cells reserve both
+  dimensions so oversized content cannot shift a neighboring column.
+  For custom layouts, `layout::slot` reserves both dimensions, and
+  `layout::bounded_width` reserves a width and measures the child's height.
+  Use the latter inside a wrapping flex row for a child with a known width.
+  Centered groups, settings controls, and custom tree content clip horizontal
+  overflow at their assigned width. Tree indentation applies inside that
+  boundary and custom previews can still grow vertically.
+  `ScrollView` supports fixed gutters and floating overlays. Either can be
+  permanent, reveal on hover, or reveal during scrolling and near the rail.
+  Gutter space stays reserved as the bars fade and widen. The transitions
+  follow shared motion settings, and high contrast keeps handles visible.
+  Adjacent and nested views track reveal and middle-click autoscroll independently.
+  Nodes and Packages reserve a gutter, reveal the thumb on hover or scroll, and
+  keep their search fields above the scrolling content.
+  A middle click anchors browser-style autoscroll. The pointer's distance
+  from the anchor controls speed and direction on enabled axes. Another
+  click, wheel input or Escape stops it. Holding the middle button while
+  moving gives temporary autoscroll that stops on release. Hosts can turn
+  this off through `ScrollViewOptions::middle_autoscroll`.
+  `Scrollbar` also exposes a normalized offset, vector rail ticks, grip patterns
+  and optional steppers. Short rails reserve space for thumb travel and fit
+  within the available slot. A focused rail supports Home and End.
+  Hosts can override the thumb radius independently with
+  `UiTokens::set_scrollbar_thumb_radius`.
+
+  The `orange_ui_controls::avatar` module renders host-supplied textures,
+  initials, and guest placeholders with circle or rounded-square shapes.
+  Optional presence has a visual badge and a host-supplied status label.
+  `Persona` pairs the avatar with identity text and supports selectable
+  profile rows. A profile menu exposes an independently named trigger, and
+  an avatar group uses the available width to move hidden people into a
+  count-labelled popup. The gallery lets people switch between two sample
+  profiles and choose or remove a local photo. The gallery keeps its photos
+  in memory for the session. The shared controls take prepared textures and
+  labels from the host.
+
+  `PhotoCrop` shows the source and a crop frame with square, fixed-ratio and
+  free aspect modes. Drag inside the frame or use the arrow keys to pan.
+  Eight edge and corner handles resize the frame around the opposite side.
+  Fixed crops preserve their aspect ratio. Scrolling zooms around the pointer,
+  and the slider zooms around the center. Quarter-turn and reset controls
+  apply to the draft. A square crop can show a circular avatar preview. Hosts
+  can validate source file bytes and pixel dimensions with `PhotoLimits` and
+  own decoding and encoding. The output cap applies to the longer edge.
+
+  Media controls present host-owned streams and return events; decoding,
+  capture and audio stay in the host. `video::VideoPlayer` letterboxes the
+  frame in a 16:9 viewport. Its overlay bar has play, a scrubber with a time
+  tooltip, volume and mute, a speed menu and an expanded view. While playing,
+  the bar fades after three seconds without pointer movement; it stays while
+  paused or while one of its controls has focus. The viewport and its bar
+  share playback shortcuts. A speed menu owns its keyboard input while open.
+  The focused player answers
+  Space or K, J and L (10 s), Left and Right (5 s), Home, End, Up, Down, M and
+  F. `voice::VoiceRecorder` records while the microphone is held. The mic follows
+  the pointer without moving the composer or adjacent controls. Slide left to
+  preview cancellation, or slide up to preview the lock. Releasing at a target
+  commits it, and moving back clears the preview. Losing window focus during
+  a hold discards the take. Enter or an
+  optional hands-free button starts a locked recording. Escape cancels, a
+  short hold is discarded with a hint, and an optional limit stops for review.
+  During capture the composer shows elapsed time and scrolls live levels at a
+  fixed pitch per 50 ms of captured audio. The Gallery measures each such
+  interval, even if several arrive between repaints. The waveform holds its
+  position while capture is paused. The composer also has
+  pause, resume, stop and discard actions. Send is available after the take
+  enters review, when the host can also surface an interrupted capture with
+  usable audio. `voice::VoiceMessage` plays a take back in a bubble with a
+  seekable waveform, time left, a 1×, 1.5× and 2× speed chip and an unheard dot.
+  The voice and video seek controls expose current and total time, use
+  Left and Right for five-second steps, and Home and End for the endpoints.
+  `media::CameraCapture` wraps `CameraPreview` with a
+  source picker, mirror, an off, 3 s or 10 s timer, a shutter flash and a
+  retake or use review. All of these take host-localized labels.
+
+  Owned overlays keep a viewport-local chain so a format dropdown, condition
+  selector or submenu can handle pointer input without dismissing its parent.
+  Menu lists measure labels, shortcuts and icon columns. Narrow menus prioritize
+  the command label, and tall menus scroll the keyboard selection into view.
+  Scrolling inside an anchored context menu keeps it open. Scrolling outside
+  its popup chain dismisses it on the input frame.
+  Custom menu content can
+  specify its width. Actions use `CloseSelf`, `CloseAll` or `KeepOpen`.
+  Escape dismisses the deepest open overlay. Dropdowns accept an explicit
+  button style and support repeated-letter cycling and ranked search. Opening a
+  searchable dropdown focuses the filter. Up and Down move the highlighted
+  result, Enter commits it, and Escape closes the popup without committing it.
+  Search and multi-select popup fields use the shared density-aware input. Service status
+  summaries can render direct per-row commands.
+  Structured modal options include three sizes, Escape and backdrop policies,
+  optional header dismissal and a typed close reason. The gallery exercises
+  these policies with confirmation, form, settings and preview dialogs.
+  Data-table headers and cells share column widths and alignment. The Gallery
+  column popup separates ascending and descending sort, typed conditions, and
+  searchable value checkboxes. The values island spans the popup and reserves a
+  thin scrollbar on the right. Select all results changes only the matching values. Filter
+  changes stay in the draft until Apply, and identical values share stable keys.
+  The Gallery caches the track order by sort state and
+  uses stable track identities for focus and activation. Numeric duration input
+  accepts seconds, M:SS and H:MM:SS.
+  `NumericField<T>` holds a text draft through incomplete edits. It applies a
+  valid integer or decimal on Enter or focus loss and discards the draft on
+  Escape. Hosts can require a value, set bounds or allowed values, and supply
+  a verifier and localized errors.
+  `TextField::show_with_validation` checks the current value after editing.
+  `validate_text` evaluates host-defined rules by severity and uses their order
+  to break ties. Reveal and conceal icons have independent host overrides.
+  Calendar range selection stores ordered endpoints and draws one band per week
+  within valid days. The gallery Start and End controls edit either boundary
+  independently. Crossing the opposite boundary leaves the draft intact and
+  shows feedback. Go to today changes the visible months. `CalendarMonthPair` keeps two month pages ordered and
+  supports adjacent linked pages or independent navigation. Hosts supply
+  date labels and the current date. Inline calendar headers share the width of
+  the month grid, and the year chooser scrolls to the selected year. The Gallery
+  agenda exposes event timing and details on hover. The gallery includes whole-month
+  presets and an alarm that runs while the gallery is open. Clock faces
+  stay centered and scale to the available width. Clock wheels center each
+  caption under its column and support keyboard arrows, scrolling and vertical dragging. Scrolling over a
+  wheel changes its value without scrolling the surrounding form. Keyboard activation
+  of the clock picker focuses the hour wheel. Confirming publishes the draft
+  and returns focus to the launcher. Escape returns focus and discards the
+  draft. Date and time popups provide scrolling when the viewport is short.
+  Calendar arrow navigation preserves the weekday when moving by a week.
+  Repeating intervals carry their own unit.
+  Large collections use one pagination strip with previous and next controls
+  and a page counter that opens the validated jump field. First and last
+  actions move into the jump menu when horizontal space is limited.
+  The Gallery left-aligns tracks under pagination and keeps
+  the first visible item in view when the page size changes. Workflow steps have
+  their own section.
+
+  A range slider keeps both bounds independently focusable even when they meet.
+  A pointer drag starting at coincident bounds chooses the bound in the drag
+  direction and keeps that bound for the gesture.
+
+  Color pickers can render inline, from a swatch, or as a compact editable
+  input. The square and standalone triangle select saturation and value with
+  a separate hue slider. The HSV wheel selects hue on the ring and saturation
+  and value in a fixed triangle. The ring and triangle use anti-aliased edges.
+  Other options include alpha, text formats,
+  recent and favorite swatches, and live or staged application. Hosts can
+  serialize `PaletteHistory` between runs. The gallery saves swatch history in
+  its per-user application state. The eyedropper samples a desktop pixel using
+  the Windows desktop API, macOS AppKit, or a Linux desktop portal that supports
+  color picking. The picker offers a separately labelled viewport action if
+  system sampling is unavailable. Each pick belongs to the viewport and control
+  that started it. Removing that control drops the pending result and the
+  viewport texture. The Windows hook checks for owner loss before pumping
+  more mouse input. Native waits stop refreshing the control after 30 seconds.
+  Viewport captures expire after five seconds without a reply and accept up to
+  16,777,216 pixels within the renderer's texture size limit. The gallery validates
+  file and pixel limits and decodes PNG or JPEG profile photos on a worker.
+  It applies image orientation before displaying the crop and publishes the
+  cropped texture on confirmation. File pickers accept host browse, path
+  classification and reveal hooks. Drop-zone dimensions are configurable. The
+  drop zone centers a selection-specific icon, wrapping prompt and browse
+  actions. Its drag highlight and icon use shared motion settings. The gallery
+  exposes one presentation at a time. A single selection replaces the current
+  path. Multiple selections append distinct paths and expose bulk clearing.
+  The selection tree shows a file or folder icon and keeps the remove actions
+  in a fixed right-hand column for selected roots. Remove only affects the
+  selection. A host can supply a nonblocking folder preview for expanded rows.
+  Descendants are read-only and
+  the host owns any enumeration for upload, including the destination layout,
+  empty folders and link policy. The gallery reads one expanded directory at a
+  time on a worker and previews up to 256 entries per directory. Its single and
+  multiple file modes demonstrate a WAV filter for drops and native browse.
+  Mixed mode offers separate file and folder browse actions. On Windows, the
+  gallery supplies the native cursor position during file drags so drops can
+  be routed to the visible drop zone.
+
+  The WAV preview decodes on a worker and draws bounded signed min/max peaks
+  from PCM. WAV and recorded-take previews share the host-driven transport with
+  Play/Pause, Stop, elapsed and total time, and a time ruler and playhead. The
+  timeline supports click or drag to seek, focused Left/Right to nudge, and
+  Home/End to jump to the clip boundaries. The gallery also exposes playback
+  speed, volume, mute and a sample detail window. Its built-in example is
+  generated percussion PCM. The gallery audio
+  recorder captures up to 30 seconds of mono audio from the selected microphone
+  or the system default. The Gallery refreshes the camera and input-device lists
+  in the background while their controls are visible and identifies the default
+  playback output. Discovery does not initiate capture.
+  Its elapsed display follows captured frames.
+  If active input stops delivering frames for three seconds, the Gallery
+  stops capture and keeps usable audio for review. It offers a retry when
+  capture failed before audio arrived. The Gallery header shows hands-free
+  microphone and camera capture status and offers a stop action across pages.
+  The Gallery plays generated calibration frames and uses the native
+  `orange-media` backend to preview up to 30 seconds of a local video with
+  audio. The inline controls include seeking, volume, mute and an expanded
+  view. Playback and seeking map audio to elapsed seconds and the picture
+  continues when the audio ends early. Transport icons ease during playback.
+  The Gallery requests video frames by source timestamp at the original display
+  dimensions. Its worker keeps adjacent decoded samples and the latest output
+  frame. GIF previews use the bounded sampled path.
+  The native video and camera backend uses Windows Media Foundation. The
+  camera picker also offers Off and a generated test feed, with a retry
+  action when device capture fails or is interrupted. Device transitions run
+  off the UI thread and release the previous source before opening another.
+  Live camera startup times out if it receives no frames. The Windows camera
+  preview defaults to the highest native resolution in the Gallery and displays
+  the delivered dimensions. Turning off full resolution uses a 1280 × 720
+  budget and prefers a nominal 30 fps mode within that limit.
+  If fitting modes cannot deliver smooth capture, an oversized mode can be
+  selected and scaled down. A pending shutter cancels when the preview loses
+  its frame. Camera review actions wrap on narrow cards, and a short video
+  viewport can retain the scrubber when the full control bar cannot fit.
+  Product hosts can supply decoded video textures and attach
+  a platform adapter to `CameraFrameSource`, which provides nonblocking frames
+  to the shared camera preview. The shared preview supports mirroring and
+  snapshot extraction.
+
   The gallery's audio preview uses four adjustable biquad bands, a logarithmic
   20 Hz–20 kHz plot, a 2048-sample Hann FFT of a 48 kHz synthetic trumpet and a
-  post-EQ waveform. Its stereo dBFS meters use separate peak, RMS and held
-  values, 6 dB ticks, and per-channel clipping latches. The demonstration runs
+  post-EQ waveform. The plot labels response gain in dB and spectrum level in
+  dBFS. Its stereo meters use separate peak, RMS and held
+  values, 6 dB ticks, and per-channel clipping latches. Narrow meters retain
+  both channels and clip resets with fewer scale labels. The RMS display
+  supports solid bands, segmented bands, and gradients using configurable dBFS
+  color stops. Its threshold handle supports dragging and arrow keys. Quiet
+  recorded voice previews receive a bounded gain increase with headroom for
+  peaks. The audio player
+  places the volume slider on its own line when the action row runs out of
+  room. The demonstration runs
   on the UI side and uses a pausable signal. Visible signal displays target 60 Hz and the spectrum targets 30 Hz. Pausing or scrolling all live displays out of view suspends signal processing. EQ response samples are cached by band settings, sample rate and plot resolution.
+  `ChartStyle` supplies host colors for series, backgrounds and borders.
   Continuous and stepped sliders share a thin rail and a thumb. `SliderStyle` sets
   how they look, for the whole application (`install`) or a group of sliders (`scope`):
-  notches are pills on the rail (the house style), ticks under it, or dots, and the
-  thumb is a capsule (the house style), a circle or an upright bar. Notches light once
+  notches can be pills, ticks, dots, squares, diamonds or triangles, and the thumb
+  can be a capsule, circle, bar, diamond or tick. By default, ticks sit below the
+  rail and other marks sit on it. `NotchPlacement::scope` places marks above, on
+  or below the rail. Notches light once
   the value has passed them. Pill stops closer than a pill's width become ticks, so a
   dense range reads as a ruler; ticks are taller where a label sits. A logarithmic
   slider marks 1, 2 and 5 of each decade, the powers of ten as major stops. Labels sit
-  below the rail and its notches. A stepped slider changes by one step with the arrow
-  keys.
-  Rotary knobs offer arc, center-detent bipolar and marked stepped styles, plus a repeating encoder whose upper bound wraps to its lower bound. A dial (`orange_ui_controls::dial`) is the self-contained form: a ring of fine ticks lit up to the value, the value and unit inside, and its name in the ring's open bottom quarter, so it needs no label row.
+  below the rail and any marks beneath it. A stepped slider changes by one step
+  with the arrow keys. Home and End move the focused slider to the first or last
+  selectable value, including the highest aligned stop in a stepped range.
+  `SliderScale` adds checked linear, logarithmic, exponential and power mappings.
+  `RotaryDrag::scope` sets the distance of a full drag sweep for knobs and dials.
+  Rotary knobs offer arc, center-detent bipolar, marked stepped and dot-indicator
+  styles, plus a repeating encoder whose upper bound wraps to its lower bound.
+  A dial (`orange_ui_controls::dial`) is the self-contained form: a ring of fine
+  ticks lit up to the value, the value and unit inside, and its name in the ring's
+  open bottom quarter, so it needs no label row.
   Drag up or right to increase the value; a full sweep takes 200 points, Shift is ten
   times finer and Ctrl (Command on macOS) a hundred times. Focus the knob to nudge it one
   step with the wheel or arrow keys, ten with Page Up and Page Down, or double-click the
   centered readout to enter a number.
   Continuous marked sliders show guide notches without snapping. Canvas zoom
-  uses guides at 50%, 75%, 100%, 125%, 150% and 175%, but accepts every value within 20–175%.
+  uses a continuous slider from 20% to 175% in a compact anchored popup.
   A guided slider may hide guides, show only notches, show only labels, or show
   notches and labels. A strict guided slider snaps to its configured step; a free
   guided slider never snaps. Circular controls share the same guide and step
@@ -446,8 +840,11 @@ Palette and canvas search use the same full-width name rows. Purpose and categor
 appear together on hover. Up and Down move the highlight, and Enter adds the
 highlighted result. Dragging a result shows a placement preview under the pointer.
 The palette uses the shared search field with a clear action and compact category
-rows with disclosure chevrons. Node search settings use a segmented control with
-Names only on the left and Node cards on the right.
+rows with disclosure chevrons. In Settings, expand General and open Node search
+to switch between Names only and Node cards. The sample uses the same rows and
+cards as the palette. Comment aliases are in the editor catalogues for English,
+Spanish and Japanese. Both the Nodes panel and canvas search use the same
+normalization and typo matching for those aliases.
 
 * The Nodes tab groups related nodes by task, including Control flow, Triggers &
   signals, Variables, Text, JSON, Collections, Files and Network. The Conversions
@@ -506,15 +903,16 @@ Names only on the left and Node cards on the right.
   Group, Ungroup, Arrange, Unlink and Fit to view use the same icon buttons as
   Undo and Redo and sit next to them in the same row. Selection actions are enabled
   when the selection supports them. Snap to grid shows its active state on the toolbar.
-* The workspace starts with both side docks visible. The bottom bar puts the node dock toggle
-  and zoom at the left, the inspector dock toggle at the right, and Problems, Log and
-  running status in the center. Properties and Packages share the inspector's top tabs.
-  Problems and Log share the same resizable panel. The controls wrap in narrow windows.
+* The workspace starts with both side docks visible. The bottom toolbar starts
+  with zoom and workspace status at the left. Bottom widgets follow the saved toolbar
+  groups and order, and can be hidden individually. Command placement and overflow
+  follow the toolbar layout. Properties and Packages share the inspector's top tabs.
+  Problems and Log share the same resizable panel.
   Ctrl/Cmd+1 and Ctrl/Cmd+2 toggle the left and right docks. The right dock
   reopens to its last tab. Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G
   ungroups the selected frame. Alt+G switches snapping.
-* The desktop title follows the current file name. Running, Stopped or No graph
-  and the unsaved indicator remain in the status bar.
+* The desktop title follows the current file name. Unsaved changes appear in the
+  bottom toolbar when its unsaved indicator is enabled.
 * Settings uses a centered, resizable dialog with a search field above the text
   navigation in the left sidebar, an independently scrolling content pane, and a
   Done button spanning the left sidebar. On compact windows with a top navigation
@@ -605,6 +1003,59 @@ Use `orange-ui-controls` for reusable layout and presentation. The editor's
 public `orange_editor_ui::controls` module supplies its localized labels and
 icon defaults. Applications embedding the editor can reuse the controls with
 their own egui theme.
+
+For text fields and notebook tabs, the parent assigns the available layout
+width. Scrolling and partial clipping constrain painting and hit testing while
+the assigned geometry stays fixed. In an unbounded layout these controls use
+the host's text-edit width as their natural width. Field validation and character
+counters wrap inside the same column and increase its measured height. The fixed
+dock panes give each tool its own layout bounds and clip. Settings controls can
+use `settings::row_with_id` with a unique host-owned ID to retain keyboard focus
+and edit state when a row moves or switches between inline and stacked layouts.
+Reapplying the same appearance overrides leaves the viewport idle. The
+indeterminate progress indicator remains visible with motion disabled.
+
+The searchable multi-select uses stable choice values so reordering or
+localizing options preserves the selection. Its popup and inline checklist
+share checkbox rendering. The host supplies the trigger, filter and remove
+labels. Applied filter chips and selected values use the same remove action.
+With the icons feature, `icons::ControlIcon` supplies shared search, clear,
+delete and folder icons. Hosts install the bundled assets with
+`icons::install` and can override individual roles per egui context.
+
+The command toolbar, tab strips, and browsing trees each contribute one Tab
+stop. Arrow keys move within the group. Tab or Shift+Tab leaves it. Delete
+closes a focused closable tab. When Save and Save As are adjacent in the
+toolbar, the primary button saves and the chevron opens Save As. Down from
+the chevron opens the menu and focuses its first action. Opening toolbar
+overflow from the keyboard focuses its first enabled command. Escape or
+choosing a command returns focus to the overflow button. Resizing the bar moves
+focus through overflow and back to the displaced command when it fits again.
+Each dock rail uses Up/Down in visual order and offers its context menu on
+Shift+F10. Narrow rails keep their icons centered, and the side and bottom
+panes shrink with the viewport to keep room for the central workspace.
+The command palette shows unavailable matches with their reasons,
+uses the current shortcut from the workspace or a focused bar, and returns
+focus to its launcher when it closes. Results without inline explanations
+use fixed-height virtualization. Inline explanations wrap at their natural
+height. Escape from Quick Add restores workspace
+focus. The spectrum band
+range picker uses two independently focusable handles. Dragging previews
+the bounds and releasing commits the range together.
+
+The controls crate provides the four-edge toolbar API, command group positions,
+spacing marks, dock panel geometry, toolbar settings rows,
+selectable diagnostic lists, and drag-to-adjust field interaction. The
+editor owns graph data, command preferences, parsing, and localization.
+Tree hosts own checked state and asynchronous child loading. A tree reports
+check, child-load, drag, and context-menu events to the host. Use fixed-height
+virtualized rows when large expanded trees would otherwise allocate too
+many widgets for the viewport. `TreeView::show_virtualized_cached` keeps its
+expanded row index between frames. Increment the supplied revision for changes
+to the hierarchy, order, keys, lazy state or default expansion. User
+expand and collapse actions invalidate the index internally. Selection, text,
+icons and checked state are read from the host's live rows.
+
 Choose `Surface::Panel` in a dock or toolbar, `Surface::Dialog` in a window or
 modal, and `Surface::Card` for fields drawn on the canvas. Fills and borders are
 derived from that surface and the active theme. Canvas controls retain the card's
@@ -618,6 +1069,34 @@ standard controls for forms. Its content uses the dialog layer. Its sidebar and
 padded sidebar action area use the panel layer. Light and Dark provide the same
 semantic roles.
 
+Set `ControlSize` once in the enclosing UI scope when a form or toolbar needs a
+specific size. Single-line text and numeric fields use the same interaction
+height as neighboring buttons and dropdown triggers. `action_row` inherits
+the scope's height and moves the trailing field below the actions when it
+cannot keep its minimum width. Let the form or toolbar decide field width.
+Field borders and focus indicators draw inside the field so the text and
+neighboring controls stay in place. Validation messages can extend the row
+vertically beneath the field.
+
+Tonal Islands controls respond to the pointer with an immediate fill change
+and deepen it on press. Controls shade their own surface, mark, or thumb and
+keep the hit area fixed. High Contrast can add a pointer outline. Keyboard
+focus and text validation keep their own indicators. Secondary buttons keep
+a neutral resting fill and tertiary buttons pick up the surrounding surface.
+Link buttons use a thicker underline on press. Numeric edit errors use the
+same field outline and inline message as text validation on the frame that
+rejects the commit. Calendar days shade their current surface, including
+weekend or range fills. Text areas distinguish the hovered and held scrollbar
+thumb, and their resize grips keep the resize cursor during a drag.
+Solid accent buttons use a stronger fill change while keeping readable ink.
+Segmented controls keep one moving selection pill. Hover over another option
+emphasizes its label without painting a second pill. Slider and scrollbar
+thumbs can grow within their existing track space while hovered or held.
+Value slider and standalone scrollbar thumbs use an accent fill and a
+one-point outline during pointer interaction. Labelled tree rows use a
+strong accent fill and contrast-matched text for the current selection.
+Enclosed tabs use a raised active tab joined to the strip at its bottom edge.
+
 The shared `orange_ui_controls::color_picker` popup uses a saturation and
 brightness square, vertical hue and alpha bars, and editable 8-bit RGB or
 RGBA channels. The alpha bar and swatches composite the selected color over
@@ -626,7 +1105,10 @@ and the action buttons share a baseline. A selectable text field accepts Hex
 and CSS RGB or RGBA.
 The format switch chooses which representation to copy. The caller supplies
 translated text and owns the color.
-Only Apply returns a value. The eight most recently applied colors are shared
+Picker edits stay in the draft until Apply. The current sample and saved
+swatches can be dragged into the picker or onto another color field. A drop on
+the picker updates its draft. A drop on a field applies the color directly.
+Opaque-only fields discard the dropped alpha channel. The eight most recently applied colors are shared
 across pickers in the current editor session. Color inputs use the same
 control on the canvas and in Properties.
 
@@ -643,13 +1125,15 @@ default fonts across platforms.
 | Search | Use `controls::search` for dock lists. Inset the field from the dock edge. Center the icon, text, and clear action vertically within the input. Keep hint copy short enough for a sidebar. Clearing the text returns focus to the field. |
 | Primary button | Use `Action::Primary` for the main confirmation in a dialog. The selection color supplies its fill and border. |
 | Secondary button | Use `Action::Secondary` for ordinary commands with a neutral fill. |
-| Outlined button | Use `Action::Outline` for Cancel, Close, and secondary dialog actions. Its resting fill matches the surrounding surface. |
+| Outlined button | Use `Action::Outline` for Cancel, Close, and secondary dialog actions. Its resting fill matches the surrounding surface. Hover and press tint the face while keeping the outline width. |
 | Destructive button | Use `Action::Destructive` for commands that remove saved data. Pair a restrained error tint with an explicit label. Clear log is a neutral command with a centered trash icon and is disabled for an empty log. |
 | Toggle | Use `Action::Toggle` for pressed commands and filters, and the labeled toggle for a Boolean setting. Keep inactive toggles flat. Toggle and segmented controls share the selection fill and focus color. |
-| Menu row | Use `menu_item` for context commands. Center icons and text on the same row, align labels to the leading edge, and place shortcut labels at the trailing edge. |
+| Menu row | Use `menu::row` or `menu::row_with_icon` for context commands. Center icons and text on the same row, align labels to the leading edge, and place shortcut labels at the trailing edge. |
 | Toolbar | Use `action_row` when actions precede a search field. Search fills the remaining width or wraps below when the dock is narrow. |
-| Form | Use `form_grid` for labels and fields, with shared column and row spacing. Single-line fields center text vertically. |
-| Window and popup | Use `dialog_window`, `modal`, or `anchored_popup` for shared surface, radius, border and inset. Keep command routing and close rules with the caller. |
+| Form | Use `form_row` for responsive labels and fields. It keeps label columns aligned in wide forms and stacks labels above their fields in narrow forms. Use `form_grid` for fixed-width grids. Single-line fields center text vertically. |
+| Calendar | Use `calendar_month_styled` for bounded inline month grids and `CalendarDate::show_picker_styled` for popup dates. Hosts can set weekend colors, per-date ink and fill, localized status markers, and unavailable dates. Give adjacent months separate identities and pass the same `CalendarRange` to both. |
+| Table | Use `table_cell_styled` for reserved column widths, alignment and optional tonal fills. Apply stripe colors at the row level. Validate a `ColumnFilterDraft` against the column's kind before replacing the active filter. Key distinct values independently of row order and scope bulk inclusion changes to the visible values. |
+| Window and popup | Use `dialog_window`, `modal`, or `anchored_popup` for shared surface, radius, border and inset. Nest owned popups inside their parent content. Escape dismisses the deepest popup first. A backdrop click dismisses the menu chain before its modal, and releasing a resize drag outside keeps the chain open. Keep explicit command and close actions with the caller. |
 | Keyboard navigation | Use `consume_plain_keys` after deciding which control owns focus. Bindings and conflict rules belong to the editor. |
 | Notice | Use `notice` for an inline warning or error, with text that conveys the state. |
 | List row | Use the shared raised row surface for clickable search results. The palette owns node names, card previews, and the drag payload. |
@@ -700,18 +1184,24 @@ the shared-control and editor tests before adopting the change more broadly.
   messages and Log message use this treatment. Clicking the canvas area enters
   editing without resizing the card. Enter adds a line, Ctrl/Cmd+Enter or clicking
   away commits, and Escape discards the canvas edit.
-* **Packages** lists installed and built-in providers with search. Import package
+* **Settings → Extensions → Packages** lists installed and built-in providers with search. Import package
   opens the desktop archive picker, then shows the requested capabilities for
   individual approval. Installing makes the package available to the node tree in
   the same session and keeps active flows pinned to their providers (04).
   Installed versions have a Remove package command with confirmation. Built-in
-  providers stay in the list. Removing a version preserves running flows and the
-  saved provider bindings of graphs that use it. The host refuses removal while
-  another installed package depends on that version.
+  providers stay in the list. Removing a version preserves saved provider bindings.
+  Removal is blocked while a running or paused graph uses that version, or another
+  installed package depends on it. Installed and native service packages have an
+  On/Off switch (`Host::set_enabled`, 04). A running or paused graph blocks turning
+  off any package whose nodes it uses. Once off, its nodes leave the node tree and
+  graphs that use them cannot run. The base and clock nodes are core and have no switch.
+  The editor also protects the current open graph while it is stopped. Remove its
+  package nodes or close the graph to make those actions available.
 * **Access per package.** An installed package that asks for grants shows them as
   boxes in its row; unticking one revokes it for graphs started afterwards
   (`Host::set_access`, 04). Nothing is ticked for the person at import.
-* **Share with packages** saves the open graph with the stored archives of the
+* The **Graph bundles** menu under **Settings → Extensions** groups opening and sharing. **Share graph with packages**
+  saves the open graph with the stored archives of the
   packages it is locked to as one `.orangebundle` file (`Host::export`); packages
   without a stored archive are named in the Log. **Open shared graph** lists what the
   file carries, marks what is installed, asks for each missing package's grants and
@@ -721,7 +1211,8 @@ the shared-control and editor tests before adopting the change more broadly.
   come from the saved signature, its title tooltip and Properties name the package and
   version, and Properties offers Install package. The node runs once the package is
   installed.
-* **Full-access plugins** (desktop only) lists native plugin libraries waiting for a
+* **Settings → Extensions** includes package management and opens the full-access plugin manager (desktop only).
+  It lists native plugin libraries waiting for a
   decision and the ones allowed, with the risk in plain words, and opens at start
   when a new or changed library waits.
 
@@ -915,11 +1406,13 @@ The gallery reserves the measured space of offscreen catalogue cards without
 laying out their previews on steady frames. Width and density changes remeasure
 the cards. Horizontal slider thumbs use the same pill silhouette as the notches,
 with a larger size to distinguish the active handle.
-The gallery offers a left section menu on wide windows and a compact navigation
-menu plus bottom shortcuts on narrow windows. Section navigation moves the
-single canvas. An ellipsis opens item actions. Search scopes remain optional.
+The gallery offers a section bar on wide windows and a section menu on narrow
+windows. A focused section stays selected when appearance changes. Searching
+shows matching examples across sections.
 Calendar popups use the same elevated frame, radius and selected foreground as
 cards and menus. Semantic note accents follow the frame contour in both densities.
+  The gallery date range enables Apply once both endpoints are set. Cancel restores
+  the applied dates and Clear dates removes the selection.
 
 Session tables retain authored order. In sortable tables the active column and
 direction are visible, and sorting changes a row-index array only on activation.
@@ -927,7 +1420,9 @@ Browsed folders load on expansion off the UI thread. Cache directory listings
 and failures until refresh or folder replacement. File-name filtering operates
 on expanded folders without recursively scanning the filesystem.
 Resize affordances occupy the edge that moves: bottom for height, right for
-width and the lower-right corner for both axes. Long text scrolls within the
+width and the lower-right corner for both axes. Single-axis grips use one rounded
+bar. Dual-axis grips use a filled triangular mark whose outer corner follows the
+container radius. Long text scrolls within the
 chosen height. A toast may carry supporting text and stay until dismissed.
 The shared lifetime policy accepts 2–120 seconds for timed notices. Persistent
 gallery errors have a dismissal action and schedule no timer repaints.

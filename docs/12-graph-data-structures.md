@@ -76,7 +76,7 @@ cancellation signal and a payload/metadata lifetime lease. Only Workspace consum
 it into a private SharedReceipt containing an immutable commit or typed failure.
 Neither is cloneable and a receipt cannot become another executable request.
 
-SharedRefused<T> returns the original request/receipt after admission refusal.
+`SharedRefused<T>` returns the original request/receipt after admission refusal.
 Completion stages snapshot and outputs first, queues the existing parked strand,
 then installs the root before any pump work. Newer accepted roots never regress.
 Canceled region retirement uses existing Effect cleanup. A host-held command keeps
@@ -89,7 +89,7 @@ unbounded retired-command history, bus transport or checkpoint format is added.
 
 `Workspace` owns one immutable current `WorkspaceSnapshot` and limits. Its private
 process identity and u64 publication version never wrap. A snapshot Arc holds its
-pinned schema/registry, version, sorted variable-to-Arc<Cell> map, current nominal
+pinned schema/registry, version, sorted variable-to-`Arc<Cell>` map, current nominal
 value bytes and a root metadata lease. Each immutable cell holds optional Value,
 its nominal charge and a lease; the shared schema holds exact type/shape metadata
 and its own lease. None (uninitialized cell) differs from Some(Value::None), and
@@ -386,6 +386,23 @@ pub struct ActivationPolicy {
 }
 ```
 
+`editor.comments` is a map keyed by stable comment ID. Each value stores `at: [x, y]`
+in canvas graph units, `text`, and optional `size: [width, height]` in graph units.
+Missing `size` reads as `[244, 116]` for documents saved before resizable comments.
+Writers persist size; accepted dimensions are finite and bounded to
+`[120, 72]`–`[2000, 1200]`. Optional `title` names the note, `icon` is one of the
+editor's note glyph keys. The `color` field accepts `theme-0` through `theme-9`, `note-accent`,
+`note-info`, `note-success`, `note-warning`, `note-important`, `note-neutral`, and
+custom `#RRGGBB` values. Theme and note keys resolve against the active UI theme.
+New notes and notes without a saved color use `note-info`.
+Comments are editor-only layout: they add no graph node, port,
+or execution behavior.
+
+`editor.groups.<id>` stores a named, colored frame's `nodes` and `comments` member
+IDs plus its `collapsed` state. Older groups without `comments` read as having no
+comment members. A node or comment can belong to at most one group. Collapsing a
+group hides all its members; moving its frame moves nodes and comments together.
+
 `SignatureKey` is a document-local key. The implementation uses `sha256:` over the canonical JSON of the snapshot, so identical signatures share one entry; examples use short keys. Host-owned language intrinsics are identified by the host's intrinsic definitions and use their `format_version` and config to derive signatures, so they do not store snapshots, provider bindings or package locks. A `core/` namespace alone does not make an ordinary definition intrinsic or compile-ready without a provider binding and exact package lock.
 
 Validation resolves definitions and providers from immutable host-supplied registry metadata; it never executes package code. A non-intrinsic node requires its stored signature snapshot, exact provider binding and matching package lock. If the package or exact provider metadata is unavailable, the node remains unresolved and cannot be reported as successfully resolved. Its stored snapshot still supplies ports for edge checks, including orphan-edge reporting, while checks that require unavailable current definition metadata are incomplete.
@@ -424,6 +441,12 @@ Undo restores the original definition, settings, and wires in one edit.
 At registry publication, the same kind/value matrix is enforced on definition metadata before either declared ports or contextual variable ports are processed. `async` and `iterator` require `maybe` or `always`; synchronous kinds may omit the field or use `never`. Typed `RegistryError` variants distinguish missing from incompatible metadata and identify the definition. This publication check does not change passive snapshot deserialization, so legacy saved signatures remain available to validation and repair.
 
 Function declarations remain graph-local. `core/call.config.function` contains a canonical `FunctionId`; variable intrinsics use `config.variable` with a canonical `VariableId`, and update nodes use `config.operation` with a stable operation token. These are typed references, not names or arbitrary strings to search. Function summaries (inferred kind, suspension, transitive run-variable writes, and completeness) are derived validation/compile data, not persisted document fields. A host may provide explicit trusted native-leaf semantics; unresolved external bodies remain incomplete, never assumed effect-free. The call graph is analyzed iteratively with bounded explicit traversal state; recursive calls report `E-RECURSION` without relying on the Rust call stack.
+
+Root-canvas annotations use the optional `editor.comments.<id>` layout entries
+described above. Coordinates are finite graph units and the text is display-only.
+Comment and group changes are undoable layout transactions. Comments travel with
+the graph JSON and bundles, and the graph compiler never reads them. Existing
+graphs need no migration.
 
 ### 3.2 Derived indexes (not persisted)
 
@@ -1526,13 +1549,13 @@ E2b public result subset: PureEvaluation has private fields and no Default/publi
 
 E1/E2d concrete lazy subset: PureStep.inputs and its KernelBinding.inputs now contain the actual demanded port projection for compiler-owned core/select/and/or steps; ordinary bindings retain their full fresh signature ABI. Lazy projections are specialized to a single immutable deciding value (or fault), not reusable dynamic branch instructions. Slot sources still name the actual exported node/port and preserve the original failing producer separately. Dead alternatives have no executable binding or materialized slots; another export can demand them later in the same compile, sharing memoized producers. Public Rust fields/method signatures and graph JSON remain unchanged; generic scalar/JSON type support is unchanged. Admission still bounds the entire potential cone and can reject a limit even when actual selected work would be smaller. There is no executable guest/lazy extension API or serialized-plan ABI change.
 
-E1/E2e concrete option subset: PlanType includes Option(Box<PlanType>) and is Clone rather than Copy. Parsing accepts only nested core/option@1 over supported scalar/JSON leaves, up to MAX_NESTING (64); there is no generic collection/Result acceptance. Slot value checks enforce the section 7 None/unboxed/boxed representation. Literal admission walks only the supported option envelope and scalar payload by reference before decoding, without serializing the JSON payload. Retained-value charging includes each nested Some child and JSON text, even when Arc storage is shared. These remain conservative charges, not process-allocation guarantees; type/source metadata and trusted callback costs retain their separate limits.
+E1/E2e concrete option subset: PlanType includes `Option(Box<PlanType>)` and is Clone rather than Copy. Parsing accepts only nested core/option@1 over supported scalar/JSON leaves, up to MAX_NESTING (64); there is no generic collection/Result acceptance. Slot value checks enforce the section 7 None/unboxed/boxed representation. Literal admission walks only the supported option envelope and scalar payload by reference before decoding, without serializing the JSON payload. Retained-value charging includes each nested Some child and JSON text, even when Arc storage is shared. These remain conservative charges, not process-allocation guarantees; type/source metadata and trusted callback costs retain their separate limits.
 
 EvaluatedExport.ty is now &PlanType, borrowed from the private checked type array; reading an export does not clone a recursive type tree. Coalesce bindings record only demanded fresh ports, unwrap exactly one present option layer, and retain the existing immutable constant-specialization limitation. The JSON document schema and Value/literal representation are unchanged.
 
 E2g1 concrete runtime subset: orange-runtime currently contains only entropy primitives. EntropyLayout is immutable Arc-owned UUID/order metadata plus a binding-time lookup map. Private EntropySlot fields retain that layout and a dense index; ActivationEntropy accepts only matching-layout slots, owns per-node next-invocation/memo state, and changes epochs by checked generation stamps. Bound sampling uses indexed state and stack hashing, with no UUID/name map lookup or source-document access. This is source inspection, not allocator/NFR qualification. No scheduler, Run/Activation/Strand, variables, host services or graph execution is implemented by the presence of the crate. Public errors have safe static fallbacks and core/entropy-* message keys.
 
-N1/E2g2 concrete metadata subset: NodeDefinition adds volatility: Option<Volatility> and determinism: Determinism. Both are explicit public Rust construction fields; no Default infers execution authority. RegistryBuilder validates classification after the established descriptor/default/availability checks, and immutable snapshots retain the full definition. Stored port-only signatures and NodeContract projections remain unchanged. Core variable-read registration explicitly chooses StateRead through VariableAccess::Read; bundled scalar definitions declare Deterministic/None. Package entropy is Seeded and may have inputs; host state/clock templates must prove no data input. These declarations are not provider authentication/conformance evidence.
+N1/E2g2 concrete metadata subset: NodeDefinition adds `volatility: Option<Volatility>` and determinism: Determinism. Both are explicit public Rust construction fields; no Default infers execution authority. RegistryBuilder validates classification after the established descriptor/default/availability checks, and immutable snapshots retain the full definition. Stored port-only signatures and NodeContract projections remain unchanged. Core variable-read registration explicitly chooses StateRead through VariableAccess::Read; bundled scalar definitions declare Deterministic/None. Package entropy is Seeded and may have inputs; host state/clock templates must prove no data input. These declarations are not provider authentication/conformance evidence.
 
 N1/E2g3 concrete binding subset: orange-compiler exports EntropySource, EntropyKernel, EntropyBinding and EntropyKernelResolver separately from pure kernels. Executable binding ports must match fresh ordered semantic inputs/outputs. ResolvedEntropyKernel in orange-bundled retains a registry Arc and exact ProviderKey; binding checks versions, empty config/specialization, class and presentation-stripped port semantics. The raw operation forwards one u64 from the supplied host source only after validating ABI shape. No source-document/type/provider lookup occurs in the native callback. This does not construct a checked dynamic graph plan or provide runtime memoization by itself.
 
@@ -1598,7 +1621,7 @@ Switch admission review correction: model case validation checks signedness/widt
 
 Enum switch keys (2026-11-04): `SwitchKey` gains `Variant(u32)`, the schema tag of `Value::Enum`, and becomes `#[non_exhaustive]`. A case's variant ID string converts once to its tag through the key port's `EnumShape`; the table sorts by tag and keeps original instances, and its nominal charge follows the string-case rule. `SwitchKey::from_value` maps an enum value to its tag and ignores the payload, so the existing runtime binary search needs no change. Model validation builds one borrowed `HashSet` of the schema's variant IDs per switch and reads the switch's exec adjacency for a connected `default`; the region pass now receives the registry snapshot rather than only its origin. Saved JSON, diagnostics codes and resolver traits are unchanged; downstream exhaustive `ValueShape`/`SwitchKey` matches need a wildcard arm.
 
-State-control representation (2026-10-26): routing fields now carry ExecTarget (dense ControlIx plus resolved ExecInput), while region/loop ownership stays keyed by ControlIx. Inputs in/enter and in/store normalize only at checked lowering; unsupported port instances reject. ControlPlan.states holds checked ControlCell<NodeId> metadata; ControlVariable is the corresponding ControlCell<VariableId> alias. Per-scope dense directories select Run or activation stores without node-ID lookups during execution. HostSource::State reads a frozen typed cell per consumption. Initializers/case tables/variables share compiler byte admission; Register JSON copy is conservatively reserved before cloning. Run/local publication subtracts old charge and reserves replacement before mutation, counting retained Match payloads for local scope. Storage is nominal value accounting, not a hard allocator/RSS bound. Public routing types and enum variants change unfrozen Rust matches; graph JSON/provider ABI stays unchanged.
+State-control representation (2026-10-26): routing fields now carry ExecTarget (dense ControlIx plus resolved ExecInput), while region/loop ownership stays keyed by ControlIx. Inputs in/enter and in/store normalize only at checked lowering; unsupported port instances reject. ControlPlan.states holds checked `ControlCell<NodeId>` metadata; ControlVariable is the corresponding `ControlCell<VariableId>` alias. Per-scope dense directories select Run or activation stores without node-ID lookups during execution. HostSource::State reads a frozen typed cell per consumption. Initializers/case tables/variables share compiler byte admission; Register JSON copy is conservatively reserved before cloning. Run/local publication subtracts old charge and reserves replacement before mutation, counting retained Match payloads for local scope. Storage is nominal value accounting, not a hard allocator/RSS bound. Public routing types and enum variants change unfrozen Rust matches; graph JSON/provider ABI stays unchanged.
 
 Update representation (2026-10-26): UpdateOperation carries resolved Core arithmetic/policy or ordered/bitwise/append/CAS tags. UpdateDemand stores one or two export indices and a sorted host-input union. Identical operand directories share the existing Arc; only a distinct union allocates and consumes additional graph-item admission. HostSource::Update pairs canonical ControlIx with Old/New/Exchanged tags, reusing dense output storage/directories. PullState adds two optional Values and a count; advancing roots neither restarts the epoch nor resnapshots. Publication checks replacement cell/version and released/new projection charges before commit. Shared scalar operations carry no host authority; model/compiler still own type/capability/provider admission. New Rust types/variants are unfrozen API changes; saved fields/provider ABI remain unchanged.
 

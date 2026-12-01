@@ -6,10 +6,18 @@ use orange_host::preset;
 use orange_host::{Draft, Host, NodeView};
 use std::collections::HashMap;
 
+pub(crate) const RESULT_ROW_HEIGHT: f32 = 28.0;
+
 #[derive(Clone)]
 pub(crate) struct PaletteDrag {
     pub item: PaletteItem,
     pub card: Option<NodeView>,
+}
+
+pub(crate) enum ResultPreview<'a> {
+    None,
+    Node(&'a NodeView),
+    Comment,
 }
 
 /// A draggable name or an inline canvas card in a search result.
@@ -19,38 +27,51 @@ pub(crate) fn result_row(
     detail: &str,
     target: Option<&str>,
     highlighted: bool,
-    card: Option<&NodeView>,
+    content: ResultPreview<'_>,
     definition: Option<&str>,
 ) -> egui::Response {
     let width = ui.available_width();
-    let preview = card.map(|node| {
+    let comment_preview = matches!(content, ResultPreview::Comment);
+    let preview = if let ResultPreview::Node(node) = content {
         let size = crate::canvas::node_size(node);
         let zoom = ((width - 12.0).max(1.0) / size.x).min(0.90);
-        (node, size * zoom, zoom)
-    });
-    let height = preview.map_or(28.0, |(_, size, _)| size.y + 12.0);
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
-    let response = response.on_hover_ui(|ui| {
+        Some((node, size * zoom, zoom))
+    } else {
+        None
+    };
+    let height = preview.map_or(
+        if comment_preview {
+            84.0
+        } else {
+            RESULT_ROW_HEIGHT
+        },
+        |(_, size, _)| size.y + 12.0,
+    );
+    let response = orange_ui_controls::tree::leaf(
+        ui,
+        crate::controls::Surface::Panel,
+        height,
+        name,
+        highlighted,
+        egui::Sense::click_and_drag(),
+    )
+    .on_hover_ui(|ui| {
         ui.set_max_width(280.0);
         ui.strong(name);
         if !detail.is_empty() {
             ui.label(detail);
         }
     });
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::accesskit::Role::Button,
-            ui.is_enabled(),
-            highlighted,
-            name,
-        )
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        if !detail.is_empty() {
+            node.set_description(detail);
+        }
     });
+    let rect = response.rect;
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let visuals = ui.style().interact_selectable(&response, highlighted);
-    orange_ui_controls::list_row(ui, crate::controls::Surface::Panel, &response, highlighted);
     if let Some((node, size, zoom)) = preview {
         let preview_rect = egui::Rect::from_center_size(rect.center(), size);
         let mut preview_ui = ui.new_child(
@@ -59,6 +80,11 @@ pub(crate) fn result_row(
                 .max_rect(preview_rect),
         );
         crate::canvas::preview_card(&mut preview_ui, node, name, preview_rect, zoom);
+        return response;
+    }
+    if comment_preview {
+        let card = rect.shrink(6.0);
+        crate::comments::preview(ui, &ui.painter_at(card), card);
         return response;
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -425,6 +451,17 @@ pub fn palette(host: &Host, search: &str) -> Vec<(String, Vec<PaletteItem>)> {
     palette_in(host, search, orange_host::SOURCE_LANGUAGE)
 }
 
+fn push_palette_item<K: PartialEq>(
+    groups: &mut Vec<(K, Vec<PaletteItem>)>,
+    key: K,
+    item: PaletteItem,
+) {
+    match groups.iter_mut().find(|(existing, _)| *existing == key) {
+        Some((_, items)) => items.push(item),
+        None => groups.push((key, vec![item])),
+    }
+}
+
 /// The host's nodes that match `search` in `language` or a bundled search language.
 /// With a search, the best match comes first in its category and the category of the
 /// best match first; without one both are in alphabetical order.
@@ -446,10 +483,7 @@ pub fn palette_in(host: &Host, search: &str, language: &str) -> Vec<(String, Vec
             package: found.package,
             purpose,
         };
-        match groups.iter_mut().find(|(name, _)| *name == category) {
-            Some((_, items)) => items.push(item),
-            None => groups.push((category, vec![item])),
-        }
+        push_palette_item(&mut groups, category, item);
     }
     if search.trim().is_empty() {
         groups.sort_by(|a, b| {
@@ -489,11 +523,7 @@ fn conversion_groups(host: &Host, search: &str, language: &str) -> Vec<(String, 
     let conversions = host.conversions();
     let mut groups: Vec<(&str, Vec<PaletteItem>)> = Vec::new();
     for (conversion, item) in ranked_conversions(conversions.iter(), search, language) {
-        let source = conversion.from.as_str();
-        match groups.iter_mut().find(|(ty, _)| *ty == source) {
-            Some((_, items)) => items.push(item),
-            None => groups.push((source, vec![item])),
-        }
+        push_palette_item(&mut groups, conversion.from.as_str(), item);
     }
     let mut groups: Vec<_> = groups
         .into_iter()
@@ -739,7 +769,7 @@ impl NodeFamily {
             Self::Files => [190, 144, 65],
             Self::Log => [172, 129, 74],
             Self::Data => [62, 152, 130],
-            Self::Flow => [211, 131, 66],
+            Self::Flow => [245, 135, 36],
             Self::Package => [132, 132, 143],
         };
         egui::Color32::from_rgb(r, g, b)
@@ -1034,11 +1064,12 @@ pub(crate) fn catalog_section(definition: &str) -> Option<(&'static str, &'stati
     })
 }
 
-pub(crate) fn category_heading(
+/// The coloured glyph and help text that lead a category in the node catalogue.
+pub(crate) fn category_icon(
     category: &str,
     definition: &str,
     language: &str,
-) -> (egui::text::LayoutJob, &'static str) {
+) -> (orange_ui_controls::tree::TreeIcon, &'static str) {
     let group = catalog_group(definition).filter(|group| group.name(language) == category);
     let (glyph, color, help) = group.map_or_else(
         || badge(definition),
@@ -1047,15 +1078,12 @@ pub(crate) fn category_heading(
             (glyph, color, group.help)
         },
     );
-    let mut job = egui::text::LayoutJob::default();
-    let mut content = [0; 4];
-    job.append(
-        glyph.encode_utf8(&mut content),
-        0.0,
-        egui::TextFormat::simple(egui::FontId::new(13.0, crate::icons::family()), color),
-    );
-    job.append(category, 6.0, egui::TextFormat::default());
-    (job, help)
+    let icon = orange_ui_controls::tree::TreeIcon {
+        glyph,
+        color,
+        family: crate::icons::family(),
+    };
+    (icon, help)
 }
 
 fn family(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -1499,7 +1527,7 @@ mod tests {
                 "",
                 None,
                 false,
-                Some(card),
+                ResultPreview::Node(card),
                 Some(&id),
             );
         });
@@ -2213,9 +2241,20 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                let row = result_row(ui, "And", "Both inputs", None, false, None, None);
+                let row = result_row(
+                    ui,
+                    "And",
+                    "Both inputs",
+                    None,
+                    false,
+                    ResultPreview::None,
+                    None,
+                );
                 height = row.rect.height();
-                row_layer = Some((row.rect, orange_ui_controls::Theme::of(ui).secondary));
+                row_layer = Some((
+                    row.rect,
+                    orange_ui_controls::ControlColors::of(ui).secondary,
+                ));
             },
         );
         output.textures_delta.clear();
@@ -2241,7 +2280,15 @@ mod tests {
         let ctx = egui::Context::default();
         crate::icons::install(&ctx);
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            result_row(ui, "Absolute", "", Some("value"), true, None, None);
+            result_row(
+                ui,
+                "Absolute",
+                "",
+                Some("value"),
+                true,
+                ResultPreview::None,
+                None,
+            );
         });
         assert!(output.shapes.iter().any(|shape| match &shape.shape {
             egui::Shape::Text(text) => {
@@ -2270,7 +2317,15 @@ mod tests {
         crate::icons::install(&ctx);
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
             ui.set_width(300.0);
-            result_row(ui, "Frequency Splitter", "", None, false, Some(card), None);
+            result_row(
+                ui,
+                "Frequency Splitter",
+                "",
+                None,
+                false,
+                ResultPreview::Node(card),
+                None,
+            );
         });
         for expected in [t("spectrum-live-trace"), t("spectrum-connect"), "Hz"] {
             assert!(
@@ -2304,7 +2359,7 @@ mod tests {
                     "Both values must be true",
                     None,
                     false,
-                    None,
+                    ResultPreview::None,
                     None,
                 );
                 rect = row.rect;

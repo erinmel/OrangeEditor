@@ -4,6 +4,47 @@ use crate::{MeterOrientation, UiTokens};
 
 pub const MIN_DBFS: f32 = -60.0;
 
+#[test]
+fn dragging_the_rms_threshold_updates_its_level() {
+    let ctx = egui::Context::default();
+    let lane = Rect::from_min_size(pos2(50.0, 35.0), vec2(40.0, 120.0));
+    let meter = RmsMeter {
+        lane,
+        zoom: 1.0,
+        reading: None,
+        target: None,
+    };
+    let mut value = -30.0;
+    let mut frame = |events| {
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                meter.edit_target(ui, egui::Id::unique("rms"), &mut value, "Threshold");
+            },
+        )
+        .drop_without_applying_deltas();
+        value
+    };
+    let start = pos2(45.0, 65.0);
+    frame(vec![]);
+    frame(vec![
+        egui::Event::PointerMoved(start),
+        egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    assert_eq!(
+        frame(vec![egui::Event::PointerMoved(start + vec2(0.0, 30.0))]),
+        -60.0
+    );
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ChannelLevel {
     pub rms: f32,
@@ -27,6 +68,28 @@ impl Default for ChannelLevel {
 pub enum MeterStyle {
     Continuous,
     Segmented,
+}
+
+/// A color and the dBFS level at which it starts.
+#[derive(Clone, Copy, Debug)]
+pub struct MeterZone {
+    pub from_db: f32,
+    pub color: Color32,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RmsFill {
+    Continuous,
+    #[default]
+    Segmented,
+    Gradient,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RmsStyle<'a> {
+    pub fill: RmsFill,
+    /// Ascending zone starts. The first color continues to the meter floor.
+    pub zones: &'a [MeterZone],
 }
 
 /// Visual ballistics. Ingest block measurements in dBFS, with elapsed wall time
@@ -97,10 +160,11 @@ pub fn stereo_meter(
 ) -> Response {
     let vertical = orientation == MeterOrientation::Vertical;
     let h = tokens.density.row_height();
+    let available = ui.available_size_before_wrap().x.max(0.0);
     let size = if vertical {
-        vec2(82.0, h * 6.0 + 16.0)
+        vec2(82.0_f32.min(available), h * 6.0 + 16.0)
     } else {
-        vec2(ui.available_width(), h * 2.15)
+        vec2(available, h * 2.15)
     };
     let (outer, response) = ui.allocate_exact_size(size, Sense::hover());
     if !ui.is_rect_visible(outer) {
@@ -108,13 +172,23 @@ pub fn stereo_meter(
     }
     let theme = tokens.theme;
     let pixel = ui.ctx().pixels_per_point().recip();
+    let show_vertical_scale = outer.width() >= h + 32.0;
     let lanes = if vertical {
         Rect::from_min_max(
             outer.min + vec2(0.0, 18.0),
-            pos2(outer.left() + h, outer.bottom() - 16.0),
+            pos2(
+                if show_vertical_scale {
+                    outer.left() + h
+                } else {
+                    outer.right()
+                },
+                outer.bottom() - 16.0,
+            ),
         )
     } else {
-        Rect::from_min_max(outer.min + vec2(22.0, 3.0), outer.max - vec2(19.0, 17.0))
+        let lead = (outer.width() * 0.25).min(22.0);
+        let tail = (outer.width() * 0.25).min(19.0);
+        Rect::from_min_max(outer.min + vec2(lead, 3.0), outer.max - vec2(tail, 17.0))
     };
     if !lanes.is_positive() {
         return response;
@@ -128,42 +202,62 @@ pub fn stereo_meter(
         style,
         floor: MIN_DBFS,
         zoom: 1.0,
+        appearance: RmsStyle::default(),
     };
+    let divider = if vertical {
+        lanes.width()
+    } else {
+        lanes.height()
+    };
+    let half_gap = (pixel * 0.5).min(divider * 0.15);
     for (index, level) in channels.iter_mut().enumerate() {
         let lane = if vertical {
             let mid = lanes.center().x;
             if index == 0 {
-                Rect::from_min_max(lanes.min, pos2(mid - pixel * 0.5, lanes.bottom()))
+                Rect::from_min_max(lanes.min, pos2(mid - half_gap, lanes.bottom()))
             } else {
-                Rect::from_min_max(pos2(mid + pixel * 0.5, lanes.top()), lanes.max)
+                Rect::from_min_max(pos2(mid + half_gap, lanes.top()), lanes.max)
             }
         } else {
             let mid = lanes.center().y;
             if index == 0 {
-                Rect::from_min_max(lanes.min, pos2(lanes.right(), mid - pixel * 0.5))
+                Rect::from_min_max(lanes.min, pos2(lanes.right(), mid - half_gap))
             } else {
-                Rect::from_min_max(pos2(lanes.left(), mid + pixel * 0.5), lanes.max)
+                Rect::from_min_max(pos2(lanes.left(), mid + half_gap), lanes.max)
             }
         };
         face.lane(lane, *level);
-        let label = if vertical {
-            lane.center_bottom() + vec2(0.0, 8.0)
+        let caption = if vertical {
+            Rect::from_min_max(
+                pos2(lane.left(), lanes.bottom()),
+                pos2(lane.right(), outer.bottom()),
+            )
         } else {
-            lane.left_center() - vec2(11.0, 0.0)
+            Rect::from_min_max(
+                pos2(outer.left(), lane.top()),
+                pos2(lanes.left(), lane.bottom()),
+            )
         };
-        painter.text(
-            label,
-            Align2::CENTER_CENTER,
-            names[index],
-            font.clone(),
-            theme.text_primary(),
-        );
+        let ink = theme.text_primary();
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(names[index].to_owned(), font.clone(), ink);
+        job.wrap.max_width = caption.width();
+        job.wrap.max_rows = 1;
+        let galley = painter.layout_job(job);
+        painter
+            .with_clip_rect(caption)
+            .galley(caption.center() - galley.size() * 0.5, galley, ink);
         let center = if vertical {
             lane.center_top() - vec2(0.0, 8.0)
         } else {
-            lane.right_center() + vec2(9.0, 0.0)
+            pos2(lane.right().midpoint(outer.right()), lane.center().y)
         };
-        let hit = Rect::from_center_size(center, vec2(15.0, 15.0));
+        let slot = if vertical {
+            Rect::from_x_y_ranges(lane.x_range(), outer.y_range())
+        } else {
+            Rect::from_x_y_ranges(outer.x_range(), lane.y_range())
+        };
+        let hit = Rect::from_center_size(center, vec2(15.0, 15.0)).intersect(slot);
         let reset = ui.interact(hit, response.id.with(index), Sense::click());
         reset.widget_info(|| {
             egui::WidgetInfo::labeled(egui::Role::Button, reset.enabled(), reset_labels[index])
@@ -171,11 +265,17 @@ pub fn stereo_meter(
         if reset.clicked() {
             level.clipped = false;
         }
-        face.clip_light(center, level.clipped);
+        MeterFace {
+            zoom: (hit.width().min(hit.height()) / 8.0).min(1.0),
+            ..face
+        }
+        .clip_light(center, level.clipped);
         theme.focus(ui, &reset);
         reset.on_hover_text(reset_labels[index]);
     }
-    face.scale(lanes, STEREO_TICKS);
+    if !vertical || show_vertical_scale {
+        face.scale(lanes, STEREO_TICKS);
+    }
     response
 }
 
@@ -211,6 +311,7 @@ struct MeterFace<'a> {
     style: MeterStyle,
     floor: f32,
     zoom: f32,
+    appearance: RmsStyle<'a>,
 }
 
 impl MeterFace<'_> {
@@ -233,6 +334,7 @@ impl MeterFace<'_> {
             self.style,
             self.floor,
             level,
+            self.appearance,
         );
     }
 
@@ -289,7 +391,19 @@ impl RmsMeter {
         tokens: UiTokens,
         channels: &[(&str, ChannelReading)],
     ) {
-        self.show_lanes(ui, painter, id, tokens, channels, None);
+        self.show_styled(ui, painter, id, tokens, channels, RmsStyle::default());
+    }
+
+    pub fn show_styled(
+        self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        id: egui::Id,
+        tokens: UiTokens,
+        channels: &[(&str, ChannelReading)],
+        style: RmsStyle<'_>,
+    ) {
+        self.show_lanes(ui, painter, id, tokens, channels, None, style);
     }
 
     /// Draws empty stereo lanes and clears their peak history. The target remains
@@ -302,9 +416,47 @@ impl RmsMeter {
         tokens: UiTokens,
         labels: [&str; 2],
     ) {
-        self.show_lanes(ui, painter, id, tokens, &[], Some(labels));
+        self.show_lanes(
+            ui,
+            painter,
+            id,
+            tokens,
+            &[],
+            Some(labels),
+            RmsStyle::default(),
+        );
     }
 
+    /// Makes the threshold handle editable. Call before painting the meter
+    /// and pass the updated value to its target.
+    pub fn edit_target(self, ui: &Ui, id: egui::Id, db: &mut f32, label: &str) -> Response {
+        let y = meter_position(self.lane, MeterOrientation::Vertical, RMS_FLOOR_DBFS, *db);
+        let center = pos2(self.lane.left() - 5.0 * self.zoom, y);
+        let hit = Rect::from_center_size(center, vec2(20.0, 20.0) * self.zoom);
+        let mut response = ui
+            .interact(hit, id.with("threshold"), Sense::click_and_drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical)
+            .on_hover_text(label);
+        let before = *db;
+        if let Some(point) = response.interact_pointer_pos() {
+            *db = self.db_at(point).round();
+        }
+        if response.has_focus() {
+            let [up, down] =
+                crate::consume_plain_keys(ui, [egui::Key::ArrowUp, egui::Key::ArrowDown]);
+            *db = (*db + f32::from(up) - f32::from(down)).clamp(RMS_FLOOR_DBFS, 0.0);
+        }
+        if before != *db {
+            response.mark_changed();
+        }
+        response
+            .widget_info(|| egui::WidgetInfo::slider(response.enabled(), f64::from(*db), label));
+        let theme = UiTokens::resolve(ui.ctx()).theme;
+        theme.focus(ui, &response);
+        response
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn show_lanes(
         self,
         ui: &Ui,
@@ -313,6 +465,7 @@ impl RmsMeter {
         tokens: UiTokens,
         channels: &[(&str, ChannelReading)],
         preview: Option<[&str; 2]>,
+        appearance: RmsStyle<'_>,
     ) {
         if !self.lane.is_positive()
             || !self.lane.is_finite()
@@ -328,9 +481,14 @@ impl RmsMeter {
             painter,
             tokens,
             orientation: MeterOrientation::Vertical,
-            style: MeterStyle::Segmented,
+            style: if appearance.fill == RmsFill::Segmented {
+                MeterStyle::Segmented
+            } else {
+                MeterStyle::Continuous
+            },
             floor,
             zoom: self.zoom,
+            appearance,
         };
         let lanes = self.lane;
         let gap = (0.5 / ui.pixels_per_point()).min(lanes.width() * 0.25);
@@ -478,6 +636,7 @@ fn paint_lane(
     style: MeterStyle,
     floor: f32,
     level: ChannelLevel,
+    appearance: RmsStyle<'_>,
 ) {
     if !lane.is_positive() {
         return;
@@ -502,17 +661,71 @@ fn paint_lane(
             Rect::from_min_max(pos2(a.x, lane.top()), pos2(b.x, lane.bottom()))
         }
     };
-    for ((start, end), color) in [(floor, -20.0), (-20.0, -9.0), (-9.0, 0.0)]
-        .into_iter()
-        .zip(colors)
+    let [low, mid, high] = colors;
+    let default = [
+        MeterZone {
+            from_db: floor,
+            color: low,
+        },
+        MeterZone {
+            from_db: -20.0,
+            color: mid,
+        },
+        MeterZone {
+            from_db: -9.0,
+            color: high,
+        },
+    ];
+    let zones = appearance.zones;
+    let zones = if !zones.is_empty()
+        && zones
+            .iter()
+            .all(|zone| (floor..=0.0).contains(&zone.from_db))
+        && zones
+            .windows(2)
+            .all(|pair| pair[0].from_db < pair[1].from_db)
     {
-        painter.rect_filled(
-            interval(start, end),
-            0,
-            theme.bg_canvas().lerp_to_gamma(color, 0.22),
+        zones
+    } else {
+        &default
+    };
+    if vertical && appearance.fill == RmsFill::Gradient {
+        let mut stops = Vec::with_capacity(zones.len() + 2);
+        stops.push(crate::visualizations::MeterStop {
+            fraction: 0.0,
+            color: zones[0].color,
+        });
+        for zone in zones {
+            stops.push(crate::visualizations::MeterStop {
+                fraction: (zone.from_db - floor) / -floor,
+                color: zone.color,
+            });
+        }
+        stops.push(crate::visualizations::MeterStop {
+            fraction: 1.0,
+            color: zones[zones.len() - 1].color,
+        });
+        crate::visualizations::paint_vertical_meter(
+            painter,
+            lane,
+            (level.peak - floor) / -floor,
+            0.0,
+            &stops,
+            theme.text_primary(),
+            0.22,
         );
-        if level.peak > start {
-            painter.rect_filled(interval(start, level.peak.min(end)), 0, color);
+    } else {
+        for (index, zone) in zones.iter().enumerate() {
+            let start = if index == 0 { floor } else { zone.from_db };
+            let end = zones.get(index + 1).map_or(0.0, |next| next.from_db);
+            painter.rect_filled(
+                interval(start, end),
+                0,
+                theme.bg_canvas().lerp_to_gamma(zone.color, 0.22),
+            );
+            if level.peak > start {
+                painter.rect_filled(interval(start, level.peak.min(end)), 0, zone.color);
+            }
         }
     }
     if let MeterStyle::Segmented = style {
@@ -593,8 +806,7 @@ fn paint_scale(
             painter.vline(at, lanes.bottom()..=lanes.bottom() + 4.0 * zoom, stroke);
             if lanes.width() >= 280.0
                 || db % 12 == 0 && lanes.width() >= 150.0
-                || f32::from(db) == floor
-                || db == 0
+                || lanes.width() >= 32.0 && (f32::from(db) == floor || db == 0)
             {
                 painter.text(
                     pos2(at, lanes.bottom() + 5.0 * zoom),
@@ -611,6 +823,39 @@ fn paint_scale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_meters_fit_a_compact_column_in_both_orientations() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.set_width(24.0);
+            let tokens = UiTokens::resolve(ui.ctx());
+            let bounds = ui.available_rect_before_wrap();
+            for orientation in [MeterOrientation::Vertical, MeterOrientation::Horizontal] {
+                let mut levels = [ChannelLevel::default(); 2];
+                let meter = stereo_meter(
+                    ui,
+                    tokens,
+                    orientation,
+                    MeterStyle::Segmented,
+                    &mut levels,
+                    ["Left", "Right"],
+                    ["Reset left", "Reset right"],
+                );
+                assert!(bounds.contains_rect(meter.rect));
+                let lights = [0usize, 1].map(|index| {
+                    let light = ui
+                        .ctx()
+                        .read_response(meter.id.with(index))
+                        .expect("clip reset remains available");
+                    assert!(meter.rect.contains_rect(light.rect));
+                    light.rect
+                });
+                assert!(!lights[0].intersects(lights[1]));
+            }
+        })
+        .drop_without_applying_deltas();
+    }
 
     #[test]
     fn rms_meter_shares_ballistics_at_the_trigger_floor_and_clears_on_disconnect() {

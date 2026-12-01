@@ -294,11 +294,11 @@ mod tests {
     #[test]
     fn a_denied_scan_is_reported_only_when_the_next_one_is_denied_too() {
         let mut passed = false;
-        assert!(super::passes_over(FsError::PermissionDenied, &mut passed));
-        assert!(!super::passes_over(FsError::PermissionDenied, &mut passed));
-        assert!(super::passes_over(FsError::PermissionDenied, &mut passed));
+        assert!(passes_over(FsError::PermissionDenied, &mut passed));
+        assert!(!passes_over(FsError::PermissionDenied, &mut passed));
+        assert!(passes_over(FsError::PermissionDenied, &mut passed));
         let mut passed = false;
-        assert!(!super::passes_over(FsError::NotFound, &mut passed));
+        assert!(!passes_over(FsError::NotFound, &mut passed));
         assert!(!passed);
     }
 

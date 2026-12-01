@@ -3,12 +3,20 @@
 // clip loads with the page, so the click writes at once: some browsers refuse a
 // clipboard write that waits on the network after the click.
 const spanish = document.documentElement.lang === 'es';
+const feedbackDurationMs = 2500;
 for (const button of document.querySelectorAll('button[data-clip]')) {
   const caption = button.querySelector('.copy-label');
   const label = caption.textContent;
-  const clip = fetch(button.dataset.clip)
-    .then(response => response.ok ? response.text() : Promise.reject(new Error(response.statusText)));
-  clip.then(() => { button.hidden = false; }, () => {});
+  const clip = fetch(button.dataset.clip).then(response => {
+    if (!response.ok) {
+      throw new Error(response.statusText);
+    }
+    return response.text();
+  });
+  clip.then(() => { button.hidden = false; }, () => {
+    // The example's download link remains available.
+  });
+  let feedbackTimer;
   button.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(await clip);
@@ -16,6 +24,7 @@ for (const button of document.querySelectorAll('button[data-clip]')) {
     } catch {
       caption.textContent = spanish ? 'No se pudo copiar. Descarga el JSON.' : 'Could not copy: download the JSON instead';
     }
-    setTimeout(() => { caption.textContent = label; }, 2500);
+    clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => { caption.textContent = label; }, feedbackDurationMs);
   });
 }

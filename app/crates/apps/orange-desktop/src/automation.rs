@@ -874,6 +874,8 @@ fn a_reopened_editor_graph_executes_a_connection_and_reports_success_and_failure
     assert_eq!(host.flows().count(), 0);
 }
 
+// The test sends plain HTTP to its own loopback server.
+//noinspection HttpUrlsUsage
 #[test]
 fn desktop_http_request_sends_graph_built_json_and_reports_the_socket_response() {
     use std::io::{BufRead, BufReader, Read, Write};

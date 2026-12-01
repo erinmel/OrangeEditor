@@ -36,6 +36,8 @@ fn saved_connection_graph_runs_json_feedback_and_failure_routes_without_a_server
     host.close(flow).unwrap();
 }
 
+// The test connects to its own loopback server.
+//noinspection HttpUrlsUsage
 #[test]
 fn the_same_graph_parses_http_and_websocket_responses() {
     use serde_json::Value as Json;

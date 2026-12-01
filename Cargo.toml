@@ -14,11 +14,14 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 claxon = "=0.4.3"
 cpal = "=0.18.2"
-# Windows audio sessions and per-application capture (process loopback). The same
+# Windows audio sessions and per-application capture (process loopback), and Media
+# Foundation for camera capture and video decoding (orange-media). The same
 # version cpal uses, so no second copy is built.
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -84,7 +87,7 @@ zeroize = "=1.9.1"
 # Wasmtime 48 LTS (supported 24 months); host-only (ADR-03). Default features off.
 webpki-roots = "=1.0.12"
 wat = "=1.263.0"
-wasmtime = { version = "=50.0.2", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime = { version = "=48", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -101,9 +104,20 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Optimised local runs of the editor (`cargo run --profile dev-fast`), e.g. for media
+# preview. Kept out of `dev`: optimising every dependency there made each CI test build
+# recompile ~480 crates at full optimisation (12 min on Linux, over 26 min on Windows).
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 1
+
+[profile.dev-fast.package."*"]
+opt-level = 3
+
 [profile.release]
 # Optimise across crate boundaries. Unwinding stays: the runtime catches a node's panic
 # rather than losing the process with it.
+opt-level = 3
 lto = "thin"
 codegen-units = 1
 

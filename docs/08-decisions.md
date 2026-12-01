@@ -38,9 +38,9 @@ Status key: **Selected** is the planning default; **Conditional** must pass a na
 
 Evidence: project requirements and the headless probe P-05 ([10](10-development.md)); this is an architectural inference, not a benchmark conclusion. **Falsification:** the WU-00 reference interpreter and the WU-04 executor agree on the G-suite and on compiled pure/effect/async fixtures; P-03/05 completes network/timer work while the UI is paused and the core build has no UI or engine dependency. Failure of these invariants requires redesign, not another frame-loop workaround. Owner runtime lead; G2.
 
-## ADR-02 — Editor UI on egui; no Bevy
+## ADR-02 — Domain-neutral editor UI on egui; no engine dependency in the foundation
 
-**Selected by the user, 2026-10-21; Conditional** until the probe below passes. Replaces the earlier Bevy 0.20 native UI/Feathers direction. The editor UI is a Rust library on **egui**, separate from the core (ADR-01, ADR-21). The reference desktop app hosts it through `eframe`. The UI crate depends on `egui` only, not on `eframe`, so a downstream product can host the same editor inside its own window or engine (`egui-wgpu`/`egui-winit` or another egui integration). **Bevy is dropped from the project** (user decision, 2026-10-21): no Bevy application, UI or adapter. A downstream product built on an engine embeds the core and the egui UI on its own side.
+**Selected by the user, 2026-10-21; Conditional** until the probe below passes. Replaces the earlier Bevy 0.20 native UI/Feathers direction. The editor UI is a Rust library on **egui**, separate from the core (ADR-01, ADR-21). The reference desktop app hosts it through `eframe`. The UI crate depends on `egui` only, not on `eframe`, so a downstream product can host the same editor inside its own window or engine (`egui-wgpu`/`egui-winit` or another egui integration). **Bevy is not a dependency of OrangeEditor itself** (user decision, 2026-10-21): the foundation provides no Bevy application, UI or adapter. This is a domain and dependency boundary, not a restriction on downstream products. A downstream product may embed the core and egui UI in Bevy, another game engine, or another host and may build game-engine functionality around them.
 
 Why egui:
 
@@ -162,6 +162,20 @@ guard that explicitly unlocks after the journal append handle closes. Close-only
 release can be delayed by a duplicate descriptor inherited during process startup
 on Linux. A deterministic duplicate-descriptor unit case checks this lifetime
 rule alongside unchanged separate-owner exclusion; no sleeps or test serialization.
+
+Live package switch (2026-11-26; ADR-07/21): turning a package off applies to the
+running host, never only to the next start, because hot installation must not be
+replaced by a restart. Off mirrors removal for new work: an installed version leaves
+the registry through `PackageStore::remove` and is installed again from its kept
+archive, with its files and grants, when turned on; a native service package's
+provider is withdrawn and published again through two store operations reserved for
+providers that belong to no package record. A running or paused graph blocks
+disabling any package it uses and removing the versions it uses. The base and
+clock nodes are core and cannot be turned off by the
+user; an application may still leave them out at start. Rejected: an off flag
+checked at document open, which would leave the registry offering nodes that cannot
+be used, and unregistering a native package's definitions, which would make turning
+it on rebuild the base registry. Contract in [04](04-expansion-plugins.md).
 
 ## ADR-08 — Incremental desktop editor and accessible declarative contributions
 
@@ -1052,3 +1066,36 @@ heavy one slows the others' event turns but never flows without events. Deliveri
 queued for a run that is replaced are dropped, as messages to a stopped run are.
 
 **Contracts.** 02 (the host), 03 (C12c host transport).
+
+## ADR-36 - Cameras and video files go through the operating system
+
+**Decision.** `orange-media` lists cameras, captures them and decodes video files
+with the operating system's own media framework. On Windows that is Media
+Foundation through the pinned `windows` crate: device sources for cameras and the
+source reader, with software video processing, for files. Animated GIFs go through
+the Windows Imaging Component, composed with each frame's offset and disposal.
+Camera capture can prefer the highest native resolution or a smooth cadence
+within a preview budget before converting to RGB32. File preview selects decoded
+frames by timestamp and applies the source display aperture to padded surfaces.
+Frames leave the crate as RGBA8 buffers and audio as mono samples, so it depends on
+no UI toolkit. Capture runs on its own thread, each call starts COM and Media
+Foundation on a thread the crate owns, and the caller only takes the newest frame.
+Microphone input stays on `cpal`, which already uses WASAPI, Core Audio and ALSA.
+
+**Why.** Every Windows install has Media Foundation with H.264 and MJPEG decoding,
+and it is how other desktop apps reach a webcam, so a user installs nothing. The
+gallery's earlier adapter started an FFmpeg process. That failed on machines
+without FFmpeg, and it added a process per stream and a pipe copy per frame.
+
+**Alternatives.** FFmpeg as a process (needs an install, as above) or linked
+(a large native build and codec licensing); a cross-platform camera crate (an
+extra dependency that still needs a separate decoder for files); GStreamer (a
+system install on Windows and macOS).
+
+**Consequences.** Windows is the only implemented backend. macOS (AVFoundation)
+and Linux (V4L2 for cameras; decoding to be chosen) report `Unsupported` until
+they are built and tested on those systems. Codecs follow what the system has, so
+a file plays on one machine and not another when a codec pack differs. A camera
+that another application holds reports `MediaError::InUse`.
+
+**Contracts.** 02 (crates), 22 (media controls).

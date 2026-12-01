@@ -39,30 +39,43 @@ pub fn tri_checkbox(
     label: &str,
     state: &mut CheckState,
 ) -> Response {
+    tri_checkbox_impl(ui, tokens, label, state, false)
+}
+
+/// A full-width three-state checkbox row for lists with independent values.
+pub fn tri_checkbox_row(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    label: &str,
+    state: &mut CheckState,
+) -> Response {
+    tri_checkbox_impl(ui, tokens, label, state, true)
+}
+
+fn tri_checkbox_impl(
+    ui: &mut Ui,
+    tokens: UiTokens,
+    label: &str,
+    state: &mut CheckState,
+    full_width: bool,
+) -> Response {
     let active = *state == CheckState::On;
-    let mixed = *state == CheckState::Mixed;
     let theme = tokens.theme;
+    let size = tokens.density.row_height() * 0.64;
+    let mut marker = egui::Rect::NOTHING;
     let mut response = ui
         .horizontal(|ui| {
-            let size = tokens.density.row_height() * 0.64;
-            let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-            let fill = if active || mixed {
-                theme.accent_primary()
-            } else {
-                theme.bg_elevated()
-            };
-            ui.painter()
-                .rect(rect, 4, fill, theme.border_subtle(), StrokeKind::Inside);
-            if mixed {
-                ui.painter().hline(
-                    rect.center().x - size * 0.24..=rect.center().x + size * 0.24,
-                    rect.center().y,
-                    Stroke::new(2.0, theme.on_primary),
-                );
-            } else if active {
-                check_mark(ui, rect, theme.on_primary);
+            if full_width {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(tokens.density.row_height());
             }
-            ui.add(Label::new(label).wrap().selectable(false));
+            marker = ui.allocate_exact_size(vec2(size, size), Sense::hover()).0;
+            let label = Label::new(label).selectable(false);
+            ui.add(if full_width {
+                label.truncate()
+            } else {
+                label.wrap()
+            });
         })
         .response
         .interact(Sense::click());
@@ -73,6 +86,34 @@ pub fn tri_checkbox(
             CheckState::On
         };
         response.mark_changed();
+    }
+    let (fill, ink) = if *state == CheckState::Off {
+        (theme.bg_elevated(), theme.text)
+    } else {
+        (theme.accent_primary(), theme.on_primary)
+    };
+    let (fill, feedback) = crate::interaction_face(ui, &response, fill, ink);
+    ui.painter().rect(
+        marker,
+        theme.radii().radius_sm,
+        fill,
+        if feedback.is_empty() {
+            theme.control_outline()
+        } else {
+            feedback
+        },
+        StrokeKind::Inside,
+    );
+    match *state {
+        CheckState::Off => {}
+        CheckState::On => check_mark(ui, marker, ink),
+        CheckState::Mixed => {
+            ui.painter().hline(
+                marker.center().x - size * 0.24..=marker.center().x + size * 0.24,
+                marker.center().y,
+                Stroke::new(2.0, ink),
+            );
+        }
     }
     response.widget_info(|| {
         WidgetInfo::selected(
@@ -87,21 +128,32 @@ pub fn tri_checkbox(
             node.set_toggled(egui::accesskit::Toggled::Mixed)
         });
     }
-    theme.focus(ui, &response);
-    response
+    if crate::visible_focus(ui, &response) {
+        theme.focus(ui, &response);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
+pub(crate) fn check_mark(ui: &Ui, rect: egui::Rect, color: egui::Color32) {
+    #[cfg(feature = "icons")]
+    if crate::icons::ControlIcon::Check.draw_override(ui, rect, color) {
+        return;
+    }
     let center = rect.center();
     let size = rect.width().min(rect.height());
+    let points = [
+        center + vec2(-0.26, -0.01) * size,
+        center + vec2(-0.08, 0.18) * size,
+        center + vec2(0.28, -0.22) * size,
+    ];
+    let width = (size * 0.13).clamp(1.2, 2.8);
     ui.painter().add(egui::Shape::line(
-        vec![
-            center + vec2(-0.25, 0.0) * size,
-            center + vec2(-0.07, 0.18) * size,
-            center + vec2(0.27, -0.21) * size,
-        ],
-        Stroke::new(1.8, color),
+        points.to_vec(),
+        Stroke::new(width, color),
     ));
+    for point in points {
+        ui.painter().circle_filled(point, width / 2.0, color);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,65 +185,62 @@ impl OptionRow<'_> {
     ) -> Response {
         let theme = tokens.theme;
         let framed = matches!(self.style, OptionStyle::Card | OptionStyle::Chip);
-        let mut frame =
-            Frame::new().inner_margin(egui::Margin::same(tokens.density.spacing().sm as i8));
+        let fill = if selected {
+            theme
+                .bg_elevated()
+                .lerp_to_gamma(theme.accent_primary(), 0.15)
+        } else {
+            theme.bg_surface()
+        };
+        let text = crate::theme::ensure_contrast(theme.text, fill, crate::theme::TEXT_CONTRAST);
+        let muted =
+            crate::theme::ensure_contrast(theme.text_muted, fill, crate::theme::TEXT_CONTRAST);
+        let radius = match self.style {
+            OptionStyle::Chip => theme.radii().radius_pill,
+            OptionStyle::Card => theme.radii().radius_lg,
+            _ => theme.radii().radius_md,
+        };
+        let mut frame = Frame::new()
+            .corner_radius(radius)
+            .inner_margin(egui::Margin::same(tokens.density.spacing().sm as i8));
         if framed {
-            frame = frame
-                .corner_radius(if self.style == OptionStyle::Chip {
-                    255
-                } else {
-                    theme.radius
-                })
-                .fill(if selected {
-                    theme
-                        .bg_elevated()
-                        .lerp_to_gamma(theme.accent_primary(), 0.15)
-                } else {
-                    theme.bg_surface()
-                })
-                .stroke(if selected {
-                    theme.focus_ring
-                } else {
-                    theme.border_subtle()
-                });
+            frame = frame.fill(fill).stroke(theme.container_border());
         }
         let marker = tokens.density.row_height() * 0.6;
         let mut mark = egui::Rect::NOTHING;
-        let response = frame
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    if self.style == OptionStyle::Card && !self.exclusive {
-                        leading(ui);
-                    }
-                    let (rect, _) = ui.allocate_exact_size(vec2(marker, marker), Sense::hover());
-                    mark = rect;
-                    ui.vertical(|ui| {
+        let mut body = frame.begin(ui);
+        {
+            let ui = &mut body.content_ui;
+            ui.horizontal_top(|ui| {
+                if self.style == OptionStyle::Card && !self.exclusive {
+                    leading(ui);
+                }
+                let (rect, _) = ui.allocate_exact_size(vec2(marker, marker), Sense::hover());
+                mark = rect;
+                ui.vertical(|ui| {
+                    ui.add(
+                        Label::new(RichText::new(self.title).strong().color(text))
+                            .wrap()
+                            .selectable(false),
+                    );
+                    if let Some(description) = self.description {
                         ui.add(
-                            Label::new(RichText::new(self.title).strong())
+                            Label::new(RichText::new(description).color(muted))
                                 .wrap()
                                 .selectable(false),
                         );
-                        if let Some(description) = self.description {
-                            ui.add(
-                                Label::new(RichText::new(description).color(theme.text_muted))
-                                    .wrap()
-                                    .selectable(false),
-                            );
-                        }
-                        if let Some(shortcut) = self.shortcut {
-                            ui.add(
-                                Label::new(
-                                    RichText::new(shortcut).monospace().color(theme.text_muted),
-                                )
+                    }
+                    if let Some(shortcut) = self.shortcut {
+                        ui.add(
+                            Label::new(RichText::new(shortcut).monospace().color(muted))
                                 .wrap()
                                 .selectable(false),
-                            );
-                        }
-                    });
+                        );
+                    }
                 });
-            })
-            .response
-            .interact(Sense::click());
+            });
+        }
+        let response = body.allocate_space(ui).interact(Sense::click());
         let role = if self.exclusive {
             egui::Role::RadioButton
         } else {
@@ -199,10 +248,33 @@ impl OptionRow<'_> {
         };
         response
             .widget_info(|| WidgetInfo::selected(role, response.enabled(), selected, self.title));
+        let (tint, feedback) = crate::interaction_face(ui, &response, fill, text);
+        if tint != fill {
+            body.frame.fill = tint;
+        }
+        body.paint(ui);
+        if !feedback.is_empty() {
+            let inset = if response.has_focus() {
+                theme.focus_ring.width
+            } else {
+                0.0
+            };
+            ui.painter().rect_stroke(
+                response.rect.shrink(inset),
+                radius,
+                feedback,
+                StrokeKind::Inside,
+            );
+        }
         if self.exclusive {
             ui.painter()
                 .circle_stroke(mark.center(), mark.width() * 0.42, theme.border_strong);
-            let active = ui.ctx().animate_bool(response.id, selected);
+            let active = crate::AnimationConfig::from_ui(ui).animate(
+                ui,
+                response.id,
+                f32::from(selected),
+                crate::Motion::Selection,
+            );
             if active > 0.0 {
                 ui.painter().circle_filled(
                     mark.center(),
@@ -213,49 +285,37 @@ impl OptionRow<'_> {
         } else {
             ui.painter().rect(
                 mark.shrink(1.0),
-                4,
+                theme.radii().radius_sm,
                 if selected {
                     theme.accent_primary()
                 } else {
                     theme.bg_elevated()
                 },
-                theme.border_subtle(),
+                theme.control_outline(),
                 StrokeKind::Inside,
             );
             if selected {
                 check_mark(ui, mark, theme.on_primary);
             }
         }
-        theme.focus(ui, &response);
-        response
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tone {
-    #[default]
-    Info,
-    Success,
-    Warning,
-    Danger,
-}
-
-impl Tone {
-    pub fn ink(self, tokens: UiTokens) -> egui::Color32 {
-        match self {
-            Self::Info => tokens.theme.info,
-            Self::Success => tokens.theme.success(),
-            Self::Warning => tokens.theme.warning,
-            Self::Danger => tokens.theme.danger,
+        if crate::visible_focus(ui, &response) {
+            theme.focus(ui, &response);
         }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
 }
+
+pub use crate::theme::Tone;
 
 pub fn badge(ui: &mut Ui, tokens: UiTokens, tone: Tone, label: &str) -> Response {
-    let ink = tone.ink(tokens);
+    let fill = tokens
+        .theme
+        .bg_surface()
+        .lerp_to_gamma(tone.ink(tokens), 0.12);
+    let ink = tone.on(tokens.theme, fill, true);
     Frame::new()
-        .fill(tokens.theme.bg_surface().lerp_to_gamma(ink, 0.12))
-        .corner_radius(255)
+        .fill(fill)
+        .corner_radius(tokens.theme.radii().radius_pill)
         .inner_margin(egui::Margin::symmetric(7, 2))
         .show(ui, |ui| {
             ui.add(Label::new(RichText::new(label).color(ink)).wrap())
@@ -283,6 +343,8 @@ fn progress_track(
     if ui.is_rect_visible(rect) {
         let range = if let Some(value) = value {
             0.0..=value.clamp(0.0, 1.0)
+        } else if crate::AnimationConfig::is_disabled(ui) {
+            0.35..=0.65
         } else {
             let t = ui.input(|input| input.time).rem_euclid(1.5) as f32 / 1.5;
             ui.ctx()
@@ -350,6 +412,52 @@ pub fn toast(ui: &mut Ui, tokens: UiTokens, spec: Toast<'_>) -> ToastAction {
     toast_with_body(ui, tokens, spec, None)
 }
 
+/// Shows a named, keyboard-focusable help trigger with host-supplied content.
+pub fn help_popover<R>(
+    ui: &mut Ui,
+    label: &str,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let trigger = crate::button(
+        ui,
+        crate::Surface::Panel,
+        crate::Action::Secondary,
+        true,
+        egui::Button::new("?"),
+    )
+    .accessible_name(label)
+    .on_hover_text(label);
+    let popup = crate::overlay::show(ui, &trigger, trigger.id.with("help"), Some(260.0), contents);
+    ui.ctx()
+        .accesskit_node_builder(trigger.id, |node| node.set_expanded(popup.is_some()));
+    egui::InnerResponse::new(popup.map(|response| response.inner), trigger)
+}
+
+/// An applied filter with a visible remove mark and a host-supplied action name.
+pub fn filter_chip(ui: &mut Ui, text: &str, remove_label: &str) -> Response {
+    removable_chip(ui, text, remove_label, crate::ButtonTone::Primary)
+}
+
+pub(crate) fn removable_chip(
+    ui: &mut Ui,
+    text: &str,
+    remove_label: &str,
+    tone: crate::ButtonTone,
+) -> Response {
+    let close = egui::Atom::paint(egui::Vec2::splat(12.0), |ui, args| {
+        crate::paint_clear_icon(ui, args.rect, args.fallback_text_color);
+    });
+    crate::button_with(
+        ui,
+        crate::Surface::Card,
+        crate::ButtonSpec::new(crate::ButtonStyle::Tonal, tone)
+            .geometry(crate::ButtonGeometry::PILL),
+        egui::Button::new((text, close)).truncate(),
+    )
+    .accessible_name(remove_label)
+    .on_hover_text(remove_label)
+}
+
 /// Host-selected timing. Timed notices accept 2 through 120 seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToastLifetime(Option<std::time::Duration>);
@@ -373,73 +481,199 @@ pub fn toast_with_body(
     spec: Toast<'_>,
     body: Option<&str>,
 ) -> ToastAction {
-    components::card(ui, tokens, |ui| {
-        badge(ui, tokens, spec.tone, spec.message);
-        if let Some(body) = body {
-            ui.add(Label::new(body).wrap());
-        }
-        let action = ui
-            .horizontal_wrapped(|ui| {
-                let undo = spec
-                    .undo_label
-                    .is_some_and(|label| ui.button(label).clicked());
-                let dismiss = ui.button(spec.dismiss_label).clicked();
-                if undo {
-                    ToastAction::Undo
-                } else if dismiss {
-                    ToastAction::Dismiss
-                } else {
-                    ToastAction::None
-                }
-            })
-            .inner;
-        if let Some((remaining, time_label)) = spec.remaining {
-            progress_track(ui, tokens, Some(remaining), time_label, 2.0);
-        }
-        action
-    })
-    .inner
+    let theme = tokens.theme;
+    let accent = spec.tone.ink(tokens);
+    let fill = theme.nested_surface(3).lerp_to_gamma(accent, 0.12);
+    let ink =
+        crate::theme::ensure_contrast(theme.text_primary(), fill, crate::theme::TEXT_CONTRAST);
+    let indicator = crate::theme::ensure_contrast(accent, fill, 3.0);
+    let border = theme.container_border();
+    Frame::new()
+        .fill(fill)
+        .stroke(if border.is_empty() {
+            Stroke::new(1.0, fill.lerp_to_gamma(indicator, 0.34))
+        } else {
+            border
+        })
+        .shadow(theme.elevation)
+        .corner_radius(theme.radii().radius_lg)
+        .inner_margin(tokens.density.spacing().md)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) =
+                    ui.allocate_exact_size(vec2(9.0, tokens.density.row_height()), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.5, indicator);
+                let message =
+                    ui.add(Label::new(RichText::new(spec.message).strong().color(ink)).wrap());
+                ui.ctx().accesskit_node_builder(message.id, |node| {
+                    node.set_live(egui::accesskit::Live::Polite);
+                    node.set_live_atomic();
+                    if let Some(body) = body {
+                        node.set_description(body);
+                    }
+                });
+            });
+            if let Some(body) = body {
+                ui.add(Label::new(RichText::new(body).color(ink)).wrap());
+            }
+            let action = ui
+                .horizontal_wrapped(|ui| {
+                    let undo = spec
+                        .undo_label
+                        .is_some_and(|label| ui.button(label).clicked());
+                    let dismiss = crate::button_with(
+                        ui,
+                        crate::Surface::Dialog,
+                        crate::ButtonSpec::new(crate::ButtonStyle::Solid, spec.tone.into())
+                            .geometry(crate::ButtonGeometry::PILL),
+                        egui::Button::new(spec.dismiss_label),
+                    )
+                    .clicked();
+                    if undo {
+                        ToastAction::Undo
+                    } else if dismiss {
+                        ToastAction::Dismiss
+                    } else {
+                        ToastAction::None
+                    }
+                })
+                .inner;
+            if let Some((remaining, time_label)) = spec.remaining {
+                let (track, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 2.0), Sense::hover());
+                response.accessible_name(time_label);
+                let progress = egui::Rect::from_min_size(
+                    track.min,
+                    vec2(track.width() * remaining.clamp(0.0, 1.0), track.height()),
+                );
+                ui.painter()
+                    .rect_filled(track, 1, fill.lerp_to_gamma(ink, 0.20));
+                ui.painter().rect_filled(progress, 1, indicator);
+            }
+            action
+        })
+        .inner
 }
 
-/// Structured dialog over a viewport-wide backdrop. The caller owns open state
-/// and handles the actions returned by its footer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DialogSize {
+    Compact,
+    #[default]
+    Standard,
+    Wide,
+}
+
+impl DialogSize {
+    fn width(self) -> f32 {
+        match self {
+            Self::Compact => 340.0,
+            Self::Standard => 480.0,
+            Self::Wide => 720.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DialogDismissal {
+    #[default]
+    EscapeOrBackdrop,
+    Escape,
+    Explicit,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DialogOptions<'a> {
+    pub title: &'a str,
+    pub close_label: Option<&'a str>,
+    pub size: DialogSize,
+    pub dismissal: DialogDismissal,
+}
+
+impl<'a> DialogOptions<'a> {
+    pub const fn new(title: &'a str) -> Self {
+        Self {
+            title,
+            close_label: None,
+            size: DialogSize::Standard,
+            dismissal: DialogDismissal::EscapeOrBackdrop,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DialogClose {
+    Header,
+    Content,
+    Backdrop,
+    Escape,
+}
+
+#[derive(Debug)]
+pub struct DialogResponse<A> {
+    pub action: A,
+    pub close: Option<DialogClose>,
+    pub response: Response,
+}
+
+/// A titled modal with independent body and footer slots. The host owns open state and
+/// focus restoration; [`DialogResponse::close`] says how the person dismissed it.
 pub fn dialog<R, A>(
     ctx: &egui::Context,
     id: egui::Id,
     tokens: UiTokens,
-    title: &str,
-    close_label: &str,
+    options: DialogOptions<'_>,
     body: impl FnOnce(&mut Ui) -> R,
     footer: impl FnOnce(&mut Ui, &R) -> A,
-) -> egui::ModalResponse<(A, bool)> {
-    dialog_with_close(ctx, id, tokens, title, Some(close_label), body, footer)
+) -> DialogResponse<A> {
+    let result = render_dialog(ctx, id, tokens, options, body, footer);
+    let (action, header) = result.inner;
+    let close = if header {
+        Some(DialogClose::Header)
+    } else if result.response.should_close() {
+        Some(DialogClose::Content)
+    } else if result.is_top_modal
+        && options.dismissal == DialogDismissal::EscapeOrBackdrop
+        && result.backdrop_response.clicked()
+    {
+        Some(DialogClose::Backdrop)
+    } else if result.is_top_modal
+        && !result.any_popup_open
+        && options.dismissal != DialogDismissal::Explicit
+        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        Some(DialogClose::Escape)
+    } else {
+        None
+    };
+    DialogResponse {
+        action,
+        close,
+        response: result.response,
+    }
 }
 
-/// Structured dialog with an optional header close action.
-pub fn dialog_with_close<R, A>(
+fn render_dialog<R, A>(
     ctx: &egui::Context,
     id: egui::Id,
     tokens: UiTokens,
-    title: &str,
-    close_label: Option<&str>,
+    options: DialogOptions<'_>,
     body: impl FnOnce(&mut Ui) -> R,
     footer: impl FnOnce(&mut Ui, &R) -> A,
 ) -> egui::ModalResponse<(A, bool)> {
-    egui::Modal::new(id)
-        .backdrop_color(egui::Color32::from_black_alpha(160))
+    crate::modal(ctx, id)
         .frame(
-            components::surface_frame(tokens)
+            crate::dialog_frame(ctx)
                 .inner_margin(egui::Margin::same(tokens.density.spacing().xl as i8)),
         )
         .show(ctx, |ui| {
             tokens.scope(ui, None, |ui, tokens| {
-                ui.set_width((ctx.content_rect().width() - 48.0).clamp(120.0, 480.0));
+                ui.set_width((ctx.content_rect().width() - 48.0).clamp(1.0, options.size.width()));
                 let close = ui
                     .allocate_ui_with_layout(
                         vec2(ui.available_width(), tokens.density.row_height()),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            let close = close_label.is_some_and(|label| {
+                            let close = options.close_label.is_some_and(|label| {
                                 let side = tokens.density.row_height();
                                 let response = ui
                                     .add_sized([side, side], egui::Button::new("×"))
@@ -453,7 +687,9 @@ pub fn dialog_with_close<R, A>(
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.add(Label::new(RichText::new(title).heading()).wrap());
+                                    ui.add(
+                                        Label::new(RichText::new(options.title).heading()).wrap(),
+                                    );
                                 },
                             );
                             close
@@ -466,13 +702,7 @@ pub fn dialog_with_close<R, A>(
                     .show(ui, body)
                     .inner;
                 ui.add_space(tokens.density.spacing().lg);
-                let action = ui
-                    .allocate_ui_with_layout(
-                        vec2(ui.available_width(), tokens.density.row_height()),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| footer(ui, &result),
-                    )
-                    .inner;
+                let action = footer(ui, &result);
                 (action, close)
             })
         })
@@ -495,6 +725,95 @@ fn toast_duration_clamps_and_persistent_notices_never_expire() {
 
 #[cfg(test)]
 #[test]
+fn dialog_dismissal_keeps_explicit_confirmations_open_on_escape() {
+    let ctx = egui::Context::default();
+    let render = |dismissal, events| {
+        let close = std::cell::Cell::new(None);
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let result = dialog(
+                    ui.ctx(),
+                    egui::Id::unique("dismissal-policy"),
+                    UiTokens::resolve(ui.ctx()),
+                    DialogOptions {
+                        dismissal,
+                        ..DialogOptions::new("Confirm changes")
+                    },
+                    |_| (),
+                    |_, _| (),
+                );
+                close.set(result.close);
+            },
+        )
+        .drop_without_applying_deltas();
+        close.get()
+    };
+    let escape = |pressed| egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    render(DialogDismissal::Explicit, vec![]);
+    assert_eq!(render(DialogDismissal::Explicit, vec![escape(true)]), None);
+    render(DialogDismissal::Escape, vec![escape(false)]);
+    assert_eq!(
+        render(DialogDismissal::Escape, vec![escape(true)]),
+        Some(DialogClose::Escape)
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn compact_dialog_wraps_its_footer_in_cancel_first_order() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(154.0, 340.0));
+    for pass in 0..3 {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                let dialog = dialog(
+                    ui.ctx(),
+                    egui::Id::unique("compact-form-footer"),
+                    UiTokens::resolve(ui.ctx()),
+                    DialogOptions {
+                        size: DialogSize::Compact,
+                        ..DialogOptions::new("Project")
+                    },
+                    |ui| ui.label("Enter a project name."),
+                    |ui, _| {
+                        crate::dialog_actions(
+                            ui,
+                            "Cancel",
+                            egui::Button::new("Save project"),
+                            crate::Action::Primary,
+                            false,
+                        )
+                    },
+                );
+                if pass > 0 {
+                    let (cancel, save) = dialog.action;
+                    assert!(screen.contains_rect(cancel.rect));
+                    assert!(screen.contains_rect(save.rect));
+                    assert!(cancel.rect.bottom() <= save.rect.top());
+                    assert!(cancel.enabled() && !save.enabled());
+                }
+            },
+        )
+        .drop_without_applying_deltas();
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn clicking_modal_close_reports_cancellation() {
     let ctx = egui::Context::default();
     let mut closed = false;
@@ -513,12 +832,14 @@ fn clicking_modal_close_reports_cancellation() {
                     ui.ctx(),
                     egui::Id::unique("close-test"),
                     UiTokens::resolve(ui.ctx()),
-                    "Session",
-                    "Close dialog",
+                    DialogOptions {
+                        close_label: Some("Close dialog"),
+                        ..DialogOptions::new("Session")
+                    },
                     |ui| ui.label("Body"),
                     |ui, _| ui.button("Done").clicked(),
                 );
-                closed |= modal.inner.1;
+                closed |= modal.close == Some(DialogClose::Header);
             },
         );
         let point = output.shapes.iter().find_map(|s| match &s.shape {

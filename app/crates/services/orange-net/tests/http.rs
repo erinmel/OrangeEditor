@@ -25,6 +25,8 @@ fn server(requests: usize) -> String {
 }
 
 /// The same server answering with another status code.
+// The fixture serves plain HTTP from a loopback listener.
+//noinspection HttpUrlsUsage
 fn server_with(requests: usize, status: u16) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -288,6 +290,8 @@ fn connections_that_cannot_work_are_refused_before_anything_runs() {
     assert_eq!(host.flows().count(), 0);
 }
 
+// The test uses a loopback fixture to exercise a failed TLS handshake.
+//noinspection HttpUrlsUsage
 #[test]
 fn an_https_connection_opens_and_a_failed_handshake_takes_the_failed_route() {
     let mut host = host();
@@ -548,6 +552,8 @@ impl orange_host::SecretStore for Secrets {
 
 /// Accepts one request, hands its head and body to the test and answers with bytes
 /// that are not text.
+// The fixture sends binary data over loopback HTTP.
+//noinspection HttpUrlsUsage
 fn binary_server() -> (String, std::sync::mpsc::Receiver<(String, Vec<u8>)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -754,6 +760,8 @@ fn respond(mut stream: std::net::TcpStream, status: &str, body: &str) {
 /// A token endpoint and an API on one port. Each token request issues `token-<n>` with
 /// `expires_in`; the API accepts only the newest token and, while `reject` is set,
 /// answers 401 once even to that. Every request line and token form is recorded.
+// The fixture serves token and resource responses over loopback HTTP.
+//noinspection HttpUrlsUsage
 fn oauth_server(
     expires_in: u64,
 ) -> (
@@ -928,6 +936,8 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     });
 }
 
+// The test streams a response from its own loopback server.
+//noinspection HttpUrlsUsage
 #[test]
 fn a_streamed_response_reaches_the_graph_line_by_line_as_it_arrives() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

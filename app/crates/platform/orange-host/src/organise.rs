@@ -29,8 +29,8 @@ pub const GROUP_COLORS: [[u8; 3]; 6] = [
     [90, 180, 180],
 ];
 
-/// Nodes drawn together in a named, coloured frame that moves them as one and can be
-/// collapsed to its title. A node is in at most one group.
+/// Nodes and annotations drawn together in a named, coloured frame that moves them as
+/// one and can be collapsed to its title. A node or annotation is in at most one group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub id: String,
@@ -38,6 +38,8 @@ pub struct Group {
     pub color: [u8; 3],
     /// Top-level nodes of the draft, in the order they were grouped.
     pub nodes: Vec<NodeId>,
+    /// Canvas comments enclosed by this frame.
+    pub comments: Vec<String>,
     pub collapsed: bool,
 }
 
@@ -48,6 +50,7 @@ impl Group {
             "name": self.name,
             "color": format!("#{r:02x}{g:02x}{b:02x}"),
             "nodes": self.nodes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            "comments": self.comments,
             "collapsed": self.collapsed,
         })
     }
@@ -72,6 +75,13 @@ impl Group {
                 .flatten()
                 .filter_map(|node| node.as_str()?.parse().ok())
                 .collect(),
+            comments: saved["comments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect(),
             collapsed: saved["collapsed"].as_bool().unwrap_or(false),
         }
     }
@@ -84,7 +94,204 @@ fn group_command(id: &str, group: Option<&Group>) -> DocCommand {
     })
 }
 
+/// A root-canvas annotation stored in the document's editor layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CanvasComment {
+    pub id: String,
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+    pub title: Option<String>,
+    pub icon: String,
+    /// A theme palette key, a semantic note color, or a custom `#RRGGBB` color.
+    pub color: String,
+    pub text: String,
+}
+
+impl CanvasComment {
+    pub const DEFAULT_COLOR: &str = "note-info";
+    pub const DEFAULT_SIZE: [f32; 2] = [244.0, 116.0];
+    pub const MIN_SIZE: [f32; 2] = [120.0, 72.0];
+    pub const MAX_SIZE: [f32; 2] = [2000.0, 1200.0];
+}
+
+pub(crate) fn valid_comment_size(size: [f32; 2]) -> bool {
+    size.iter()
+        .zip(CanvasComment::MIN_SIZE)
+        .zip(CanvasComment::MAX_SIZE)
+        .all(|((&value, min), max)| value.is_finite() && (min..=max).contains(&value))
+}
+
+pub(crate) fn comment_command(id: &str, value: Option<Json>) -> DocCommand {
+    DocCommand::Layout(LayoutCommand::Set {
+        path: vec!["comments".to_owned(), id.to_owned()],
+        value,
+    })
+}
+
 impl Draft {
+    /// Lists the saved canvas annotations, in document order.
+    pub fn comments(&self) -> impl Iterator<Item = CanvasComment> + '_ {
+        self.document()
+            .editor()
+            .get("comments")
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, saved)| {
+                let at = saved["at"].as_array()?;
+                if at.len() != 2 {
+                    return None;
+                }
+                #[expect(clippy::cast_possible_truncation, reason = "canvas positions use f32")]
+                let at = [at[0].as_f64()? as f32, at[1].as_f64()? as f32];
+                if !at.iter().all(|value| value.is_finite()) {
+                    return None;
+                }
+                let size = match saved.get("size") {
+                    None => CanvasComment::DEFAULT_SIZE,
+                    Some(size) => {
+                        let size = size.as_array()?;
+                        if size.len() != 2 {
+                            return None;
+                        }
+                        #[expect(clippy::cast_possible_truncation, reason = "canvas sizes use f32")]
+                        let size = [size[0].as_f64()? as f32, size[1].as_f64()? as f32];
+                        if !valid_comment_size(size) {
+                            return None;
+                        }
+                        size
+                    }
+                };
+                Some(CanvasComment {
+                    id: id.clone(),
+                    at,
+                    size,
+                    title: saved["title"].as_str().map(str::to_owned),
+                    icon: saved["icon"].as_str().unwrap_or("note").to_owned(),
+                    color: saved["color"]
+                        .as_str()
+                        .unwrap_or(CanvasComment::DEFAULT_COLOR)
+                        .to_owned(),
+                    text: saved["text"].as_str()?.to_owned(),
+                })
+            })
+    }
+
+    /// Creates an annotation in one undoable layout edit.
+    pub fn add_comment(&mut self, at: [f32; 2], text: &str) -> Result<String, HostError> {
+        let id = self.fresh_id("comment");
+        self.write_comment(&CanvasComment {
+            id: id.clone(),
+            at,
+            size: CanvasComment::DEFAULT_SIZE,
+            title: None,
+            icon: "note".to_owned(),
+            color: CanvasComment::DEFAULT_COLOR.to_owned(),
+            text: text.to_owned(),
+        })?;
+        Ok(id)
+    }
+
+    /// Copies an annotation to a new position in one undoable layout edit.
+    pub fn duplicate_comment(
+        &mut self,
+        comment: &CanvasComment,
+        at: [f32; 2],
+    ) -> Result<String, HostError> {
+        let id = self.fresh_id("comment");
+        let mut duplicate = comment.clone();
+        duplicate.id.clone_from(&id);
+        duplicate.at = at;
+        self.write_comment(&duplicate)?;
+        Ok(id)
+    }
+
+    /// Updates the content and presentation of an existing annotation.
+    pub fn update_comment(&mut self, comment: &CanvasComment) -> Result<bool, HostError> {
+        if self
+            .document()
+            .editor()
+            .get("comments")
+            .and_then(|comments| comments.get(&comment.id))
+            .is_none()
+        {
+            return Ok(false);
+        }
+        self.write_comment(comment)
+    }
+
+    /// Updates several annotations in one undoable layout edit.
+    pub fn update_comments(&mut self, comments: &[CanvasComment]) -> Result<bool, HostError> {
+        let mut commands = Vec::with_capacity(comments.len());
+        self.append_comment_updates(comments, &mut commands)?;
+        self.layout(commands)
+    }
+
+    pub(crate) fn append_comment_updates(
+        &self,
+        comments: &[CanvasComment],
+        commands: &mut Vec<DocCommand>,
+    ) -> Result<(), HostError> {
+        for comment in comments {
+            if self
+                .document()
+                .editor()
+                .get("comments")
+                .and_then(|saved| saved.get(&comment.id))
+                .is_none()
+            {
+                continue;
+            }
+            if !valid_comment_size(comment.size)
+                || !comment.at.iter().all(|value| value.is_finite())
+            {
+                return Err(HostError::Document("invalid comment geometry".into()));
+            }
+            commands.push(comment_command(
+                &comment.id,
+                Some(Self::comment_layout(comment)),
+            ));
+        }
+        Ok(())
+    }
+
+    fn write_comment(&mut self, comment: &CanvasComment) -> Result<bool, HostError> {
+        if !comment.at.iter().all(|value| value.is_finite()) {
+            return Err(HostError::Document("invalid comment position".into()));
+        }
+        if !valid_comment_size(comment.size) {
+            return Err(HostError::Document("invalid comment size".into()));
+        }
+        self.layout(vec![comment_command(
+            &comment.id,
+            Some(Self::comment_layout(comment)),
+        )])
+    }
+
+    /// Removes an annotation in one undoable layout edit.
+    pub fn remove_comment(&mut self, id: &str) -> Result<bool, HostError> {
+        if self
+            .document()
+            .editor()
+            .get("comments")
+            .and_then(|comments| comments.get(id))
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let mut commands = vec![comment_command(id, None)];
+        for mut group in self.saved_groups() {
+            if group.comments.iter().any(|comment| comment == id) {
+                group.comments.retain(|comment| comment != id);
+                commands.push(group_command(
+                    &group.id,
+                    (!group.nodes.is_empty() || !group.comments.is_empty()).then_some(&group),
+                ));
+            }
+        }
+        self.layout(commands)
+    }
+
     /// The groups of the draft's top level, by name. A group lists only nodes that are
     /// still at the top level, and one with none of them left is not listed: a node
     /// taken into a function or deleted leaves its group, and comes back with an undo.
@@ -100,9 +307,17 @@ impl Draft {
             .map(|(id, saved)| {
                 let mut group = Group::read(id, saved);
                 group.nodes.retain(|node| root.contains_key(node));
+                let comments = self
+                    .document()
+                    .editor()
+                    .get("comments")
+                    .and_then(Json::as_object);
+                group.comments.retain(|comment| {
+                    comments.is_some_and(|comments| comments.contains_key(comment))
+                });
                 group
             })
-            .filter(|group| !group.nodes.is_empty())
+            .filter(|group| !group.nodes.is_empty() || !group.comments.is_empty())
             .collect();
         groups.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
         groups
@@ -133,7 +348,10 @@ impl Draft {
             .map(|group| {
                 let mut kept = group.clone();
                 kept.nodes.retain(|node| !members.contains(node));
-                group_command(&group.id, (!kept.nodes.is_empty()).then_some(&kept))
+                group_command(
+                    &group.id,
+                    (!kept.nodes.is_empty() || !kept.comments.is_empty()).then_some(&kept),
+                )
             })
             .collect();
         let id = self.fresh_id("group");
@@ -143,6 +361,7 @@ impl Draft {
             name: if name.is_empty() { "Group" } else { name }.to_owned(),
             color: GROUP_COLORS[saved.len() % GROUP_COLORS.len()],
             nodes: members,
+            comments: Vec::new(),
             collapsed: false,
         };
         commands.push(group_command(&id, Some(&group)));
@@ -163,7 +382,48 @@ impl Draft {
         if saved == *group {
             return Ok(false);
         }
-        self.layout(vec![group_command(&group.id, Some(group))])
+        let comments = self
+            .document()
+            .editor()
+            .get("comments")
+            .and_then(Json::as_object);
+        if group
+            .comments
+            .iter()
+            .any(|id| comments.is_none_or(|comments| !comments.contains_key(id)))
+        {
+            return Err(HostError::Document(
+                "a group comment must exist in the document".into(),
+            ));
+        }
+        let mut commands = Vec::new();
+        for mut other in self
+            .saved_groups()
+            .into_iter()
+            .filter(|other| other.id != group.id)
+        {
+            let before = other.comments.len();
+            other.comments.retain(|id| !group.comments.contains(id));
+            if other.comments.len() != before {
+                commands.push(group_command(
+                    &other.id,
+                    (!other.nodes.is_empty() || !other.comments.is_empty()).then_some(&other),
+                ));
+            }
+        }
+        commands.push(group_command(&group.id, Some(group)));
+        self.layout(commands)
+    }
+
+    pub(crate) fn comment_layout(comment: &CanvasComment) -> Json {
+        json!({
+            "at": comment.at,
+            "size": comment.size,
+            "title": comment.title,
+            "icon": comment.icon,
+            "color": comment.color,
+            "text": comment.text
+        })
     }
 
     /// Takes a group's frame away, leaving its nodes where they are.

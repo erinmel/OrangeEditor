@@ -1,6 +1,6 @@
 //! Structured editor diagnostics and the runtime log.
 use super::*;
-use crate::controls::{Action, Dropdown as _, Surface};
+use crate::controls::{Action, Surface};
 use orange_host::Diagnostic;
 #[cfg(test)]
 use orange_host::intrinsic;
@@ -432,16 +432,11 @@ impl Editor {
 
     /// Draws the current diagnostics tab in the supplied container.
     pub fn log_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.set_min_height(ui.available_height());
-                if self.log_events {
-                    self.log_content(ui);
-                } else {
-                    self.problems_content(ui);
-                }
-            });
+        if self.log_events {
+            self.log_content(ui);
+        } else {
+            self.problems_content(ui);
+        }
     }
 
     fn log_content(&mut self, ui: &mut egui::Ui) {
@@ -453,15 +448,19 @@ impl Editor {
                     || t("log-all-levels").to_owned(),
                     |level| tf("log-level-selected", &[("level", level.name().into())]),
                 );
-                egui::ComboBox::from_id_salt("log-level-filter")
-                    .width(124.0)
-                    .selected_text(selection)
-                    .show_select(ui, Surface::Panel, |ui| {
-                        ui.selectable_value(&mut self.log_filter, None, t("log-all-levels"));
-                        for level in NoteLevel::ALL {
-                            ui.selectable_value(&mut self.log_filter, Some(level), level.name());
-                        }
-                    });
+                let options = std::iter::once((None, t("log-all-levels")))
+                    .chain(NoteLevel::ALL.map(|level| (Some(level), level.name())))
+                    .collect::<Vec<_>>();
+                let id = ui.make_persistent_id("log-level-filter");
+                orange_ui_controls::select_sized(
+                    ui,
+                    Surface::Panel,
+                    id,
+                    &mut self.log_filter,
+                    &selection,
+                    &options,
+                    Some(124.0),
+                );
                 let trace_label = t(if self.live_trace {
                     "live-trace-on"
                 } else {
@@ -502,7 +501,7 @@ impl Editor {
             },
             |ui| search_field(ui, "log-search", &mut self.log_search, t("search-log")),
         );
-        ui.separator();
+        ui.add_space(6.0);
         let query = orange_host::SearchQuery::new(&self.log_search);
         let mut text = String::new();
         let mut levels = Vec::new();
@@ -539,42 +538,19 @@ impl Editor {
             }));
             return;
         }
-        egui::ScrollArea::vertical()
-            .id_salt("editor-events")
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                let mut layout = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, width: f32| {
-                    let mut job = egui::text::LayoutJob::default();
-                    job.wrap.max_width = width;
-                    let format = |color| egui::TextFormat {
-                        font_id: egui::TextStyle::Monospace.resolve(ui.style()),
-                        color,
-                        ..Default::default()
-                    };
-                    let normal = format(ui.visuals().text_color());
-                    let text = buffer.as_str();
-                    let mut end = 0;
-                    for (range, level) in &levels {
-                        job.append(&text[end..range.start], 0.0, normal.clone());
-                        job.append(&text[range.clone()], 0.0, format(level.color(ui)));
-                        end = range.end;
-                    }
-                    job.append(&text[end..], 0.0, normal);
-                    ui.fonts_mut(|fonts| fonts.layout_job(job))
-                };
-                ui.add(
-                    egui::TextEdit::multiline(&mut text.as_str())
-                        .id(ui.make_persistent_id((
-                            "editor-log-text",
-                            self.log_filter.map(NoteLevel::label),
-                            self.log_search.trim(),
-                        )))
-                        .layouter(&mut layout)
-                        .desired_rows(1)
-                        .desired_width(f32::INFINITY)
-                        .frame(egui::Frame::NONE),
-                );
-            });
+        let text_id = ui.make_persistent_id((
+            "editor-log-text",
+            self.log_filter.map(NoteLevel::label),
+            self.log_search.trim(),
+        ));
+        orange_ui_controls::diagnostics::log(
+            ui,
+            "editor-events",
+            text_id,
+            &text,
+            &levels,
+            |ui, level| level.color(ui),
+        );
     }
 
     fn problems_content(&mut self, ui: &mut egui::Ui) {
@@ -582,26 +558,55 @@ impl Editor {
             ui.weak(t("no-problems"));
             return;
         };
+        let mut select_all = false;
+        let mut copy = false;
         orange_ui_controls::action_row(
             ui,
             120.0,
             |ui| {
+                select_all = icons::button(
+                    ui,
+                    true,
+                    icons::SELECT_ALL,
+                    t("select-visible-problems"),
+                    "",
+                )
+                .clicked();
+                copy = icons::button(
+                    ui,
+                    !self.selected_problems.is_empty(),
+                    icons::COPY,
+                    t("copy-selected-problems"),
+                    "",
+                )
+                .clicked();
+                if icons::button(
+                    ui,
+                    !self.selected_problems.is_empty(),
+                    icons::CLOSE,
+                    t("clear-selection"),
+                    "",
+                )
+                .clicked()
+                {
+                    self.selected_problems.clear();
+                }
                 let filter_text = self
                     .problems_filter
                     .map_or(t("filter-all"), ProblemLevel::label);
-                egui::ComboBox::from_id_salt("problems-filter")
-                    .width(96.0)
-                    .selected_text(filter_text)
-                    .show_select(ui, Surface::Panel, |ui| {
-                        ui.selectable_value(&mut self.problems_filter, None, t("filter-all"));
-                        for level in ProblemLevel::ALL {
-                            ui.selectable_value(
-                                &mut self.problems_filter,
-                                Some(level),
-                                level.label(),
-                            );
-                        }
-                    });
+                let options = std::iter::once((None, t("filter-all")))
+                    .chain(ProblemLevel::ALL.map(|level| (Some(level), level.label())))
+                    .collect::<Vec<_>>();
+                let id = ui.make_persistent_id("problems-filter");
+                orange_ui_controls::select_sized(
+                    ui,
+                    Surface::Panel,
+                    id,
+                    &mut self.problems_filter,
+                    filter_text,
+                    &options,
+                    Some(96.0),
+                );
             },
             |ui| {
                 search_field(
@@ -613,64 +618,33 @@ impl Editor {
             },
         );
         let query = orange_host::SearchQuery::new(&self.problems_search);
-        let visible = ui
-            .horizontal(|ui| {
-                let mut visible = Vec::new();
-                for level in ProblemLevel::ALL {
-                    if self.problems_filter.is_some_and(|wanted| level != wanted) {
-                        continue;
-                    }
-                    visible.extend(
-                        document
-                            .problems
-                            .iter()
-                            .enumerate()
-                            .zip(&document.problem_locations)
-                            .filter(|((_, text), location)| {
-                                location.level == level
-                                    && query.contains([text.as_str(), level.label(), location.code])
-                            })
-                            .map(|((index, text), location)| (index, text, location)),
-                    );
-                }
-                if !self.selected_problems.is_empty() {
-                    let clear = controls::button(
-                        ui,
-                        Surface::Panel,
-                        Action::Menu,
-                        true,
-                        egui::Button::new(t("clear-selection")),
-                    );
-                    if clear.clicked() {
-                        self.selected_problems.clear();
-                    }
-                    let copy_selected = controls::button(
-                        ui,
-                        Surface::Panel,
-                        Action::Menu,
-                        true,
-                        egui::Button::new(t("copy-selected-problems")),
-                    );
-                    if copy_selected.clicked() {
-                        let lines = self
-                            .selected_problems
-                            .iter()
-                            .filter_map(|index| {
-                                document
-                                    .problems
-                                    .get(*index)
-                                    .zip(document.problem_locations.get(*index))
-                                    .map(|(text, location)| location.clipboard_line(text))
-                            })
-                            .collect::<Vec<_>>();
-                        ui.ctx().copy_text(lines.join("\n"));
-                    }
-                }
-                visible
-            })
-            .inner;
-        if !self.selected_problems.is_empty()
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::C))
+        let mut visible = Vec::new();
+        for level in ProblemLevel::ALL {
+            if self.problems_filter.is_some_and(|wanted| level != wanted) {
+                continue;
+            }
+            visible.extend(
+                document
+                    .problems
+                    .iter()
+                    .enumerate()
+                    .zip(&document.problem_locations)
+                    .filter(|((_, text), location)| {
+                        location.level == level
+                            && query.contains([text.as_str(), level.label(), location.code])
+                    })
+                    .map(|((index, text), location)| (index, text, location)),
+            );
+        }
+
+        if select_all {
+            self.selected_problems
+                .extend(visible.iter().map(|(index, _, _)| *index));
+        }
+        if copy
+            || (!self.selected_problems.is_empty()
+                && !ui.ctx().text_edit_focused()
+                && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::C)))
         {
             let lines = self
                 .selected_problems
@@ -680,76 +654,56 @@ impl Editor {
                         .problems
                         .get(*index)
                         .zip(document.problem_locations.get(*index))
-                        .map(|(text, location)| {
-                            let severity = location.level.label();
-                            let code = if location.code.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" [{}]", location.code)
-                            };
-                            let node = location
-                                .node
-                                .map(|node| document.names.node(&node))
-                                .filter(|name| !name.is_empty())
-                                .map(|name| format!("Node: {name}\n"))
-                                .unwrap_or_default();
-                            format!("{severity}{code}\n{node}{text}")
-                        })
+                        .map(|(text, location)| location.clipboard_line(text))
                 })
                 .collect::<Vec<_>>();
-            ui.ctx().copy_text(lines.join("\n\n"));
+            ui.ctx().copy_text(lines.join("\n"));
         }
-        ui.separator();
+        ui.add_space(6.0);
         let mut focus = None;
-        egui::ScrollArea::vertical()
-            .id_salt("editor-problems")
-            .show(ui, |ui| {
-                if visible.is_empty() {
-                    ui.weak(t(if document.problems.is_empty() {
-                        "no-problems"
-                    } else {
-                        "no-problem-results"
-                    }));
+        orange_ui_controls::diagnostics::problems(
+            ui,
+            "editor-problems",
+            visible,
+            t(if document.problems.is_empty() {
+                "no-problems"
+            } else {
+                "no-problem-results"
+            }),
+            |ui, (index, text, location)| {
+                let level = location.level;
+                let mut selected = self.selected_problems.contains(&index);
+                let _ = orange_ui_controls::checkbox(
+                    ui,
+                    Surface::Panel,
+                    orange_ui_controls::CheckStyle::Simple,
+                    &mut selected,
+                    "",
+                );
+                if selected {
+                    self.selected_problems.insert(index);
+                } else {
+                    self.selected_problems.remove(&index);
                 }
-                for (index, text, location) in visible {
-                    let level = location.level;
-                    ui.horizontal_top(|ui| {
-                        let mut selected = self.selected_problems.contains(&index);
-                        let _ = orange_ui_controls::checkbox(
-                            ui,
-                            Surface::Panel,
-                            orange_ui_controls::CheckStyle::Simple,
-                            &mut selected,
-                            "",
+                ui.label(level.icon(ui)).on_hover_text(level.hint());
+                if let Some(node) = location.node {
+                    let label = t("show-node");
+                    let response = icons::button(ui, true, icons::FIT, label, "");
+                    if response.clicked() {
+                        focus = Some((node, location.output.as_ref().map(ToString::to_string)));
+                    }
+                }
+                ui.vertical(|ui| {
+                    ui.add(egui::Label::new(text).wrap().selectable(true));
+                    if !location.code.is_empty() {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(location.code).weak().small())
+                                .selectable(true),
                         );
-                        if selected {
-                            self.selected_problems.insert(index);
-                        } else {
-                            self.selected_problems.remove(&index);
-                        }
-                        ui.label(level.icon(ui)).on_hover_text(level.hint());
-                        if let Some(node) = location.node {
-                            let label = t("show-node");
-                            let response = controls::button(
-                                ui,
-                                Surface::Panel,
-                                Action::Menu,
-                                true,
-                                egui::Button::new(icons::centered(icons::FIT)),
-                            )
-                            .on_hover_text(label);
-                            response.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, true, label)
-                            });
-                            if response.clicked() {
-                                focus =
-                                    Some((node, location.output.as_ref().map(ToString::to_string)));
-                            }
-                        }
-                        ui.add(egui::Label::new(text).wrap().selectable(true));
-                    });
-                }
-            });
+                    }
+                });
+            },
+        );
         if let Some((node, port)) = focus {
             self.canvas.focus_problem(&document.graph, node, port);
         }

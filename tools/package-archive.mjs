@@ -3,6 +3,8 @@
 // orange-packages; both must reproduce app/crates/platform/orange-packages/tests/fixtures/archive-v1.json.
 //
 //   node tools/package-archive.mjs   prints the vector set as JSON
+import process from 'node:process';
+import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
 
 const MAGIC = Buffer.from([0x89, 0x4f, 0x50, 0x4b, 0x47, 0x0d, 0x0a, 0x1a]);

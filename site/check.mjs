@@ -1,3 +1,5 @@
+import process from 'node:process';
+import {Buffer} from 'node:buffer';
 import assert from 'node:assert/strict';
 import {readFile, stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -13,6 +15,7 @@ const catalogue = await readJson('nodes.json');
 const search = await readJson('search.json');
 const spanishSearch = await readJson('es/search.json');
 const sitemap = await read('sitemap.xml');
+assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
 const home = await read('index.html');
 const canonical = html => html.match(/rel="canonical" href="([^"]+)"/)?.[1];
 const base = new URL(canonical(home));
@@ -52,6 +55,7 @@ if (hasDemo) {
 for (const [file, slug] of references) {
   const html = await read('reference/' + slug + '/index.html');
   assert.ok(html.includes('/docs/' + file + '">View Markdown source'));
+  assert.doesNotMatch(html, /<(?:T|Cell|PlanType|Volatility|NodeId|VariableId)>/, file);
 }
 
 for (const path of paths) {

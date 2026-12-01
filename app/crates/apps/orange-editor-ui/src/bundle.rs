@@ -219,22 +219,8 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::remember_archive;
     use orange_host::{HostOptions, PackageKind};
-
-    fn remember_archive() -> Vec<u8> {
-        let manifest = include_bytes!("../../orange-cli/packages/remember/manifest.json");
-        let files = [
-            (
-                "nodes/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/nodes/remember.json").to_vec(),
-            ),
-            (
-                "graphs/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/graphs/remember.json").to_vec(),
-            ),
-        ];
-        orange_host::pack(manifest, &files).unwrap()
-    }
 
     fn store(name: &str) -> std::path::PathBuf {
         let directory = std::env::temp_dir().join(format!(

@@ -56,6 +56,10 @@ workflow runs this build and publishes only `site/dist/`. The checkout's ignore
 rules cover that directory and Cargo's default `target/`. Keep generated
 Rustdoc, JavaScript bindings, and Wasm out of Git.
 
+Exclude `site/dist/` from IDE inspection scopes. The JavaScript and CSS to
+inspect live in `site/assets/` and the site generator modules. Run
+`node site/check.mjs` to validate the generated pages.
+
 ## Render editor node previews
 
 Use the desktop renderer to generate previews with its node palette geometry,
@@ -63,6 +67,10 @@ fonts, icons, and colors in light and dark. The site also takes its light and
 dark colors from the installed editor style. Render once per source revision.
 This needs a wgpu adapter, but it runs without creating a window. Pages uses a
 software Vulkan adapter on its Linux runner.
+
+In RustRover, enable `orange-desktop/documentation` in the Cargo feature
+selector when editing the renderer. This exposes the feature-gated editor
+helpers to the IDE's code analysis.
 
 ```sh
 cargo run --locked -p orange-desktop --features documentation --example docs_node_cards -- .artifacts/native-docs-cards
