@@ -5,6 +5,58 @@
 use super::*;
 use orange_host::intrinsic;
 
+pub(crate) fn menu_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    icon: Option<char>,
+    enabled: bool,
+) -> egui::Response {
+    let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+    ui.add_enabled_ui(enabled, |ui| {
+        if let Some(icon) = icon {
+            orange_ui_controls::menu::row_with_icon(
+                ui,
+                tokens,
+                label,
+                None,
+                false,
+                |ui, rect, ink| {
+                    icons::paint_command(ui, rect, icon, ink);
+                },
+            )
+        } else {
+            orange_ui_controls::menu::row(ui, tokens, label, None, None, false)
+        }
+    })
+    .inner
+}
+
+pub(crate) fn submenu(
+    ui: &mut egui::Ui,
+    label: &str,
+    width: f32,
+    enabled: bool,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+    let trigger = ui
+        .add_enabled_ui(enabled, |ui| {
+            orange_ui_controls::menu::row(ui, tokens, label, None, None, true)
+        })
+        .inner;
+    orange_ui_controls::overlay::show(
+        ui,
+        &trigger,
+        trigger.id.with("submenu"),
+        Some(width),
+        |ui| {
+            ui.set_width(ui.available_width().min(width));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            contents(ui);
+        },
+    );
+}
+
 /// What a right-click was on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
@@ -27,6 +79,7 @@ pub enum MenuTarget {
 #[non_exhaustive]
 pub enum Command {
     AddNode,
+    AddComment,
     Properties,
     Rename,
     Paste,
@@ -135,6 +188,13 @@ impl Editor {
                     "Tab",
                     icons::ADD,
                     true,
+                ),
+                entry(
+                    Command::AddComment,
+                    t("add-canvas-comment"),
+                    "",
+                    icons::COMMENT,
+                    self.function_body.is_none(),
                 ),
                 entry(Command::Paste, t("paste"), "Ctrl+V", icons::PASTE, true),
                 entry(
@@ -361,10 +421,10 @@ impl Editor {
                 self.open_quick_add(None, menu.at, menu.screen);
                 true
             }
+            (Command::AddComment, MenuTarget::Canvas) => self.add_canvas_comment(menu.at),
             (Command::Properties, MenuTarget::Node(node)) => {
                 self.canvas.select(Some(*node));
                 self.panels.properties = true;
-                self.panels.packages = false;
                 true
             }
             (Command::Rename, MenuTarget::Node(node)) => self.begin_node_rename(*node),
@@ -632,14 +692,23 @@ impl Editor {
                             } else {
                                 &shortcut
                             };
-                            if orange_ui_controls::menu_item(
-                                ui,
-                                icons::centered(entry.icon),
-                                entry.label,
-                                shortcut,
-                                entry.enabled,
-                            )
-                            .clicked()
+                            let tokens =
+                                orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
+                            if ui
+                                .add_enabled_ui(entry.enabled, |ui| {
+                                    orange_ui_controls::menu::row_with_icon(
+                                        ui,
+                                        tokens,
+                                        entry.label,
+                                        (!shortcut.is_empty()).then_some(shortcut),
+                                        false,
+                                        |ui, rect, ink| {
+                                            icons::paint_command(ui, rect, entry.icon, ink)
+                                        },
+                                    )
+                                })
+                                .inner
+                                .clicked()
                             {
                                 chosen = Some(entry.command);
                             }
@@ -670,7 +739,7 @@ mod tests {
         let mut editor = Editor::new();
         editor.open_untitled(&mut host, orange_host::new_document().unwrap());
         let sender = editor
-            .add_node_at(&mut host, orange_host::preset::SIGNAL, [0.0, 0.0])
+            .add_node_at(&mut host, preset::SIGNAL, [0.0, 0.0])
             .unwrap();
         let first = editor
             .graph()
@@ -825,6 +894,7 @@ mod tests {
             commands(&editor),
             [
                 Command::AddNode,
+                Command::AddComment,
                 Command::Paste,
                 Command::SelectAll,
                 Command::Group,
@@ -836,7 +906,12 @@ mod tests {
         let entries = editor.menu_entries();
         let group = entries.iter().find(|entry| entry.command == Command::Group);
         assert!(!group.unwrap().enabled);
-        assert!(entries.iter().all(|entry| !entry.shortcut.is_empty()));
+        assert!(
+            entries
+                .iter()
+                .filter(|entry| entry.command != Command::AddComment)
+                .all(|entry| !entry.shortcut.is_empty())
+        );
         // A right-clicked card becomes the selection and gets the card commands.
         editor.open_menu(MenuTarget::Node(id(2)), [0.0, 0.0], egui::Pos2::ZERO);
         assert_eq!(editor.canvas.selection(), [id(2)]);
@@ -853,9 +928,8 @@ mod tests {
             Command::Properties | Command::Rename
         ) || !entry.shortcut.is_empty()));
         editor.panels.properties = false;
-        editor.panels.packages = true;
         assert!(editor.run_command(&mut host, Command::Properties));
-        assert!(editor.panels.properties && !editor.panels.packages);
+        assert!(editor.panels.properties);
         assert_eq!(editor.canvas.selected(), Some(id(2)));
         let wire = ((id(1), "then".to_owned()), (id(2), "in".to_owned()));
         editor.open_menu(MenuTarget::Wire(wire), [0.0, 0.0], egui::Pos2::ZERO);
@@ -1080,7 +1154,7 @@ mod tests {
         // Escape closes it; a right-click on empty canvas opens the canvas menu.
         let _ = frame(&mut editor, &mut host, vec![key(egui::Key::Escape)]);
         assert!(!editor.is_menu_open());
-        for events in right_click(egui::pos2(1200.0, 760.0)) {
+        for events in right_click(egui::pos2(1200.0, 680.0)) {
             let _ = frame(&mut editor, &mut host, events);
         }
         assert_eq!(target(&editor), Some(MenuTarget::Canvas));

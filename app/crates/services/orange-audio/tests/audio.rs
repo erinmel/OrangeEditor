@@ -1025,6 +1025,8 @@ fn added_audio_formats_play_and_finish_through_both_graph_paths() {
     }
 }
 
+// The test serves plain HTTP from a loopback listener.
+//noinspection HttpUrlsUsage
 #[test]
 fn remote_file_plays_before_http_response_finishes() {
     use std::io::{Read, Write};

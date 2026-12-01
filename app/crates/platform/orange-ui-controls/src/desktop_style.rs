@@ -1,80 +1,113 @@
 //! Optional desktop styling. Embedding hosts retain control of their own theme.
-use crate::{CONTROL_RADIUS, Density};
+use crate::{Density, ThemeMode, UiTokens};
 
 pub fn apply_desktop_style(ctx: &egui::Context) {
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        let mut style = (*ctx.style_of(theme)).clone();
-        Density::Compact.apply_style(&mut style);
-        style.spacing.interact_size.x = 32.0;
-        let rgb = egui::Color32::from_rgb;
-        let [
-            panel,
-            dialog,
-            inset,
-            layer,
-            text,
-            muted,
-            border,
-            primary,
-            focus,
-        ] = match theme {
-            egui::Theme::Dark => [
-                rgb(26, 31, 40),
-                rgb(32, 38, 50),
-                rgb(18, 23, 32),
-                rgb(39, 46, 59),
-                rgb(227, 233, 242),
-                rgb(164, 174, 191),
-                rgb(67, 77, 94),
-                rgb(56, 83, 118),
-                rgb(143, 187, 234),
-            ],
-            egui::Theme::Light => [
-                rgb(237, 241, 247),
-                rgb(249, 251, 254),
-                rgb(226, 233, 242),
-                rgb(231, 237, 245),
-                rgb(30, 42, 60),
-                rgb(77, 92, 113),
-                rgb(171, 185, 204),
-                rgb(189, 216, 248),
-                rgb(46, 96, 155),
-            ],
+    apply_desktop_contrast(ctx, false);
+}
+
+/// Applies the desktop palette without changing the host's appearance preference.
+pub fn apply_desktop_contrast(ctx: &egui::Context, high_contrast: bool) {
+    let mode = match ctx.options(|options| options.theme_preference) {
+        egui::ThemePreference::System => ThemeMode::System,
+        egui::ThemePreference::Light => ThemeMode::Light,
+        egui::ThemePreference::Dark => ThemeMode::Dark,
+    };
+    apply_desktop_theme(ctx, mode, high_contrast);
+}
+
+/// Installs the desktop palette and updates native egui widgets in both appearances.
+pub fn apply_desktop_theme(ctx: &egui::Context, mode: ThemeMode, high_contrast: bool) {
+    UiTokens::install_desktop(ctx, mode, high_contrast);
+    for appearance in [egui::Theme::Dark, egui::Theme::Light] {
+        // Keep both OS appearances ready, even when the current preference is fixed.
+        let palette_mode = match mode {
+            ThemeMode::Light | ThemeMode::Dark => ThemeMode::System,
+            _ => mode,
         };
-        let visuals = &mut style.visuals;
-        visuals.panel_fill = panel;
-        visuals.window_fill = dialog;
-        visuals.window_stroke = egui::Stroke::new(1.0, border);
-        visuals.extreme_bg_color = inset;
-        visuals.faint_bg_color = layer;
-        visuals.weak_text_color = Some(muted);
-        visuals.selection.bg_fill = primary;
-        visuals.selection.stroke = egui::Stroke::new(1.0, focus);
-        let widgets = &mut visuals.widgets;
-        for state in [
-            &mut widgets.noninteractive,
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-            &mut widgets.open,
-        ] {
-            state.fg_stroke.color = text;
-            state.corner_radius = CONTROL_RADIUS.into();
-            state.expansion = 0.0;
+        let tokens = UiTokens::for_appearance(ctx, palette_mode, Density::Compact, appearance);
+        let mut style = (*ctx.style_of(appearance)).clone();
+        tokens.apply_style(&mut style);
+        style.spacing.interact_size.x = 32.0;
+        let scroll = &mut style.spacing.scroll;
+        scroll.bar_width = tokens.density.spacing().sm + 1.0;
+        scroll.floating_width = scroll.bar_width * 0.7;
+        scroll.foreground_color = true;
+        scroll.dormant_background_opacity = 0.0;
+        scroll.active_background_opacity = 0.0;
+        scroll.interact_background_opacity = 0.0;
+        if tokens.theme.border_policy == crate::BorderPolicy::HighContrast {
+            scroll.dormant_handle_opacity = 1.0;
+            scroll.active_handle_opacity = 1.0;
+            scroll.interact_handle_opacity = 1.0;
+        } else {
+            let native = egui::style::ScrollStyle::floating();
+            scroll.dormant_handle_opacity = native.dormant_handle_opacity;
+            scroll.active_handle_opacity = native.active_handle_opacity;
+            scroll.interact_handle_opacity = native.interact_handle_opacity;
         }
-        widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border);
-        widgets.inactive.bg_fill = layer;
-        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-        widgets.inactive.bg_stroke = egui::Stroke::NONE;
-        widgets.hovered.bg_fill = layer;
-        widgets.hovered.weak_bg_fill = layer;
-        widgets.hovered.bg_stroke = egui::Stroke::NONE;
-        widgets.active.bg_fill = primary;
-        widgets.active.weak_bg_fill = primary;
-        widgets.active.bg_stroke = egui::Stroke::new(1.0, focus);
-        widgets.open.bg_fill = dialog;
-        widgets.open.weak_bg_fill = dialog;
-        widgets.open.bg_stroke = egui::Stroke::new(1.0, border);
-        ctx.set_style_of(theme, style);
+        ctx.set_style_of(appearance, style);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn high_contrast_updates_both_appearances_and_can_be_reverted() {
+    let ctx = egui::Context::default();
+    apply_desktop_style(&ctx);
+    let modes = [egui::Theme::Light, egui::Theme::Dark];
+    let backgrounds = modes.map(|mode| ctx.style_of(mode).visuals.panel_fill);
+    apply_desktop_contrast(&ctx, true);
+    for (mode, preset) in modes.into_iter().zip([
+        crate::theme::Theme::high_contrast_light(),
+        crate::theme::Theme::high_contrast_dark(),
+    ]) {
+        let style = ctx.style_of(mode);
+        assert_eq!(style.visuals.panel_fill, preset.surface);
+        assert_eq!(style.visuals.text_color(), preset.text);
+        assert_eq!(style.visuals.window_stroke, preset.container_border());
+    }
+    apply_desktop_contrast(&ctx, false);
+    assert_eq!(
+        modes.map(|mode| ctx.style_of(mode).visuals.panel_fill),
+        backgrounds
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn custom_desktop_palette_matches_native_widget_states() {
+    use crate::theme::{TEXT_CONTRAST, Theme, contrast};
+    let ctx = egui::Context::default();
+    apply_desktop_theme(&ctx, ThemeMode::Custom(Theme::BUBBLEGUM), false);
+    let style = ctx.style_of(egui::Theme::Light);
+    let theme = UiTokens::resolve(&ctx).theme;
+    assert_eq!(style.visuals.panel_fill, theme.bg_canvas());
+    assert_eq!(style.visuals.window_stroke, theme.container_border());
+    assert_eq!(style.visuals.widgets.active.bg_stroke, theme.focus_ring);
+    let selection = style.visuals.selection;
+    assert!(contrast(selection.stroke.color, selection.bg_fill) >= TEXT_CONTRAST);
+    for widget in [
+        style.visuals.widgets.inactive,
+        style.visuals.widgets.hovered,
+        style.visuals.widgets.active,
+        style.visuals.widgets.open,
+    ] {
+        assert!(contrast(widget.fg_stroke.color, widget.bg_fill) >= TEXT_CONTRAST);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_frames_respect_independent_window_and_menu_radii() {
+    let ctx = egui::Context::default();
+    apply_desktop_theme(&ctx, ThemeMode::Dark, false);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.visuals.window_corner_radius = 7.into();
+        style.visuals.menu_corner_radius = 3.into();
+    });
+    ctx.run_ui(Default::default(), |ui| {
+        assert_eq!(crate::dialog_frame(ui.ctx()).corner_radius, 7.into());
+        assert_eq!(crate::popup_frame(ui).corner_radius, 3.into());
+    })
+    .drop_without_applying_deltas();
 }

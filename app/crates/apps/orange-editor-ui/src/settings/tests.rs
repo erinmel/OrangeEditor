@@ -30,7 +30,7 @@ fn settings_and_shortcuts_search_accept_localized_and_english_terms() {
         for typed in display {
             let query = orange_host::SearchQuery::new(typed);
             assert!(
-                Section::Display.relevance(&query).is_some(),
+                Section::Canvas.relevance(&query).is_some(),
                 "{tag}: {typed}"
             );
             assert!(
@@ -159,6 +159,7 @@ fn settings_rows_align_controls_and_stack_when_the_column_would_not_fit() {
 #[test]
 fn done_fills_the_sidebar_footer_or_the_compact_footer() {
     for width in [380.0, 960.0] {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         let mut editor = Editor::new();
         editor.settings_open = true;
         editor.settings_tab = Section::Display;
@@ -175,7 +176,7 @@ fn done_fills_the_sidebar_footer_or_the_compact_footer() {
                     ..Default::default()
                 },
                 |ui| {
-                    window = editor.settings_window(ui.ctx()).unwrap();
+                    window = editor.settings_window(ui.ctx(), &mut host).unwrap();
                 },
             );
             let shapes = std::mem::take(&mut output.shapes);
@@ -274,7 +275,35 @@ fn appearance_switches_and_persists_including_system() {
 }
 
 #[test]
+fn obsolete_named_palette_preferences_fall_back_to_the_selected_appearance() {
+    use orange_ui_controls::{UiTokens, theme::Theme};
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new();
+    editor.restore_preferences(
+        &serde_json::json!({"version": 1, "appearance": "light", "appearance_preset": "harbor"}),
+    );
+    editor.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::LIGHT);
+    assert_eq!(
+        ctx.style_of(egui::Theme::Dark).visuals.panel_fill,
+        Theme::DARK.surface
+    );
+    let saved = editor.preferences();
+    assert_eq!(saved["appearance"], "light");
+    assert!(saved.get("appearance_preset").is_none());
+    let mut restored = Editor::new();
+    restored.restore_preferences(&saved);
+    restored.high_contrast = true;
+    restored.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::high_contrast_light());
+    restored.high_contrast = false;
+    restored.apply_appearance(&ctx);
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::LIGHT);
+}
+
+#[test]
 fn one_search_filters_keyboard_shortcuts_on_a_compact_window() {
+    let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.settings_open = true;
     editor.settings_tab = Section::Shortcuts;
@@ -288,11 +317,11 @@ fn one_search_filters_keyboard_shortcuts_on_a_compact_window() {
             ..Default::default()
         },
         |ui| {
-            editor.settings_window(ui.ctx()).unwrap();
+            editor.settings_window(ui.ctx(), &mut host).unwrap();
         },
     )
     .drop_without_applying_deltas();
-    assert_eq!(editor.settings_tab, Section::Display);
+    assert_eq!(editor.settings_tab, Section::Canvas);
 
     editor.settings_search = editor.canvas.keys.label("save-as");
     let mut found = false;
@@ -303,7 +332,7 @@ fn one_search_filters_keyboard_shortcuts_on_a_compact_window() {
                 ..Default::default()
             },
             |ui| {
-                let rect = editor.settings_window(ui.ctx()).unwrap();
+                let rect = editor.settings_window(ui.ctx(), &mut host).unwrap();
                 assert!(rect.width() < screen.width());
             },
         );
@@ -395,7 +424,32 @@ fn interface_scale_changes_only_after_selecting_a_dropdown_option() {
 }
 
 #[test]
+fn node_search_settings_show_the_selected_result_style() {
+    let (host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new();
+    icons::install(&ctx);
+    for preview in [false, true] {
+        editor.node_search_previews = preview;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            editor.node_search_settings(ui, &host);
+        });
+        let visible = |label| {
+            output.shapes.iter().any(|shape| {
+                matches!(
+                    &shape.shape, egui::Shape::Text(text) if text.galley.text().contains(label)
+                )
+            })
+        };
+        assert!(visible(t("canvas-comment")));
+        assert_eq!(visible(t("canvas-comment-help")), preview);
+        output.drop_without_applying_deltas();
+    }
+}
+
+#[test]
 fn changing_settings_sections_preserves_window_width() {
+    let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.settings_open = true;
     let context = egui::Context::default();
@@ -404,8 +458,10 @@ fn changing_settings_sections_preserves_window_width() {
     let mut shortcut_is_readable = false;
     for section in [
         Section::Search,
+        Section::NodeSearch,
         Section::Shortcuts,
         Section::Display,
+        Section::Extensions,
         Section::Search,
     ] {
         editor.settings_tab = section;
@@ -419,7 +475,7 @@ fn changing_settings_sections_preserves_window_width() {
                     ..Default::default()
                 },
                 |ui| {
-                    let rect = editor.settings_window(ui.ctx()).unwrap();
+                    let rect = editor.settings_window(ui.ctx(), &mut host).unwrap();
                     widths.push(rect.width());
                 },
             );
@@ -440,6 +496,7 @@ fn changing_settings_sections_preserves_window_width() {
 #[test]
 fn shortcut_columns_stay_aligned_and_the_binding_opens_the_editor() {
     for [width, height] in [[1200.0, 800.0], [490.0, 470.0]] {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         let mut editor = Editor::new();
         editor.settings_open = true;
         editor.settings_tab = Section::Shortcuts;
@@ -458,7 +515,7 @@ fn shortcut_columns_stay_aligned_and_the_binding_opens_the_editor() {
                     ..Default::default()
                 },
                 |ui| {
-                    let _ = editor.settings_window(ui.ctx());
+                    let _ = editor.settings_window(ui.ctx(), &mut host);
                 },
             );
             let shapes = std::mem::take(&mut output.shapes);
@@ -506,9 +563,11 @@ fn shortcut_columns_stay_aligned_and_the_binding_opens_the_editor() {
 }
 
 #[test]
-fn settings_title_uses_strong_text_and_general_exposes_the_preview_preference() {
+fn settings_search_opens_the_preview_preference_and_preserves_title_contrast() {
+    let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.settings_open = true;
+    editor.settings_search = t("preview-node-cards").to_owned();
     let ctx = egui::Context::default();
     theme::apply(&ctx);
     let expected = ctx.style_of(ctx.theme()).visuals.strong_text_color();
@@ -517,7 +576,7 @@ fn settings_title_uses_strong_text_and_general_exposes_the_preview_preference() 
     let mut seen_preview = false;
     for _ in 0..3 {
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            editor.settings_window(ui.ctx()).unwrap();
+            editor.settings_window(ui.ctx(), &mut host).unwrap();
         });
         for shape in &output.shapes {
             if let egui::Shape::Text(text) = &shape.shape {
@@ -537,5 +596,6 @@ fn settings_title_uses_strong_text_and_general_exposes_the_preview_preference() 
         }
         output.drop_without_applying_deltas();
     }
+    assert_eq!(editor.settings_tab, Section::NodeSearch);
     assert!(seen_title && seen_names && seen_preview);
 }

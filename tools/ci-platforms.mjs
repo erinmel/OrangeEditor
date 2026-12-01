@@ -1,3 +1,4 @@
+import process from 'node:process';
 import {pathToFileURL} from 'node:url';
 
 // Native tests: each host triple is asserted against rustc before running Cargo.

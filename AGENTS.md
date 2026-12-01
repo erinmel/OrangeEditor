@@ -6,7 +6,7 @@ Plans, task notes, logs and reviews belong in the ignored `.artifacts/`, never i
 
 ## Implementation rules
 
-- Rust only; no game engine (ADR-02). OrangeEditor is a foundation: an embeddable core plus a separate egui editor UI (ADR-21). Pin exact dependency versions and verify APIs from versioned rustdoc or release-tag source, never main-branch or `latest` examples.
+- Rust only; OrangeEditor itself has no game-engine dependency (ADR-02). It is a domain-neutral foundation: an embeddable core plus a separate egui editor UI (ADR-21) that downstream products may host inside a game engine or another application. Pin exact dependency versions and verify APIs from versioned rustdoc or release-tag source, never main-branch or `latest` examples.
 - Toolchain: Rust 1.99.1 via rustup; MSRV 1.97.1 ([docs/10-development.md](docs/10-development.md)).
 - Expansion plugins are installed product packages. Crates that downstream products build on the core, and AI development tools, are separate concepts.
 - Graph semantics are normative in `docs/11-graph-language.md` and the document format in `docs/12-graph-data-structures.md`. Keep rules, diagnostics, tests and ADRs consistent. Packages extend the language only through 11 §16.

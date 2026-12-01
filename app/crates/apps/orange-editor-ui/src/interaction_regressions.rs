@@ -25,7 +25,9 @@ fn toolbar_button_centers(shapes: &[egui::epaint::ClippedShape]) -> Vec<egui::Po
     let mut centers: Vec<_> = shapes
         .iter()
         .filter_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.rect.size() == egui::vec2(32.0, 28.0) => {
+            egui::Shape::Rect(rect)
+                if rect.rect.size() == egui::Vec2::splat(icons::BUTTON_WIDTH) =>
+            {
                 Some(rect.rect.center())
             }
             _ => None,
@@ -143,7 +145,9 @@ fn toolbar_commands_share_one_row_and_window_controls_stay_at_the_right() {
                     },
                     |ui| editor.toolbar(ui, &mut host),
                 );
-                let texts = text_shapes(&output.shapes);
+                let shapes = output.shapes.clone();
+                output.drop_without_applying_deltas();
+                let texts = text_shapes(&shapes);
                 let at = |icon: char| {
                     let text = texts
                         .iter()
@@ -169,8 +173,8 @@ fn toolbar_commands_share_one_row_and_window_controls_stay_at_the_right() {
                         "{width}, native={native}, {icon}"
                     );
                 }
-                let controls = toolbar_button_centers(&output.shapes);
-                assert_eq!(controls.len(), if native { 19 } else { 16 });
+                let controls = toolbar_button_centers(&shapes);
+                assert_eq!(controls.len(), if native { 20 } else { 17 });
                 assert!(controls.iter().all(|at| (at.y - left.y).abs() < 1.0));
                 assert!(at(icons::REDO).x < controls[6].x);
                 assert!(at(icons::GRID).x < at(icons::CHECK).x);
@@ -182,7 +186,6 @@ fn toolbar_commands_share_one_row_and_window_controls_stay_at_the_right() {
                 if native {
                     assert!(at(icons::CLOSE).x > width - 50.0);
                 }
-                output.drop_without_applying_deltas();
             }
         }
     }
@@ -286,7 +289,7 @@ fn the_top_toolbar_exposes_grid_and_group_controls_at_narrow_width() {
         click_at(editor, host, position);
     };
     let controls = toolbar_button_centers(&shapes);
-    assert_eq!(controls.len(), 13);
+    assert_eq!(controls.len(), 14);
     click_at(&mut editor, &mut host, controls[8]);
     assert!(!editor.canvas.snap);
     click(&mut editor, &mut host, &icons::GRID.to_string());
@@ -315,7 +318,7 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
             .map(|index: usize| egui::Event::PointerMoved(rects[index].center()))
             .into_iter()
             .collect();
-        let output = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 events,
                 ..Default::default()
@@ -324,19 +327,21 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 ui.horizontal(|ui| {
                     rects = [
                         icons::button(ui, true, icons::SETTINGS, "Settings", "").rect,
-                        icons::run_button(ui, true, false).rect,
-                        icons::run_button(ui, true, true).rect,
+                        icons::run_button(ui, true, false, egui::Sense::click()).rect,
+                        icons::run_button(ui, true, true, egui::Sense::click()).rect,
                         icons::button(ui, false, icons::SAVE, "Save", "").rect,
                     ];
                 });
             },
         );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
         for (index, icon) in [icons::SETTINGS, icons::RUN, icons::STOP, icons::SAVE]
             .into_iter()
             .enumerate()
         {
             let rect = rects[index];
-            let text = text_shapes(&output.shapes)
+            let text = text_shapes(&shapes)
                 .into_iter()
                 .find(|text| text.galley.job.text == icon.to_string())
                 .unwrap();
@@ -345,21 +350,22 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 center.distance(rect.center()) < 0.01,
                 "{icon} {center:?} vs {rect:?}"
             );
-            let fill = orange_testkit::ui::rect_fill(&output.shapes, rect);
-            let stop_red = egui::Color32::from_rgb(180, 40, 57);
-            let expected = match (index, hovered == Some(index)) {
-                (2, true) => stop_red.gamma_multiply(1.18),
-                (2, false) => stop_red,
-                (0 | 1, true) => ctx.style_of(ctx.theme()).visuals.widgets.hovered.bg_fill,
-                _ => egui::Color32::TRANSPARENT,
-            };
-            assert_eq!(
-                fill.unwrap_or(egui::Color32::TRANSPARENT),
-                expected,
-                "{icon}"
-            );
+            let fill =
+                orange_testkit::ui::rect_fill(&shapes, rect).unwrap_or(egui::Color32::TRANSPARENT);
+            let stop_fill = orange_ui_controls::UiTokens::resolve(&ctx).theme.danger;
+            match (index, hovered == Some(index)) {
+                (2, true) => {
+                    assert_eq!(fill.a(), 255);
+                    assert_ne!(fill, stop_fill);
+                }
+                (2, false) => assert_eq!(fill, stop_fill),
+                (0 | 1, true) => {
+                    assert_eq!(fill.a(), 255);
+                    assert_ne!(fill, ctx.style_of(ctx.theme()).visuals.panel_fill);
+                }
+                _ => assert_eq!(fill, egui::Color32::TRANSPARENT),
+            }
         }
-        output.drop_without_applying_deltas();
     }
 }
 

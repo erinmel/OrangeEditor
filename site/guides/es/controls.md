@@ -71,7 +71,7 @@ if result.inner || result.should_close() {
 }
 ```
 
-[Menú en Rustdoc](@shared/api/orange_ui_controls/components/fn.menu.html) · [Modal en Rustdoc](@shared/api/orange_ui_controls/fn.modal.html)
+[Menú en Rustdoc](@shared/api/orange_ui_controls/menu/fn.show.html) · [Modal en Rustdoc](@shared/api/orange_ui_controls/fn.modal.html)
 
 <h2 id="meters-and-charts">Medidores y gráficas</h2>
 

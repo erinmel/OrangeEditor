@@ -360,7 +360,7 @@ L02c trigonometry, float predicates and XOR (2026-11-08): seventeen more `T: flo
 definitions join [12 §4.3](12-graph-data-structures.md). `sine`, `cosine`,
 `tangent`, `arcsine`, `arccosine`, `arctangent` and `arctangent2(y, x)` work in
 radians, return `$T` and take `float_policy`. Under `finite`, non-finite inputs
-fault first; `arcsine`/`arccosine` outside [-1, 1] is `core/Domain`. Inverse
+fault first; `arcsine`/`arccosine` outside `[-1, 1]` is `core/Domain`. Inverse
 results lie in the principal ranges, and `arctangent2` follows the IEEE signed-zero
 quadrant rules (atan2(±0, -x) is ±π; atan2(±0, +0) is ±0). They use the platform
 library, so last-bit results are platform-scoped like the logarithms.
@@ -524,8 +524,8 @@ Building or editing JSON values is not part of this slice.
 ### 5.11 Colors and timestamps
 
 Bundled color operations share the nominal `org.orange.color/rgba@1` record.
-Its required red, green, blue and alpha channels are whole numbers from 0 to
-255. Color forwards a chosen or wired color. Make RGBA defaults to opaque
+Its required red, green, blue and alpha channels are whole numbers from 0 to 255.
+Color forwards a chosen or wired color. Make RGBA defaults to opaque
 black. Split RGBA exposes every channel. Parse Hex Color accepts six or eight
 hexadecimal digits with an optional leading hash and defaults alpha to 255
 for RGB. Format Hex Color writes uppercase `#RRGGBBAA` and preserves RGB even

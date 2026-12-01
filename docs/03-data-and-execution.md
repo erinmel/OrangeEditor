@@ -39,8 +39,8 @@ identity, event IDs and ordinary payload schemas from the host document/registry
 foreign domains, unsupported/resource payloads and incompatible plan schemas
 are refused without invoking executable providers. A Run starts with a compatible
 workspace snapshot and explicitly attaches one bus endpoint. Only its checked
-workspace events can be sent; only checked On Event/potential Await references
-subscribe. Bus identity and Run identity never reuse. Broadcast targets **other
+workspace events can be sent. Only checked On Event and potential Await
+references subscribe to those events. Bus and Run identities are never reused. Broadcast targets **other
 runs**, excluding its source. No changes to saved event/Emit signatures are made.
 
 `Run::pump_with_workspace_bus(&mut bus, budget)` borrows that bus while executing
@@ -400,9 +400,9 @@ pump, including when it has no other input. Cancelling a stream does not wait fo
 an in-flight worker pull. The worker retains the producer until that pull returns,
 and the run rejects any late completion for the closed demand.
 
-No next pull occurs while the current body owns any work. Break/Return/Race/stop
-close unfinished consumers/cursors, even when acquisition belonged to an ancestor;
-Continue retains the cursor until body cleanup completes. Host revocation cancels
+The next pull waits until the current body finishes its work. Break, Return, Race,
+and stop close unfinished consumers and cursors, even when an ancestor acquired
+them. The Continue route retains the cursor until body cleanup completes. Host revocation cancels
 accepted unpublished work. Producer panic closes the stream before unwinding into
 the existing interrupted-pump policy.
 
@@ -1031,7 +1031,7 @@ Trigonometry, IEEE comparisons and the remaining casts remain open.
 
 Seventeen more strict f32/f64 operations (12 §4.3, 11 §5.6) share the L02b binding
 and evaluation path. Trigonometry keeps the finite/IEEE policy; inverse sine and
-cosine outside [-1, 1] report `core/Domain` under finite policy. The ten predicates
+cosine outside `[-1, 1]` report `core/Domain` under finite policy. The ten predicates
 return bool for every input, NaN included, and have no policy. Boolean `xor` is an
 eager scalar kernel beside `not`. No allocation, registry read or host call occurs
 during evaluation. Only the remaining numeric casts are left in L02.

@@ -15,6 +15,9 @@ pub const UNDO: char = '\u{e166}'; // undo
 pub const REDO: char = '\u{e15a}'; // redo
 pub const GROUP: char = '\u{e162}'; // select_all
 pub const UNGROUP: char = '\u{f731}'; // ungroup
+pub(crate) const TYPES: char = '\u{e72c}'; // category
+pub(crate) const CONNECTIONS: char = '\u{efe6}'; // cable
+pub(crate) const COMMENT: char = '\u{f040}'; // note_alt
 pub const FUNCTION: char = '\u{e24a}'; // functions
 pub const ARRANGE: char = '\u{e97a}'; // account_tree
 pub const VARIABLE: char = '\u{ead3}'; // data_object
@@ -26,17 +29,22 @@ pub const DUPLICATE: char = '\u{e03c}'; // library_add
 pub const DISCONNECT: char = '\u{e16f}'; // link_off
 pub const SELECT_ALL: char = '\u{e6fa}'; // select_window
 pub const RUN: char = '\u{e037}'; // play_arrow
+pub(crate) const RUN_LOG: char = '\u{e1c4}'; // play_circle
 pub const STOP: char = '\u{e047}'; // stop
 pub const WATCH: char = '\u{e8f4}'; // visibility
 pub const NODES: char = '\u{f716}'; // left_panel_open
 pub(crate) const NODE: char = '\u{e87b}'; // extension
 pub const PROPERTIES: char = '\u{e429}'; // tune
 pub const PACKAGES: char = '\u{f569}'; // package_2
+pub(crate) const IMPORT_PACKAGE: char = '\u{e168}'; // move_to_inbox
+pub(crate) const SHARE: char = '\u{e80d}'; // share
+pub(crate) const FULL_ACCESS: char = '\u{ef3d}'; // admin_panel_settings
 pub const LOG: char = '\u{eb8e}'; // terminal
 pub const SNAP: char = '\u{f016}'; // grid_4x4
 pub const GRID: char = '\u{e9b0}'; // grid_view
 pub const FIT: char = '\u{ea10}'; // fit_screen
-pub const ACTUAL_SIZE: char = '\u{e8ff}'; // zoom_in
+pub const ACTUAL_SIZE: char = '\u{efcd}'; // 1x_mobiledata
+pub(crate) const ZOOM: char = '\u{e8ff}'; // zoom_in
 pub const LANGUAGE: char = '\u{e8e2}'; // translate
 pub const DISPLAY: char = '\u{e30c}'; // desktop_windows
 pub const EXPAND: char = '\u{e5cc}'; // chevron_right
@@ -54,6 +62,7 @@ pub const LEFT_CLOSE: char = '\u{f717}'; // left_panel_close
 pub const RIGHT_OPEN: char = '\u{f704}'; // right_panel_open
 pub const RIGHT_CLOSE: char = '\u{f705}'; // right_panel_close
 pub const FLOW: char = '\u{e5c8}'; // arrow_forward
+pub(crate) const GRAPH_INFO: char = '\u{e873}'; // description
 pub const ERROR: char = '\u{f8b6}'; // error
 pub const WARNING: char = '\u{f083}'; // warning
 pub const MATH: char = '\u{ea5f}'; // calculate
@@ -77,6 +86,9 @@ pub const ALL: &[char] = &[
     GROUP,
     UNGROUP,
     FUNCTION,
+    TYPES,
+    CONNECTIONS,
+    COMMENT,
     ARRANGE,
     VARIABLE,
     ADD,
@@ -89,17 +101,22 @@ pub const ALL: &[char] = &[
     SELECT_ALL,
     CHECK,
     RUN,
+    RUN_LOG,
     STOP,
     WATCH,
     NODES,
     NODE,
     PROPERTIES,
     PACKAGES,
+    IMPORT_PACKAGE,
+    SHARE,
+    FULL_ACCESS,
     LOG,
     FIT,
     SNAP,
     GRID,
     ACTUAL_SIZE,
+    ZOOM,
     LANGUAGE,
     DISPLAY,
     KEYBOARD,
@@ -120,6 +137,7 @@ pub const ALL: &[char] = &[
     RIGHT_OPEN,
     RIGHT_CLOSE,
     FLOW,
+    GRAPH_INFO,
     ERROR,
     WARNING,
     SEARCH,
@@ -160,7 +178,7 @@ pub(crate) fn centered(icon: char) -> egui::Atom<'static> {
     shared::slot(move |ui, rect, color| paint_command(ui, rect, icon, color))
 }
 
-fn paint_command(ui: &egui::Ui, rect: egui::Rect, icon: char, color: egui::Color32) {
+pub(crate) fn paint_command(ui: &egui::Ui, rect: egui::Rect, icon: char, color: egui::Color32) {
     let painter = ui
         .ctx()
         .data(|data| data.get_temp::<Arc<CommandPainter>>(command_painter_id()));
@@ -180,12 +198,14 @@ fn button_face(
     icon: char,
     icon_color: Option<egui::Color32>,
     idle_fill: Option<egui::Color32>,
+    sense: egui::Sense,
 ) -> egui::Response {
-    orange_ui_controls::icon_button(
+    orange_ui_controls::icon_button_with_sense(
         ui,
         BUTTON_WIDTH,
         icon_color,
         idle_fill,
+        sense,
         |ui, rect, color| {
             paint_command(ui, rect, icon, color);
         },
@@ -234,31 +254,18 @@ fn tooltip(label: &str, shortcut: &str) -> String {
     }
 }
 
-pub(crate) fn dock_toggle(
-    ui: &mut egui::Ui,
-    open: bool,
-    side: egui::Align,
-    label: &str,
-    shortcut: &str,
-) -> egui::Response {
-    let icon = match (side, open) {
-        (egui::Align::Min, false) => NODES,
-        (egui::Align::Min, true) => LEFT_CLOSE,
-        (_, false) => RIGHT_OPEN,
-        (_, true) => RIGHT_CLOSE,
-    };
-    toggle_button(ui, icon, open, label, shortcut)
-}
-
-pub(crate) fn toggle_button(
+pub(crate) fn toggle_button_with_sense(
     ui: &mut egui::Ui,
     icon: char,
     active: bool,
     label: &str,
     shortcut: &str,
+    sense: egui::Sense,
 ) -> egui::Response {
-    let fill = active.then_some(ui.visuals().selection.bg_fill);
-    let response = button_face(ui, icon, None, fill);
+    let colors = orange_ui_controls::ControlColors::of(ui);
+    let fill = active.then(|| colors.accent_state_fill(ui.visuals().panel_fill));
+    let color = fill.map(|fill| colors.accent_state_ink(fill));
+    let response = button_face(ui, icon, color, fill, sense);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     response.on_hover_text(tooltip(label, shortcut))
 }
@@ -271,9 +278,20 @@ pub(crate) fn button(
     what: &str,
     shortcut: &str,
 ) -> egui::Response {
+    button_with_sense(ui, enabled, icon, what, shortcut, egui::Sense::click())
+}
+
+pub(crate) fn button_with_sense(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    icon: char,
+    what: &str,
+    shortcut: &str,
+    sense: egui::Sense,
+) -> egui::Response {
     let tip = tooltip(what, shortcut);
     let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
-        button_face(ui, icon, None, None)
+        button_face(ui, icon, None, None, sense)
     });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, what));
     response
@@ -282,24 +300,36 @@ pub(crate) fn button(
 }
 
 /// The execution control keeps its state colors while sharing the toolbar layout.
-pub(crate) fn run_button(ui: &mut egui::Ui, enabled: bool, running: bool) -> egui::Response {
+pub(crate) fn run_button(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    running: bool,
+    sense: egui::Sense,
+) -> egui::Response {
     let (icon, label) = if running {
         (STOP, t("stop"))
     } else {
         (RUN, t("run"))
     };
+    let theme = orange_ui_controls::UiTokens::resolve(ui.ctx()).theme;
+    let fill = running.then_some(theme.danger);
     let color = if !enabled {
-        ui.visuals().weak_text_color()
+        theme.text_muted
     } else if running {
-        egui::Color32::from_gray(246)
-    } else if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(108, 216, 150)
+        orange_ui_controls::theme::ensure_contrast(
+            theme.text,
+            theme.danger,
+            orange_ui_controls::theme::TEXT_CONTRAST,
+        )
     } else {
-        egui::Color32::from_rgb(20, 116, 62)
+        orange_ui_controls::theme::ensure_contrast(
+            theme.tip,
+            ui.visuals().panel_fill,
+            orange_ui_controls::theme::UI_CONTRAST,
+        )
     };
-    let fill = running.then_some(egui::Color32::from_rgb(180, 40, 57));
     let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
-        button_face(ui, icon, Some(color), fill)
+        button_face(ui, icon, Some(color), fill, sense)
     });
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     response

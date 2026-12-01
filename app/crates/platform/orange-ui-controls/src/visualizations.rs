@@ -1,5 +1,5 @@
-//! Theme-aware data visualizations that are independent of application semantics.
-use super::{Surface, Theme};
+//! ControlColors-aware data visualizations that are independent of application semantics.
+use super::{ControlColors, Surface};
 use egui::{Color32, Rect, Response, Sense, Stroke, Ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,10 +54,9 @@ impl LevelMeter {
     }
 
     pub fn paint(self, ui: &mut Ui, surface: Surface, rect: Rect, colors: MeterColors) -> Response {
-        let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-        let rect = rect.intersect(response_rect);
+        let response = ui.allocate_rect(rect, Sense::hover());
         if ui.is_rect_visible(rect) {
-            let theme = Theme::of(ui);
+            let theme = ControlColors::of(ui);
             let idle = theme.background(surface).lerp_to_gamma(theme.text, 0.10);
             let painter = ui.painter();
             painter.rect(
@@ -174,39 +173,80 @@ pub fn chart(
     representation: ChartRepresentation,
     values: &[f32],
 ) -> Response {
-    let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    let rect = rect.intersect(response_rect);
+    chart_styled(
+        ui,
+        surface,
+        rect,
+        orientation,
+        representation,
+        values,
+        ChartStyle::default(),
+    )
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChartStyle {
+    pub data: Option<Color32>,
+    pub background: Option<Color32>,
+    pub border: Option<Color32>,
+}
+
+fn normalized_sample(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, 1.0)
+    }
+}
+
+pub fn chart_styled(
+    ui: &mut Ui,
+    surface: Surface,
+    rect: Rect,
+    orientation: ChartOrientation,
+    representation: ChartRepresentation,
+    values: &[f32],
+    style: ChartStyle,
+) -> Response {
+    let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
-        let theme = Theme::of(ui);
-        let painter = ui.painter();
+        let theme = ControlColors::of(ui);
+        let painter = ui.painter_at(rect);
+        let color = style.data.unwrap_or(theme.primary);
         painter.rect(
             rect,
             3,
-            theme.background(surface).lerp_to_gamma(theme.text, 0.08),
-            Stroke::new(1.0, theme.border),
+            style
+                .background
+                .unwrap_or_else(|| theme.background(surface).lerp_to_gamma(theme.text, 0.08)),
+            Stroke::new(1.0, style.border.unwrap_or(theme.border)),
             egui::StrokeKind::Inside,
         );
-        let points: Vec<_> = values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let fraction = value.clamp(0.0, 1.0);
-                match orientation {
-                    ChartOrientation::Horizontal => egui::pos2(
-                        egui::lerp(rect.x_range(), (index as f32 + 0.5) / values.len() as f32),
-                        egui::lerp(rect.y_range(), 1.0 - fraction),
-                    ),
-                    ChartOrientation::Vertical => egui::pos2(
-                        egui::lerp(rect.x_range(), fraction),
-                        egui::lerp(rect.y_range(), (index as f32 + 0.5) / values.len() as f32),
-                    ),
-                }
-            })
-            .collect();
+        let points = || {
+            values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    let fraction = normalized_sample(*value);
+                    let along = (index as f32 + 0.5) / values.len() as f32;
+                    match orientation {
+                        ChartOrientation::Horizontal => egui::pos2(
+                            egui::lerp(rect.x_range(), along),
+                            egui::lerp(rect.y_range(), 1.0 - fraction),
+                        ),
+                        ChartOrientation::Vertical => egui::pos2(
+                            egui::lerp(rect.x_range(), fraction),
+                            egui::lerp(rect.y_range(), along),
+                        ),
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
         match representation {
             ChartRepresentation::Bars => {
+                let fill = color.gamma_multiply(0.85);
                 for (index, value) in values.iter().enumerate() {
-                    let fraction = value.clamp(0.0, 1.0);
+                    let fraction = normalized_sample(*value);
                     let bar = match orientation {
                         ChartOrientation::Horizontal => Rect::from_min_max(
                             egui::pos2(
@@ -235,27 +275,30 @@ pub fn chart(
                             ),
                         ),
                     };
-                    painter.rect_filled(bar, 1, theme.primary.gamma_multiply(0.85));
+                    if painter.clip_rect().intersects(bar) {
+                        painter.rect_filled(bar, 1, fill);
+                    }
                 }
             }
             ChartRepresentation::Line => {
-                painter.add(egui::Shape::line(points, Stroke::new(1.5, theme.primary)));
+                painter.add(egui::Shape::line(points(), Stroke::new(1.5, color)));
             }
             ChartRepresentation::Area => {
-                if let Some(first) = points.first() {
-                    let mut area = points.clone();
-                    area.push(egui::pos2(
-                        points.last().copied().unwrap_or(*first).x,
-                        rect.bottom(),
-                    ));
-                    area.push(egui::pos2(first.x, rect.bottom()));
+                let points = points();
+                let fill = color.gamma_multiply(0.35);
+                let baseline = |point: egui::Pos2| match orientation {
+                    ChartOrientation::Horizontal => egui::pos2(point.x, rect.bottom()),
+                    ChartOrientation::Vertical => egui::pos2(rect.left(), point.y),
+                };
+                for pair in points.windows(2) {
+                    let (first, next) = (pair[0], pair[1]);
                     painter.add(egui::Shape::convex_polygon(
-                        area,
-                        theme.primary.gamma_multiply(0.35),
+                        vec![first, next, baseline(next), baseline(first)],
+                        fill,
                         Stroke::NONE,
                     ));
                 }
-                painter.add(egui::Shape::line(points, Stroke::new(1.5, theme.primary)));
+                painter.add(egui::Shape::line(points, Stroke::new(1.5, color)));
             }
         }
     }
@@ -264,20 +307,9 @@ pub fn chart(
 
 /// Paints a line chart over an existing plot without replacing its frame or background.
 pub fn line_overlay(ui: &mut Ui, rect: Rect, values: &[f32], stroke: Stroke) -> Response {
-    let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    let rect = rect.intersect(response_rect);
-    if ui.is_rect_visible(rect) && values.len() > 1 {
-        let points: Vec<_> = values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                egui::pos2(
-                    egui::lerp(rect.x_range(), (index as f32 + 0.5) / values.len() as f32),
-                    egui::lerp(rect.y_range(), 1.0 - value.clamp(0.0, 1.0)),
-                )
-            })
-            .collect();
-        ui.painter().add(egui::Shape::line(points, stroke));
+    let response = ui.allocate_rect(rect, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_line(ui.painter(), rect, values, stroke);
     }
     response
 }
@@ -304,7 +336,7 @@ pub fn paint_line_iter(
         .map(|(index, value)| {
             egui::pos2(
                 egui::lerp(rect.x_range(), (index as f32 + 0.5) / len as f32),
-                egui::lerp(rect.y_range(), 1.0 - value.clamp(0.0, 1.0)),
+                egui::lerp(rect.y_range(), 1.0 - normalized_sample(value)),
             )
         })
         .collect();
@@ -380,10 +412,9 @@ pub fn frequency_chart(
     values: &[f32],
     orientation: ChartOrientation,
 ) -> Response {
-    let (response_rect, response) = ui.allocate_exact_size(rect.size(), Sense::hover());
-    let rect = rect.intersect(response_rect);
+    let response = ui.allocate_rect(rect, Sense::hover());
     if ui.is_rect_visible(rect) && !values.is_empty() {
-        let theme = Theme::of(ui);
+        let theme = ControlColors::of(ui);
         let painter = ui.painter();
         painter.rect(
             rect,
@@ -429,6 +460,55 @@ pub fn frequency_chart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charts_and_meter_use_positioned_rectangles() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 60.0));
+            let values = [0.25, 0.75];
+            let next = |rect: Rect| rect.translate(egui::vec2(0.0, 100.0));
+            let meter = LevelMeter::vertical(0.5, 0.75);
+            assert_eq!(
+                meter
+                    .paint(ui, Surface::Panel, rect, MeterColors::standard())
+                    .rect,
+                rect
+            );
+            let rect = next(rect);
+            assert_eq!(
+                chart(
+                    ui,
+                    Surface::Panel,
+                    rect,
+                    ChartOrientation::Horizontal,
+                    ChartRepresentation::Line,
+                    &values
+                )
+                .rect,
+                rect,
+            );
+            let rect = next(rect);
+            assert_eq!(
+                line_overlay(ui, rect, &values, Stroke::new(1.0, Color32::WHITE)).rect,
+                rect
+            );
+            let rect = next(rect);
+            assert_eq!(
+                frequency_chart(
+                    ui,
+                    Surface::Panel,
+                    rect,
+                    &values,
+                    ChartOrientation::Horizontal
+                )
+                .rect,
+                rect
+            );
+        });
+        assert!(!output.shapes.is_empty());
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn direct_line_keeps_the_plot_clip_and_two_endpoints() {

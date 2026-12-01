@@ -191,10 +191,9 @@ impl Editor {
                         ui.label(error);
                     }
                     return (
-                        controls::button(
+                        controls::outline_button(
                             ui,
                             Surface::Dialog,
-                            Action::Outline,
                             true,
                             egui::Button::new(t("close")),
                         )
@@ -293,7 +292,6 @@ impl Editor {
         self.renaming_node = Some(NodeRename::new(node, name));
         self.canvas.select(Some(node));
         self.panels.properties = true;
-        self.panels.packages = false;
         true
     }
 
@@ -335,6 +333,13 @@ impl Editor {
         let _ = match edit {
             GroupEdit::Change(group) => self.change_group(host, &group),
             GroupEdit::Ungroup(id) => self.ungroup(host, &id),
+            GroupEdit::Arrange(id) => {
+                let Some(group) = self.groups().into_iter().find(|group| group.id == id) else {
+                    return;
+                };
+                self.canvas.select_many(&group.nodes);
+                self.arrange_selection()
+            }
         };
     }
 
@@ -433,10 +438,9 @@ impl Editor {
             .show(ctx, |ui| match &extracting.preview {
                 Err(why) => {
                     ui.label(tf("not-a-function", &[("why", why.to_string().into())]));
-                    if controls::button(
+                    if controls::outline_button(
                         ui,
                         Surface::Dialog,
-                        Action::Outline,
                         true,
                         egui::Button::new(t("close")),
                     )
