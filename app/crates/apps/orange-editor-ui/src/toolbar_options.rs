@@ -123,6 +123,14 @@ impl Action {
         )
     }
 
+    fn can_drop_on(self, edge: Edge) -> bool {
+        match edge {
+            Edge::Top => false,
+            Edge::Bottom => true,
+            Edge::Left | Edge::Right => self.spacing().is_none() && !self.is_workspace_widget(),
+        }
+    }
+
     fn supported(self, dialogs: bool) -> bool {
         dialogs || !matches!(self, Self::New | Self::Open | Self::SaveAs)
     }
@@ -1038,9 +1046,15 @@ impl Editor {
             if distance > 0.0 {
                 ui.add_space(distance);
             }
-            let (group_commands, group_slots) =
-                self.toolbar_edit_commands(ui, host, open, actions, spacer, Some(&mut focus));
-            self.live_command_menus(ui, index, actions, &group_commands, &group_slots);
+            let (group_commands, group_slots) = self.toolbar_edit_commands(
+                ui,
+                host,
+                open,
+                actions,
+                spacer,
+                Some((edge, &mut focus)),
+            );
+            self.live_command_menus(ui, edge, index, actions, &group_commands, &group_slots);
             let bounds = group_slots
                 .iter()
                 .fold(egui::Rect::NOTHING, |rect, &(_, slot)| rect.union(slot));
@@ -1121,6 +1135,7 @@ impl Editor {
     fn live_command_menus(
         &mut self,
         ui: &egui::Ui,
+        edge: Edge,
         group: usize,
         actions: &[Action],
         commands: &[egui::Response],
@@ -1128,7 +1143,9 @@ impl Editor {
     ) {
         for &(action, rect) in slots {
             if let Some(response) = commands.iter().find(|response| response.rect == rect) {
-                live_toolbar_reorder(ui).source(response, action);
+                if action.can_drop_on(edge) {
+                    live_toolbar_reorder(ui).source(response, action);
+                }
                 orange_ui_controls::overlay::secondary_context_menu(
                     ui,
                     response,
@@ -1166,8 +1183,8 @@ impl Editor {
             enabled + usize::from(!overflow.is_empty()),
         );
         let (mut commands, slots) =
-            self.toolbar_edit_commands(ui, host, open, shown, 0.0, Some(&mut focus));
-        self.live_command_menus(ui, 0, &actions, &commands, &slots);
+            self.toolbar_edit_commands(ui, host, open, shown, 0.0, Some((edge, &mut focus)));
+        self.live_command_menus(ui, edge, 0, &actions, &commands, &slots);
         if !overflow.is_empty() {
             commands.push(toolbar::toolbar_overflow_with_sense(
                 ui,
@@ -1200,7 +1217,7 @@ impl Editor {
     ) {
         let reorder = live_toolbar_reorder(ui);
         if let Some((action, pointer)) = reorder.hover::<Action>(ui)
-            && action.spacing().is_none()
+            && action.can_drop_on(edge)
             && zone.contains(pointer)
         {
             self.toolbar_drag_preview(ui, *action, pointer);
@@ -1236,6 +1253,9 @@ impl Editor {
         let Some((action, pointer)) = reorder.hover::<Action>(ui) else {
             return;
         };
+        if !action.can_drop_on(edge) {
+            return;
+        }
         let Some((group, zone)) = toolbar::target_at(ui, pointer, zones.iter().copied()) else {
             return;
         };
@@ -1386,7 +1406,7 @@ impl Editor {
         open: bool,
         actions: &[Action],
         spacer: f32,
-        mut focus: Option<&mut ToolbarFocus>,
+        mut focus: Option<(Edge, &mut ToolbarFocus)>,
     ) -> (Vec<egui::Response>, Vec<(Action, egui::Rect)>) {
         let in_menu = focus.is_none();
         let reorder = live_toolbar_reorder(ui);
@@ -1395,19 +1415,25 @@ impl Editor {
         let mut slots = Vec::new();
         for action in actions.iter().copied() {
             if let Some(kind) = action.spacing() {
+                let draggable = focus
+                    .as_ref()
+                    .is_some_and(|(edge, _)| action.can_drop_on(*edge));
                 let height = ui.spacing().interact_size.y;
                 let response = ui
                     .push_id(action.details().0, |ui| {
-                        kind.drag_handle(
+                        kind.show(
                             ui,
                             Edge::Top,
                             height,
                             Spacing::MIN_DRAG_EXTENT + spacer,
                             action.title(),
+                            draggable,
                         )
                     })
                     .inner;
-                reorder.source(&response, action);
+                if draggable {
+                    reorder.source(&response, action);
+                }
                 slots.push((action, response.rect));
                 continue;
             }
@@ -1421,9 +1447,16 @@ impl Editor {
             }
             previous = Some(category);
             let enabled = self.toolbar_command_enabled(action, open);
-            let sense = focus.as_mut().map_or_else(egui::Sense::click, |group| {
-                group.sense_for(enabled, egui::Sense::click_and_drag())
-            });
+            let sense = focus
+                .as_mut()
+                .map_or_else(egui::Sense::click, |(edge, group)| {
+                    let sense = if action.can_drop_on(*edge) {
+                        egui::Sense::click_and_drag()
+                    } else {
+                        egui::Sense::click()
+                    };
+                    group.sense_for(enabled, sense)
+                });
             if action.is_workspace_widget() {
                 let response = self.toolbar_workspace_widget(ui, action, sense);
                 slots.push((action, response.rect));
@@ -2067,7 +2100,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_command_can_drag_from_top_to_bottom_and_then_to_the_left_rail() {
+    fn top_toolbar_rejects_live_drag_in_both_directions() {
         let mut editor = Editor::new();
         let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         editor.open_untitled(&mut host, orange_host::new_document().unwrap());
@@ -2107,11 +2140,18 @@ mod tests {
         for events in orange_testkit::ui::drag_frames(from, to) {
             frame(&mut editor, events);
         }
-        assert_eq!(editor.toolbar_options.edge(Action::Fit), Edge::Bottom);
-        assert_eq!(editor.toolbar_options.group(Action::Fit), 1);
+        assert_eq!(editor.toolbar_options.edge(Action::Fit), Edge::Top);
+        editor.toolbar_options.set_edge(Action::Fit, Edge::Bottom);
+        editor.toolbar_options.place(Action::Fit, 1, None);
         frame(&mut editor, vec![]);
         let from = position.lock().unwrap().unwrap();
         assert!((from.x - 550.0).abs() < 6.0, "bottom Center is at {from:?}");
+        for events in orange_testkit::ui::drag_frames(from, egui::pos2(540.0, 18.0)) {
+            frame(&mut editor, events);
+        }
+        assert_eq!(editor.toolbar_options.edge(Action::Fit), Edge::Bottom);
+        frame(&mut editor, vec![]);
+        let from = position.lock().unwrap().unwrap();
         let to = egui::pos2(15.0, 100.0);
         for events in orange_testkit::ui::drag_frames(from, to) {
             frame(&mut editor, events);
@@ -2120,7 +2160,7 @@ mod tests {
     }
 
     #[test]
-    fn live_toolbar_divider_can_be_dragged_to_another_group() {
+    fn top_toolbar_divider_stays_in_place_on_drag() {
         let mut editor = Editor::new();
         let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         editor.toolbar_options.place(Action::Divider, 0, None);
@@ -2165,14 +2205,7 @@ mod tests {
         for events in orange_testkit::ui::drag_frames(start, end) {
             frame(&mut editor, events);
         }
-        assert_eq!(editor.toolbar_options.group(Action::Divider), 2);
-        assert_eq!(
-            editor
-                .toolbar_options
-                .actions(Edge::Top, 2, false, false)
-                .last(),
-            Some(&Action::Divider)
-        );
+        assert_eq!(editor.toolbar_options.group(Action::Divider), 0);
     }
 
     #[test]

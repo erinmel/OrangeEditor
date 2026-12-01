@@ -54,10 +54,12 @@ bar. CPU and network sampling runs only while the matching widget is visible. Ru
 Stop show execution state on their command. Scrolling over the zoom percentage zooms
 the canvas around its center.
 
-Commands can move among the top toolbar, bottom toolbar, and either side rail
-by drag or from their placement menu. Both horizontal bars have Left, Center,
-and Right groups. Customize toolbar provides the same placement controls for
-hidden commands and commands that have overflowed. Dock panel icons move
+Use a placement menu or Customize toolbar to move commands among the top toolbar,
+bottom toolbar, and side rails. Both horizontal bars have Left, Center, and Right
+groups. The top bar's commands, spacers, and separators stay in place when dragged.
+The bottom bar supports direct rearrangement. Its commands can also move to either
+side rail by drag, while its status widgets and spacing stay on the bottom bar.
+Customize toolbar provides placement controls for hidden and overflowed commands. Dock panel icons move
 between dock rails. Add icon can restore a hidden panel icon or move one from
 another rail into the current rail.
 
@@ -70,7 +72,7 @@ typed drag targets and previews. Customize toolbar shows a capped, tinted insert
 line for the destination. Fixed spacers use paired ticks, flexible spacers use
 three dots when there is room, and dividers span the cross-axis with small insets. These
 marks match the toolbar, customization rows and drag previews. Drag a spacing
-mark directly on the toolbar or rail to move it. Flexible gaps keep a small
+mark directly on the bottom toolbar or dock rail to move it. Flexible gaps keep a small
 grab area and share the remaining room, with up to 96 additional points per
 toolbar gap.
 The Gallery shows an icon toolbar with a resizable width, a Save menu, command

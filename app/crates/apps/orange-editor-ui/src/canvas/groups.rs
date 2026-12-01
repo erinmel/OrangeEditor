@@ -5,6 +5,7 @@
 use super::{CanvasResponse, NODE_WIDTH, Palette, TITLE_ZOOM, snapped};
 use crate::canvas::Canvas;
 use crate::i18n::{t, tf};
+use crate::icons;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 #[cfg(test)]
 use orange_host::intrinsic;
@@ -351,13 +352,13 @@ impl Canvas {
                                 ui.close();
                             }
                         }
-                        let custom = crate::icons::toggle_button_with_sense(
+                        let custom = icons::toggle_button_with_sense(
                             ui,
-                            crate::icons::ADD,
+                            icons::ADD,
                             was_open || !GROUP_COLORS.contains(&group.color),
                             t("group-custom-color"),
                             "",
-                            egui::Sense::click(),
+                            Sense::click(),
                         );
                         custom.clicked()
                     })
@@ -395,9 +396,9 @@ impl Canvas {
                     crate::menu::menu_item(ui, label, Some(icon), enabled).clicked()
                 };
                 let fold_icon = if group.collapsed {
-                    crate::icons::EXPAND
+                    icons::EXPAND
                 } else {
-                    crate::icons::COLLAPSE
+                    icons::COLLAPSE
                 };
                 if menu_action(ui, fold_icon, fold, true) {
                     let mut changed = group.clone();
@@ -407,7 +408,7 @@ impl Canvas {
                 }
                 if menu_action(
                     ui,
-                    crate::icons::SELECT_ALL,
+                    icons::SELECT_ALL,
                     t("group-select-nodes"),
                     !group.collapsed,
                 ) {
@@ -416,14 +417,14 @@ impl Canvas {
                 }
                 if menu_action(
                     ui,
-                    crate::icons::ARRANGE,
+                    icons::ARRANGE,
                     t("arrange-selection"),
                     group.nodes.len() > 1,
                 ) {
                     done.group = Some(GroupEdit::Arrange(group.id.clone()));
                     ui.close();
                 }
-                if menu_action(ui, crate::icons::UNGROUP, t("ungroup"), true) {
+                if menu_action(ui, icons::UNGROUP, t("ungroup"), true) {
                     done.group = Some(GroupEdit::Ungroup(group.id.clone()));
                     ui.close();
                 }
@@ -445,7 +446,7 @@ impl Canvas {
         let nodes = node_index(graph);
         let zoom = self.zoom;
         // A canvas shown without the editor still has its carets.
-        crate::icons::install(painter.ctx());
+        icons::install(painter.ctx());
         let selected_group = self.selected_group().map(|group| group.id.as_str());
         for group in &self.groups {
             let Some(frame) = self.group_frame_from_index(&nodes, group) else {
@@ -494,15 +495,15 @@ impl Canvas {
             let font = FontId::proportional(13.0 * zoom);
             // The caret is from the bundled icon font, the name from the text font.
             let mark = if group.collapsed {
-                crate::icons::EXPAND
+                icons::EXPAND
             } else {
-                crate::icons::COLLAPSE
+                icons::COLLAPSE
             };
             let caret = painter.text(
                 title.left_center() + Vec2::new(10.0 * zoom, 0.0),
                 Align2::LEFT_CENTER,
                 mark,
-                FontId::new(font.size, crate::icons::family()),
+                FontId::new(font.size, icons::family()),
                 title_ink,
             );
             let name_at = Pos2::new(caret.right() + 4.0 * zoom, title.center().y);
@@ -608,7 +609,7 @@ mod tests {
         let frame_group = group.clone();
         let title_at = std::cell::Cell::new(Pos2::ZERO);
         let context = egui::Context::default();
-        crate::icons::install(&context);
+        icons::install(&context);
         let mut frame = |events, replacement: Option<&Group>| {
             if let Some(replacement) = replacement {
                 canvas.set_groups(vec![replacement.clone()]);
@@ -670,7 +671,7 @@ mod tests {
             frame(events, None).0.drop_without_applying_deltas();
         });
         let (output, _) = frame(vec![], None);
-        let custom = button_center(&output, &crate::icons::ADD.to_string());
+        let custom = button_center(&output, &icons::ADD.to_string());
         output.drop_without_applying_deltas();
         let mut click = |pos| {
             frame(
@@ -709,7 +710,7 @@ mod tests {
             frame(events, None).0.drop_without_applying_deltas();
         });
         let (output, _) = frame(vec![], None);
-        let custom = button_center(&output, &crate::icons::ADD.to_string());
+        let custom = button_center(&output, &icons::ADD.to_string());
         output.drop_without_applying_deltas();
         orange_testkit::ui::click(custom, egui::PointerButton::Primary, |events| {
             frame(events, None).0.drop_without_applying_deltas();

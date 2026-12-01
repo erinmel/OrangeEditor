@@ -169,18 +169,40 @@ impl Spacing {
         flexible: f32,
         label: &str,
     ) -> egui::Response {
+        self.show(ui, edge, cross_extent, flexible, label, true)
+    }
+
+    /// Displays spacing with the same geometry in fixed and rearrangeable bars.
+    pub fn show(
+        self,
+        ui: &mut egui::Ui,
+        edge: Edge,
+        cross_extent: f32,
+        flexible: f32,
+        label: &str,
+        draggable: bool,
+    ) -> egui::Response {
         let extent = self.extent(flexible).max(Self::MIN_DRAG_EXTENT);
         let size = if edge.is_horizontal() {
             egui::vec2(extent, cross_extent)
         } else {
             egui::vec2(cross_extent, extent)
         };
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::DRAG | egui::Sense::CLICK);
+        let sense = if draggable {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(size, sense);
         self.paint(ui, rect, edge);
-        response
-            .accessible_name(label)
-            .on_hover_text(label)
-            .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
+        let response = response.on_hover_text(label);
+        if draggable {
+            response
+                .accessible_name(label)
+                .on_hover_and_drag_cursor(egui::CursorIcon::Grab)
+        } else {
+            response
+        }
     }
 
     pub fn paint(self, ui: &egui::Ui, rect: egui::Rect, edge: Edge) {

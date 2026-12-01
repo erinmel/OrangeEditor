@@ -11,27 +11,28 @@
   --brand: #f68b3c;
   font: 16px/1.6 system-ui, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    color-scheme: dark;
-    --bg: #15161a; --panel: #1c1d22; --text: #e3e4e8; --muted: #a3a5ae;
-    --line: #2e3038; --control-border: #5d606b; --soft: #24262c; --accent: #b4a7f5;
-    --brand: #8d7ff0; --primary-fill: #3a3463;
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(#fcfaf7, #15161a);
+    --panel: light-dark(#fffdfb, #1c1d22);
+    --text: light-dark(#251b16, #e3e4e8);
+    --muted: light-dark(#675c53, #a3a5ae);
+    --line: light-dark(#e6ddd5, #2e3038);
+    --control-border: light-dark(#817366, #5d606b);
+    --soft: light-dark(#f4ede6, #24262c);
+    --accent: light-dark(#963c08, #b4a7f5);
+    --brand: light-dark(#f68b3c, #8d7ff0);
+    --primary-fill: light-dark(#f68b3c, #3a3463);
   }
 }
 :root[data-theme="light"] { color-scheme: light; }
-/* Dark: neutral graphite with a violet accent. */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #15161a; --panel: #1c1d22; --text: #e3e4e8; --muted: #a3a5ae;
-  --line: #2e3038; --control-border: #5d606b; --soft: #24262c; --accent: #b4a7f5;
-  --brand: #8d7ff0; --primary-fill: #3a3463;
-}
+:root[data-theme="dark"] { color-scheme: dark; }
 /* High contrast: pure black and white, bright accent, visible borders and links. */
 :root[data-theme="contrast"] {
   color-scheme: dark;
   --bg: #000; --panel: #000; --text: #fff; --muted: #e6e6e6;
   --line: #fff; --control-border: #fff; --soft: #1a1a1a; --accent: #ffd84d; --brand: #ffd84d;
+  --primary-fill: var(--brand);
 }
 :root[data-theme="contrast"] a { text-decoration: underline; }
 :root[data-theme="contrast"] :focus-visible { outline: 3px solid var(--accent); }

@@ -1,4 +1,6 @@
 //! Render the editor's read-only node cards for the static documentation.
+#![cfg(feature = "documentation")]
+
 use eframe::egui::{self, Color32, Pos2, Rect};
 use eframe::egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor, wgpu};
 use orange_editor_ui::{Editor, apply_theme, canvas, i18n, icons};

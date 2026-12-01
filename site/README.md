@@ -68,6 +68,10 @@ dark colors from the installed editor style. Render once per source revision.
 This needs a wgpu adapter, but it runs without creating a window. Pages uses a
 software Vulkan adapter on its Linux runner.
 
+In RustRover, enable `orange-desktop/documentation` in the Cargo feature
+selector when editing the renderer. This exposes the feature-gated editor
+helpers to the IDE's code analysis.
+
 ```sh
 cargo run --locked -p orange-desktop --features documentation --example docs_node_cards -- .artifacts/native-docs-cards
 node site/build.mjs --node-previews .artifacts/native-docs-cards
