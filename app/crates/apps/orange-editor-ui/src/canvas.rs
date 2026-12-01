@@ -411,6 +411,9 @@ pub struct Canvas {
     pub(crate) noise_readings: BTreeMap<NodeId, f64>,
     pub(crate) noise_channels: BTreeMap<NodeId, spectrum::ChannelLevels>,
     pub(crate) keys: crate::keymap::Keymap,
+    /// Whether an empty graph explains how to add a node. The editor turns it on;
+    /// an application that embeds the canvas alone has its own way to add nodes.
+    pub(crate) empty_hint: bool,
     pub(crate) shortcuts_enabled: bool,
     pub(crate) device_pickers: BTreeMap<NodeId, crate::card_sources::DevicePicker>,
     /// The document's variables, as (ID, name), for the pickers on cards.
@@ -523,6 +526,7 @@ impl Default for Canvas {
             noise_readings: BTreeMap::new(),
             noise_channels: BTreeMap::new(),
             keys: crate::keymap::Keymap::default(),
+            empty_hint: false,
             shortcuts_enabled: true,
             device_pickers: BTreeMap::new(),
             variables: Vec::new(),
@@ -1178,6 +1182,28 @@ impl Canvas {
         painter.add(egui::Shape::Mesh(mesh.clone()));
         self.grid_cache = Some((key, mesh));
     }
+    /// Tells a person looking at an empty graph how to place its first node.
+    fn draw_empty_hint(&self, painter: &egui::Painter, area: Rect, colors: &Palette) {
+        let center = area.center();
+        let _ = painter.text(
+            center - Vec2::new(0.0, 12.0),
+            Align2::CENTER_BOTTOM,
+            t("canvas-empty-title"),
+            FontId::proportional(16.0),
+            colors.text,
+        );
+        let _ = painter.text(
+            center - Vec2::new(0.0, 4.0),
+            Align2::CENTER_TOP,
+            tf(
+                "canvas-empty-hint",
+                &[("key", self.keys.label("add").into())],
+            ),
+            FontId::proportional(13.0),
+            colors.weak,
+        );
+    }
+
     fn grid_mesh(&self, area: Rect, pixels_per_point: f32, colors: &Palette) -> egui::Mesh {
         const MAJOR: u32 = 4;
         let base_step = f32::from(self.grid_step) * self.zoom;
@@ -1908,6 +1934,9 @@ impl Canvas {
 
         painter.rect_filled(area, 0.0, colors.background);
         self.draw_grid(&painter, area, &colors);
+        if self.empty_hint && graph.nodes.is_empty() && self.comments.is_empty() {
+            self.draw_empty_hint(&painter, area, &colors);
+        }
 
         // Groups: their title bars are handled under the cards, and their frames drawn
         // behind them.
@@ -4806,6 +4835,23 @@ mod tests {
         let places = auto_layout(&fan);
         assert_eq!(places[&id(2)].x, places[&id(3)].x);
         assert!(places[&id(3)].y >= places[&id(2)].y + node_size(&fan.nodes[1]).y);
+    }
+
+    #[test]
+    fn only_an_empty_graph_shows_how_to_add_the_first_node() {
+        let title = t("canvas-empty-title");
+        for (graph, expected) in [(GraphView::default(), true), (graph(), false)] {
+            let mut canvas = Canvas::new();
+            canvas.empty_hint = true;
+            canvas.load(&graph);
+            let output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                let _ = canvas.show(ui, &graph, &[]);
+            });
+            let shown = orange_testkit::ui::painted_text(&output.shapes)
+                .any(|shape| shape.galley.text() == title);
+            output.drop_without_applying_deltas();
+            assert_eq!(shown, expected);
+        }
     }
 
     #[test]

@@ -61,7 +61,8 @@ pub fn paint_theme_preview(
             )
         };
         let box_at = |l, t, r, b| Rect::from_min_max(at(l, t), at(r, b));
-        let (primary, _, on_primary) = role_colors(theme, Surface::Panel, Action::Primary);
+        let (primary, _, on_primary) =
+            role_colors(theme, Surface::Panel, Action::Primary, theme.panel);
         let on_secondary =
             crate::theme::ensure_contrast(theme.text, theme.inset, crate::theme::TEXT_CONTRAST);
         fill(rect, 0, theme.panel);

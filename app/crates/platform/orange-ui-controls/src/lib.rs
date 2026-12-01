@@ -705,7 +705,7 @@ pub fn button(
     button: Button<'_>,
 ) -> Response {
     let theme = ControlColors::of(ui);
-    let (fill, border, ink) = role_colors(theme, surface, action);
+    let (fill, border, ink) = role_colors(theme, surface, action, pane_fill(ui, theme, surface));
     let background = ui.painter().add(egui::Shape::Noop);
     let response = with_style(ui, surface, action, |ui| {
         bare_button(ui, ink, enabled, button)
@@ -780,7 +780,8 @@ pub fn button_with(
         (_, ButtonStyle::Ghost | ButtonStyle::Link) => Action::Tertiary,
     };
     let theme = ControlColors::of(ui);
-    let (mut base, mut border, mut ink) = role_colors(theme, surface, role);
+    let (mut base, mut border, mut ink) =
+        role_colors(theme, surface, role, pane_fill(ui, theme, surface));
     if style == ButtonStyle::Outline && !active {
         base = theme.background(surface);
         ink = theme.text;
@@ -1231,10 +1232,24 @@ pub(crate) fn with_style<R>(
     response
 }
 
+/// Below this contrast against its surface a button's fill gives it no visible shape.
+const MIN_FILL_CONTRAST: f32 = 1.03;
+
+/// The fill actually painted behind a control on `surface`. With installed tokens a
+/// panel is a raised pane, which is lighter (or darker) than the window's panel fill.
+fn pane_fill(ui: &Ui, theme: ControlColors, surface: Surface) -> egui::Color32 {
+    match (surface, UiTokens::installed(ui.ctx())) {
+        (Surface::Panel, Some(tokens)) => tokens.theme.layer(crate::SurfaceLayer::Panel),
+        _ => theme.background(surface),
+    }
+}
+
+/// The fill, outline and ink of `action` on `surface`, whose painted fill is `pane`.
 fn role_colors(
     theme: ControlColors,
     surface: Surface,
     action: Action,
+    pane: egui::Color32,
 ) -> (egui::Color32, egui::Color32, egui::Color32) {
     let background = theme.background(surface);
     let neutral_fill = match surface {
@@ -1254,7 +1269,15 @@ fn role_colors(
         }
         Action::Secondary => {
             let fill = if matches!(surface, Surface::Panel) {
-                theme.secondary
+                // A fill that matches the panel leaves the button with no visible
+                // shape, so it reads as plain text: use the control fill instead.
+                if theme::contrast(theme.secondary, background) < MIN_FILL_CONTRAST
+                    || theme::contrast(theme.secondary, pane) < MIN_FILL_CONTRAST
+                {
+                    theme.inset
+                } else {
+                    theme.secondary
+                }
             } else {
                 neutral_fill.lerp_to_gamma(theme.text, 0.14)
             };
@@ -1551,7 +1574,7 @@ pub(crate) fn widget_states(
 
 fn style(ui: &mut Ui, surface: Surface, action: Action) {
     let theme = ControlColors::of(ui);
-    let (fill, outline, text) = role_colors(theme, surface, action);
+    let (fill, outline, text) = role_colors(theme, surface, action, pane_fill(ui, theme, surface));
     let accent = theme.focus;
     let palette = UiTokens::installed(ui.ctx()).map(|tokens| tokens.theme);
     let idle_width = palette.map_or(1.0, |palette| palette.control_outline().width);
@@ -2661,6 +2684,30 @@ mod tests {
     }
 
     #[test]
+    fn a_secondary_button_stays_visible_on_a_raised_panel_and_small_text_is_readable() {
+        for mode in [crate::ThemeMode::Light, crate::ThemeMode::Dark] {
+            let context = egui::Context::default();
+            UiTokens::install(&context, mode, crate::Density::Compact);
+            context
+                .run_ui(egui::RawInput::default(), |ui| {
+                    let theme = ControlColors::of(ui);
+                    let pane = pane_fill(ui, theme, Surface::Panel);
+                    let (fill, _, _) = role_colors(theme, Surface::Panel, Action::Secondary, pane);
+                    assert!(
+                        theme::contrast(fill, pane) >= MIN_FILL_CONTRAST,
+                        "{mode:?}: a secondary button would match its panel"
+                    );
+                })
+                .drop_without_applying_deltas();
+        }
+        for density in [crate::Density::Compact, crate::Density::Comfy] {
+            let mut style = egui::Style::default();
+            density.apply_style(&mut style);
+            assert!(egui::TextStyle::Small.resolve(&style).size >= 11.0);
+        }
+    }
+
+    #[test]
     fn host_colors_apply_to_button_roles_and_can_be_reset() {
         let context = egui::Context::default();
         context
@@ -2676,7 +2723,10 @@ mod tests {
                     (Action::Secondary, theme.secondary),
                     (Action::Destructive, theme.danger_fill),
                 ] {
-                    assert_eq!(role_colors(supplied, Surface::Panel, role).0, expected);
+                    assert_eq!(
+                        role_colors(supplied, Surface::Panel, role, supplied.panel).0,
+                        expected
+                    );
                 }
                 ControlColors::set(ui.ctx(), None);
                 assert_eq!(
@@ -2963,8 +3013,12 @@ fn gallery_palettes_have_readable_input_and_toggle_boundaries() {
                 assert_ne!(input.fill, palette.bg_surface());
             }
             assert!(theme::contrast(palette.text_muted, input.fill) >= 4.5);
-            let (fill, _, ink) =
-                role_colors(ControlColors::of(ui), Surface::Card, Action::Toggle(true));
+            let (fill, _, ink) = role_colors(
+                ControlColors::of(ui),
+                Surface::Card,
+                Action::Toggle(true),
+                ControlColors::of(ui).inset,
+            );
             for amount in [0.0, 0.07, 0.16] {
                 assert!(theme::contrast(ink, feedback_fill(fill, ink, amount)) >= 4.5);
             }

@@ -2801,6 +2801,7 @@ impl Editor {
         let tokens = orange_ui_controls::UiTokens::resolve(ui.ctx());
         let done = orange_ui_controls::layout::island(tokens, self.corners.docks)
             .show(&mut island_ui, |ui| {
+                self.canvas.empty_hint = true;
                 self.canvas.show_with_path_controls(
                     ui,
                     &document.graph,

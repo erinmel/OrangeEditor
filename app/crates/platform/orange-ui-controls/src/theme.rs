@@ -39,14 +39,17 @@ impl Density {
 
     pub(super) fn apply_style(self, style: &mut egui::Style) {
         let s = self.spacing();
-        let (body, heading) = match self {
-            Self::Compact => (13.0, 15.0),
-            Self::Comfy => (15.0, 18.0),
+        // Small carries field names and captions over controls, so it stays
+        // readable rather than egui's 9 point default.
+        let (small, body, heading) = match self {
+            Self::Compact => (11.0, 13.0, 15.0),
+            Self::Comfy => (12.5, 15.0, 18.0),
         };
         style.spacing.item_spacing = vec2(s.sm, s.sm);
         style.spacing.button_padding = vec2(s.md, s.xs);
         style.spacing.interact_size.y = self.row_height();
         for (key, size) in [
+            (egui::TextStyle::Small, small),
             (egui::TextStyle::Body, body),
             (egui::TextStyle::Button, body),
             (egui::TextStyle::Heading, heading),

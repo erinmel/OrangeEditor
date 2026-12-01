@@ -1007,7 +1007,17 @@ fn branch_label<K>(ui: &Ui, node: &TreeNode<'_, K>) -> egui::WidgetText {
         0.0,
         egui::TextFormat::simple(egui::FontId::new(size, icon.family.clone()), icon.color),
     );
-    job.append(node.label, SPACE_SMALL + 2.0, egui::TextFormat::default());
+    // The label takes the row's text color when painted, as a branch without an icon
+    // does: `TextFormat::default()` would fix it to egui's gray, which reads as
+    // disabled on light themes.
+    job.append(
+        node.label,
+        SPACE_SMALL + 2.0,
+        egui::TextFormat::simple(
+            egui::TextStyle::Body.resolve(ui.style()),
+            egui::Color32::PLACEHOLDER,
+        ),
+    );
     job.into()
 }
 
@@ -1431,5 +1441,42 @@ fn branch_background_toggles_the_painted_header_in_both_tree_renderers() {
             output.drop_without_applying_deltas();
             assert_eq!(painted, enabled, "virtualized={virtualized}");
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn an_iconed_branch_label_takes_the_theme_text_color_in_both_tree_renderers() {
+    for virtualized in [false, true] {
+        let context = egui::Context::default();
+        crate::UiTokens::install(&context, crate::ThemeMode::Light, crate::Density::Compact);
+        let nodes = [
+            TreeNode::branch(0, "Branch", vec![TreeNode::leaf(1, "Leaf")]).icon(TreeIcon {
+                glyph: 'x',
+                color: egui::Color32::RED,
+                family: egui::FontFamily::Proportional,
+            }),
+        ];
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            let view = TreeView::new("iconed-tree");
+            if virtualized {
+                view.show_virtualized(ui, &nodes, None, 160.0);
+            } else {
+                view.show(ui, &nodes, None, "", &SearchNavigation::default());
+            }
+        });
+        let text = crate::UiTokens::resolve(&context).theme.text;
+        let shape = orange_testkit::ui::painted_text(&output.shapes)
+            .find(|shape| shape.galley.text().contains("Branch"))
+            .expect("the branch label should render");
+        // The label follows the icon, so it is the job's last section.
+        let section = shape.galley.job.sections.last().unwrap();
+        let painted = if section.format.color == egui::Color32::PLACEHOLDER {
+            shape.fallback_color
+        } else {
+            section.format.color
+        };
+        output.drop_without_applying_deltas();
+        assert_eq!(painted, text, "virtualized: {virtualized}");
     }
 }
