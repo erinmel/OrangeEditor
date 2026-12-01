@@ -49,11 +49,7 @@ impl SecretStore for Store {
 fn local_credential_checks_distinguish_present_missing_and_unavailable() {
     let store = Arc::new(Store::default());
     store.replace("example-token", "fixture-secret").unwrap();
-    let (host, _) = Host::new(HostOptions {
-        secrets: Some(store.clone()),
-        ..HostOptions::default()
-    })
-    .unwrap();
+    let (host, _) = Host::new(HostOptions::default().with_secrets(Some(store.clone()))).unwrap();
     assert_eq!(
         host.credential_available("credential://example-token"),
         Ok(true)
@@ -173,10 +169,8 @@ fn a_service_policy_sees_the_evaluated_input_before_a_provider_runs() {
         .node(&definition, Provider(Arc::clone(&provider_calls)))
         .unwrap();
     let (mut host, events) = Host::with_services(
-        HostOptions {
-            connection_authorizer: Some(Arc::new(Policy(Arc::clone(&policy_calls)))),
-            ..HostOptions::default()
-        },
+        HostOptions::default()
+            .with_connection_authorizer(Some(Arc::new(Policy(Arc::clone(&policy_calls))))),
         vec![package],
     )
     .unwrap();
@@ -217,10 +211,8 @@ fn host(store: &Arc<Store>) -> Host {
         .unwrap();
     let other = orange_host::ServicePackage::new("other.kit", "1.0.0")
         .adapter("other.kit/plain-pipe", Plain);
-    let options = HostOptions {
-        secrets: Some(Arc::clone(store) as Arc<dyn SecretStore>),
-        ..HostOptions::default()
-    };
+    let options =
+        HostOptions::default().with_secrets(Some(Arc::clone(store) as Arc<dyn SecretStore>));
     Host::with_services(options, vec![box_kit, other])
         .unwrap()
         .0

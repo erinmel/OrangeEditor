@@ -617,13 +617,13 @@ fn start(
     // beside the preferences.
     let beside =
         |name: &str| preferences_path().and_then(|path| path.parent().map(|dir| dir.join(name)));
-    let options = HostOptions {
-        secrets: Some(Arc::new(orange_vault::OsVault::new(VAULT_SERVICE))),
-        package_dir: beside("packages"),
-        plugin_data_dir: beside("plugin-data"),
-        plugin_http: Some(Arc::new(orange_host::PluginHttp(orange_net::fetch_parts))),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default()
+        .with_secrets(Some(Arc::new(orange_vault::OsVault::new(VAULT_SERVICE))))
+        .with_package_dir(beside("packages"))
+        .with_plugin_data_dir(beside("plugin-data"))
+        .with_plugin_http(Some(Arc::new(orange_host::PluginHttp(
+            orange_net::fetch_parts,
+        ))));
     let keyboard = keyboard::Keyboard::default();
     let logbook = logbook::LogBook::default();
     let mut services = built_in_services(&keyboard, &logbook)?;

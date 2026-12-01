@@ -2472,10 +2472,8 @@ mod tests {
         let store = Arc::new(Store::default());
         let package = orange_host::ServicePackage::new("acme.kit", "1.0.0")
             .adapter("acme.kit/service", Service);
-        let options = HostOptions {
-            secrets: Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-            ..HostOptions::default()
-        };
+        let options =
+            HostOptions::default().with_secrets(Some(Arc::clone(&store) as Arc<dyn SecretStore>));
         let mut host = Host::with_services(options, vec![package]).unwrap().0;
         let mut editor = Editor::new();
         editor.open(&mut host, "new.json", blank());
@@ -2947,10 +2945,8 @@ mod tests {
     #[test]
     fn saving_changes_keeps_the_profile_open_and_replaces_a_draft_secret_with_its_reference() {
         let store = Arc::new(Store::default());
-        let options = HostOptions {
-            secrets: Some(Arc::clone(&store) as Arc<dyn SecretStore>),
-            ..HostOptions::default()
-        };
+        let options =
+            HostOptions::default().with_secrets(Some(Arc::clone(&store) as Arc<dyn SecretStore>));
         let (mut host, _) = Host::with_services(options, vec![orange_net::package()]).unwrap();
         let mut editor = Editor::new();
         editor.open(&mut host, "test.json", blank());

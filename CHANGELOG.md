@@ -19,13 +19,18 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Changed
 
+- `HostOptions` has a `with_<field>` method for each option (see Migration).
 - Every bundled operation family declares its nodes in one table
   (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
 - Release qualification of the desktop package on Linux, Windows and macOS (#210–#213).
 
 ### Migration
 
-- None yet for embedders.
+- `HostOptions` is `#[non_exhaustive]`, so it can gain options in a minor release
+  without breaking a host. Replace a struct literal such as
+  `HostOptions { package_dir: Some(dir), ..HostOptions::default() }` with
+  `HostOptions::default().with_package_dir(Some(dir))`; every field has a
+  `with_<field>` method, and fields can still be assigned.
 
 ## 0.1.1-preview
 

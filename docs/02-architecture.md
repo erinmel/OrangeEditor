@@ -3,7 +3,8 @@
 ## Embedding surface
 
 Use `orange-host` as the Rust application boundary. Create a `Host` with
-`HostOptions` and register application services with `Host::with_services`.
+`HostOptions` (start from `HostOptions::default()` and its `with_*` methods; the
+struct is `#[non_exhaustive]` so options can be added in a minor release) and register application services with `Host::with_services`.
 Use `Draft` and the host's authoring operations for edits, `GraphView` for
 rendering, and `Diagnostic` for validation. For running graphs, hold the returned
 `FlowId`, consume `Events`, and use the host for triggers, inspection and stop.
