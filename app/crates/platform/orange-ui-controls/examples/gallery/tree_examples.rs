@@ -343,7 +343,7 @@ mod tests {
             let ctx = egui::Context::default();
             orange_ui_controls::AnimationConfig::set_enabled(&ctx, false);
             let mut gallery = super::super::Gallery::default();
-            let state_id = std::cell::Cell::new(egui::Id::NULL);
+            let state_id = std::cell::Cell::new(Id::NULL);
             let mut frame = |events: Vec<Event>| {
                 let mut output = ctx.run_ui(
                     RawInput {

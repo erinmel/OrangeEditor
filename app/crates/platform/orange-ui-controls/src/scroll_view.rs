@@ -99,7 +99,7 @@ impl ScrollView {
         tokens: UiTokens,
         area: ScrollArea,
         content: impl FnOnce(&mut Ui) -> R,
-    ) -> egui::scroll_area::ScrollAreaOutput<R> {
+    ) -> ScrollAreaOutput<R> {
         self.show_with_options(ui, tokens, area, ScrollViewOptions::default(), content)
     }
 
@@ -111,7 +111,7 @@ impl ScrollView {
         area: ScrollArea,
         middle_pan: bool,
         content: impl FnOnce(&mut Ui) -> R,
-    ) -> egui::scroll_area::ScrollAreaOutput<R> {
+    ) -> ScrollAreaOutput<R> {
         self.show_with_options(
             ui,
             tokens,
@@ -665,7 +665,7 @@ impl Scrollbar<'_> {
                 for index in 1..10u8 {
                     let mut at = rail.center();
                     at[axis] = egui::lerp(rail.min[axis]..=rail.max[axis], f32::from(index) / 10.0);
-                    let mut delta = egui::Vec2::ZERO;
+                    let mut delta = Vec2::ZERO;
                     delta[cross] = rail.size()[cross] * 0.23;
                     painter.line_segment(
                         [at - delta, at + delta],
@@ -713,7 +713,7 @@ impl Scrollbar<'_> {
             for shift in [-3.0, 0.0, 3.0] {
                 let mut point = thumb.center();
                 point[axis] += shift;
-                let mut delta = egui::Vec2::ZERO;
+                let mut delta = Vec2::ZERO;
                 delta[cross] = (thumb.size()[cross] * 0.24).min(3.0);
                 painter.line_segment([point - delta, point + delta], egui::Stroke::new(1.3, ink));
             }
@@ -813,10 +813,10 @@ fn horizontal_rail_reserves_height_below_the_visible_viewport() {
     let ctx = egui::Context::default();
     ctx.run_ui(Default::default(), |ui| {
         let available = ui.available_rect_before_wrap();
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
-            available.min,
-            Vec2::new(160.0, 0.0),
-        )));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_size(available.min, Vec2::new(160.0, 0.0))),
+        );
         let response = Scrollbar {
             orientation: Orientation::Horizontal,
             thumb: ThumbShape::GripPattern,
@@ -886,10 +886,7 @@ fn middle_click_latches_and_scrolls_continuously_in_both_directions() {
         let output = ctx.run_ui(
             egui::RawInput {
                 time: Some(time),
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(300.0, 250.0),
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(300.0, 250.0))),
                 events,
                 ..Default::default()
             },

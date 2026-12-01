@@ -490,7 +490,7 @@ fn vertical_toolbar(ui: &mut Ui, tokens: UiTokens, id: egui::Id, workspace: &mut
                                 None,
                                 focus.sense_for(true, Sense::click_and_drag()),
                                 |ui, rect, ink| {
-                                    orange_ui_controls::icons::paint_centered(
+                                    icons::paint_centered(
                                         ui.painter(),
                                         rect.center(),
                                         item.glyph(),
@@ -902,7 +902,7 @@ fn keyboard_enters_toolbar_overflow_and_returns_to_its_trigger() {
     let id = egui::Id::unique("gallery-toolbar-keyboard");
     let mut workspace = Workspace::default();
     let mut names = std::collections::HashMap::new();
-    let mut frame = |width, key: Option<egui::Key>| {
+    let mut frame = |width, key: Option<Key>| {
         let events = key
             .into_iter()
             .map(|key| egui::Event::Key {
@@ -1004,12 +1004,7 @@ fn live_gallery_dividers_can_be_dragged_in_both_orientations() {
         } else {
             start - vec2(35.0, 0.0)
         };
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         for events in [
             vec![egui::Event::PointerMoved(start)],
             vec![button(start, true)],
@@ -1122,7 +1117,7 @@ fn vertical_toolbar_can_add_after_a_flexible_spacer_and_remove_the_last_item() {
     use orange_testkit::ui::{click, text_center};
 
     let ctx = egui::Context::default();
-    orange_ui_controls::icons::install(&ctx);
+    icons::install(&ctx);
     let mut workspace = Workspace::default();
     let mut frame = |events| {
         let mut output = ctx.run_ui(

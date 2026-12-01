@@ -1072,7 +1072,7 @@ fn paint_clear_mark(ui: &Ui, rect: egui::Rect, ink: egui::Color32) {
         let half = egui::vec2(arm, sign * arm);
         ui.painter().line_segment(
             [rect.center() - half, rect.center() + half],
-            egui::Stroke::new(1.4, ink),
+            Stroke::new(1.4, ink),
         );
     }
 }

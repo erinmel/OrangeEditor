@@ -134,7 +134,7 @@ pub fn sidebar_row_styled(
             painter.rect_stroke(
                 rect,
                 0,
-                egui::Stroke::new(2.0, palette.focus),
+                Stroke::new(2.0, palette.focus),
                 egui::StrokeKind::Inside,
             );
         }
@@ -426,7 +426,7 @@ fn page_strip(
                         && ui
                             .data_mut(|data| data.remove_temp::<bool>(pending))
                             .unwrap_or(false);
-                    let response = crate::fields::TextField {
+                    let response = TextField {
                         char_limit: Some(20),
                         surface: Some(Surface::Dialog),
                         ..Default::default()
@@ -579,7 +579,7 @@ fn page_arrow(ui: &mut Ui, forward: bool, boundary: bool, enabled: bool, name: &
         }
         let center = args.rect.center();
         let x = if forward { -2.0 } else { 2.0 };
-        let stroke = egui::Stroke::new(1.6, args.fallback_text_color);
+        let stroke = Stroke::new(1.6, args.fallback_text_color);
         if boundary {
             let edge = center - egui::vec2(x * 2.5, 0.0);
             ui.painter().line_segment(
@@ -614,11 +614,8 @@ pub fn stepper(ui: &mut Ui, tokens: UiTokens, labels: &[&str], active: &mut usiz
                     } else {
                         tokens.theme.border_subtle().color
                     };
-                    ui.painter().hline(
-                        rect.x_range(),
-                        rect.center().y,
-                        egui::Stroke::new(1.0, color),
-                    );
+                    ui.painter()
+                        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, color));
                 }
                 let marked = i < *active;
                 let display = format!("{}  {label}", i + 1);
@@ -1067,7 +1064,7 @@ impl TableSort {
                         .map(|(x, y)| at + egui::vec2(x, y))
                         .to_vec(),
                     color,
-                    egui::Stroke::NONE,
+                    Stroke::NONE,
                 ));
             };
             match direction {
@@ -1670,7 +1667,7 @@ impl CalendarDate {
                     .unwrap_or((self.year, self.month));
                 ui.visuals_mut().override_text_color = None;
                 ui.visuals_mut().selection.bg_fill = theme.primary;
-                ui.visuals_mut().selection.stroke = egui::Stroke::new(1.0, theme.on_primary);
+                ui.visuals_mut().selection.stroke = Stroke::new(1.0, theme.on_primary);
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                 let jump_id = id.with("jump");
                 // Days, months and years replace one another inside the same popup.
@@ -2342,7 +2339,7 @@ fn render_calendar_month(
             let (face, edge) = if enabled {
                 crate::interaction_face(ui, &button, base, ink)
             } else {
-                (base, egui::Stroke::NONE)
+                (base, Stroke::NONE)
             };
             let fill = if face == base {
                 marked_fill.unwrap_or(egui::Color32::TRANSPARENT)
@@ -2934,10 +2931,10 @@ impl TimeOfDay {
                 {
                     ui.data_mut(|data| data.insert_temp(draft_id, draft));
                 }
-                if crate::button(
+                if button(
                     ui,
-                    crate::Surface::Dialog,
-                    crate::Action::Primary,
+                    Surface::Dialog,
+                    Action::Primary,
                     true,
                     Button::new(config.confirm)
                         .truncate()
@@ -3100,7 +3097,7 @@ pub fn clock_face(ui: &mut Ui, tokens: UiTokens, time: &mut [u8; 3], minutes: bo
     };
     painter.line_segment(
         [rect.center(), position(selected)],
-        egui::Stroke::new(2.0, theme.primary),
+        Stroke::new(2.0, theme.primary),
     );
     let size = egui::Vec2::splat((diameter * 0.17).min(30.0));
     for index in 0..12 {
@@ -3460,6 +3457,7 @@ pub fn inset_scrollbar() -> egui::style::ScrollStyle {
 #[test]
 fn inset_scrollbar_thumbs_hold_their_cross_axis_on_hover() {
     let ctx = egui::Context::default();
+    let scroll = inset_scrollbar();
     let frame = |events| {
         let output = ctx.run_ui(
             egui::RawInput {
@@ -3471,7 +3469,7 @@ fn inset_scrollbar_thumbs_hold_their_cross_axis_on_hover() {
                 ..Default::default()
             },
             |ui| {
-                ui.spacing_mut().scroll = inset_scrollbar();
+                ui.spacing_mut().scroll = scroll;
                 egui::ScrollArea::both()
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .show(ui, |ui| ui.set_min_size(egui::vec2(900.0, 650.0)));
@@ -3482,10 +3480,10 @@ fn inset_scrollbar_thumbs_hold_their_cross_axis_on_hover() {
             if let egui::Shape::Rect(rect) = &shape.shape
                 && rect.fill != egui::Color32::TRANSPARENT
             {
-                if rect.rect.height() == 5.0 && rect.rect.width() > 10.0 {
+                if rect.rect.height() == scroll.bar_width && rect.rect.width() > 10.0 {
                     thumbs[0] = rect.rect;
                 }
-                if rect.rect.width() == 5.0 && rect.rect.height() > 10.0 {
+                if rect.rect.width() == scroll.bar_width && rect.rect.height() > 10.0 {
                     thumbs[1] = rect.rect;
                 }
             }
@@ -3513,7 +3511,7 @@ pub enum Grip {
 
 impl Grip {
     /// Paints markings within the supplied bounds.
-    pub fn paint(self, painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+    pub fn paint(self, painter: &egui::Painter, rect: egui::Rect, stroke: Stroke) {
         if !rect.is_positive() {
             return;
         }

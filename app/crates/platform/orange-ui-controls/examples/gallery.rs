@@ -214,13 +214,6 @@ impl Default for Gallery {
 }
 
 impl eframe::App for Gallery {
-    #[cfg(windows)]
-    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        if input.viewport_id == egui::ViewportId::ROOT {
-            files::update_native_drop_pointer(ctx, input);
-        }
-    }
-
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.canvas(ui);
         if let Some(path) = &self.swatch_path {
@@ -234,6 +227,13 @@ impl eframe::App for Gallery {
         }
         if let Some(shot) = &mut self.shot {
             shot.take(ui);
+        }
+    }
+
+    #[cfg(windows)]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if input.viewport_id == egui::ViewportId::ROOT {
+            files::update_native_drop_pointer(ctx, input);
         }
     }
 }

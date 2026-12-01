@@ -107,13 +107,7 @@ impl ValueForm {
         if shows_text {
             let response = if self.editor == LiteralEditor::Plain {
                 let id = ui.make_persistent_id("plain-port-value");
-                orange_ui_controls::text_field(
-                    ui,
-                    orange_ui_controls::Surface::Dialog,
-                    id,
-                    &mut self.text,
-                    "",
-                )
+                orange_ui_controls::text_field(ui, Surface::Dialog, id, &mut self.text, "")
             } else {
                 self.json_editor(ui)
             };
@@ -295,7 +289,7 @@ impl Editor {
                     apply,
                     orange_ui_controls::button(
                         ui,
-                        orange_ui_controls::Surface::Panel,
+                        Surface::Panel,
                         orange_ui_controls::Action::Secondary,
                         true,
                         egui::Button::new(t("cancel")),

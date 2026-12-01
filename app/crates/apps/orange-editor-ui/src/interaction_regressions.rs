@@ -316,7 +316,7 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
             .map(|index: usize| egui::Event::PointerMoved(rects[index].center()))
             .into_iter()
             .collect();
-        let output = ctx.run_ui(
+        let mut output = ctx.run_ui(
             egui::RawInput {
                 events,
                 ..Default::default()
@@ -332,12 +332,14 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 });
             },
         );
+        let shapes = std::mem::take(&mut output.shapes);
+        output.drop_without_applying_deltas();
         for (index, icon) in [icons::SETTINGS, icons::RUN, icons::STOP, icons::SAVE]
             .into_iter()
             .enumerate()
         {
             let rect = rects[index];
-            let text = text_shapes(&output.shapes)
+            let text = text_shapes(&shapes)
                 .into_iter()
                 .find(|text| text.galley.job.text == icon.to_string())
                 .unwrap();
@@ -346,15 +348,15 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 center.distance(rect.center()) < 0.01,
                 "{icon} {center:?} vs {rect:?}"
             );
-            let fill = orange_testkit::ui::rect_fill(&output.shapes, rect)
-                .unwrap_or(egui::Color32::TRANSPARENT);
-            let stop_red = egui::Color32::from_rgb(180, 40, 57);
+            let fill =
+                orange_testkit::ui::rect_fill(&shapes, rect).unwrap_or(egui::Color32::TRANSPARENT);
+            let stop_fill = orange_ui_controls::UiTokens::resolve(&ctx).theme.danger;
             match (index, hovered == Some(index)) {
                 (2, true) => {
                     assert_eq!(fill.a(), 255);
-                    assert_ne!(fill, stop_red);
+                    assert_ne!(fill, stop_fill);
                 }
-                (2, false) => assert_eq!(fill, stop_red),
+                (2, false) => assert_eq!(fill, stop_fill),
                 (0 | 1, true) => {
                     assert_eq!(fill.a(), 255);
                     assert_ne!(fill, ctx.style_of(ctx.theme()).visuals.panel_fill);
@@ -362,7 +364,6 @@ fn toolbar_hover_fills_the_button_around_its_centered_icon() {
                 _ => assert_eq!(fill, egui::Color32::TRANSPARENT),
             }
         }
-        output.drop_without_applying_deltas();
     }
 }
 

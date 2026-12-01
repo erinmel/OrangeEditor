@@ -2236,14 +2236,9 @@ impl Editor {
                             Some(226.0),
                             |ui| {
                                 ui.set_width(ui.available_width().min(226.0));
-                                if crate::menu::menu_item(
-                                    ui,
-                                    t("editor-command-palette"),
-                                    None,
-                                    true,
-                                )
-                                .on_hover_text(self.canvas.keys.label("command-palette"))
-                                .clicked()
+                                if menu::menu_item(ui, t("editor-command-palette"), None, true)
+                                    .on_hover_text(self.canvas.keys.label("command-palette"))
+                                    .clicked()
                                 {
                                     self.command_palette = Some(
                                         orange_ui_controls::command_palette::CommandPalette::new(
@@ -2557,7 +2552,7 @@ impl Editor {
             ui.menu_button((icons::text(icons::SHARE), t("graph-bundles")), |ui| {
                 if orange_ui_controls::button(
                     ui,
-                    orange_ui_controls::Surface::Panel,
+                    Surface::Panel,
                     orange_ui_controls::Action::Secondary,
                     true,
                     egui::Button::new(t("open-shared-graph")),

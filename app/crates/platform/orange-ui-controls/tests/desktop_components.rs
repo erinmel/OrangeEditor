@@ -543,8 +543,8 @@ fn context_menu_opens_from_keyboard_and_arrows_skip_disabled_choices() {
     assert_eq!(ctx.memory(|memory| memory.focused()), Some(trigger_id));
 }
 
-fn focus_key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-    egui::Event::Key {
+fn focus_key(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
         key,
         physical_key: None,
         pressed: true,
@@ -563,13 +563,13 @@ fn tabs_tree_and_toolbar_each_offer_one_tab_stop() {
     };
 
     for group in 0..3 {
-        let ctx = egui::Context::default();
+        let ctx = Context::default();
         let mut selected = 0;
         let mut frame = |key: Option<(Key, Modifiers)>| {
             let mut before = None;
             let mut after = None;
             ctx.run_ui(
-                egui::RawInput {
+                RawInput {
                     events: key
                         .map(|(key, mods)| focus_key(key, mods))
                         .into_iter()
@@ -584,7 +584,7 @@ fn tabs_tree_and_toolbar_each_offer_one_tab_stop() {
                             if let Some(TabEvent::Select(tab)) = TabStyle::TonalPill.show(
                                 ui,
                                 id,
-                                orange_ui_controls::UiTokens::resolve(ui.ctx()),
+                                UiTokens::resolve(ui.ctx()),
                                 selected,
                                 ["First", "Second", "Third"].into_iter().enumerate().map(
                                     |(id, label)| Tab {
@@ -665,22 +665,19 @@ fn a_virtual_tree_can_reach_and_check_its_last_offscreen_row() {
     use egui::{Key, Modifiers};
     use orange_ui_controls::tree::{TreeEvent, TreeNode, TreeView};
 
-    let ctx = egui::Context::default();
+    let ctx = Context::default();
     let nodes = (0..10_000)
         .map(|id| TreeNode::leaf(id, "Item").checked(false))
         .collect::<Vec<_>>();
     let frame = |key: Option<Key>| {
         let mut events = Vec::new();
         ctx.run_ui(
-            egui::RawInput {
+            RawInput {
                 events: key
                     .map(|key| focus_key(key, Modifiers::NONE))
                     .into_iter()
                     .collect(),
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(380.0, 250.0),
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380.0, 250.0))),
                 ..Default::default()
             },
             |ui| {
@@ -703,8 +700,8 @@ fn a_virtual_tree_can_reach_and_check_its_last_offscreen_row() {
 fn an_open_lazy_branch_requests_its_children() {
     use orange_ui_controls::tree::{TreeEvent, TreeNode, TreeView};
 
-    let ctx = egui::Context::default();
-    ctx.run_ui(egui::RawInput::default(), |ui| {
+    let ctx = Context::default();
+    ctx.run_ui(RawInput::default(), |ui| {
         let nodes = [
             TreeNode::lazy(1, "Open branch"),
             TreeNode::lazy(2, "Closed branch").default_open(false),
@@ -720,19 +717,16 @@ fn split_action_opens_with_down_and_moves_focus_into_its_menu() {
     use egui::{Key, Modifiers};
     use orange_ui_controls::{ButtonSpec, ButtonStyle, ButtonTone, Surface};
 
-    let ctx = egui::Context::default();
+    let ctx = Context::default();
     let frame = |key: Option<Key>, focus_menu: bool| {
         let mut activated = false;
         ctx.run_ui(
-            egui::RawInput {
+            RawInput {
                 events: key
                     .map(|key| focus_key(key, Modifiers::NONE))
                     .into_iter()
                     .collect(),
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(380.0, 250.0),
-                )),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(380.0, 250.0))),
                 ..Default::default()
             },
             |ui| {
@@ -742,7 +736,7 @@ fn split_action_opens_with_down_and_moves_focus_into_its_menu() {
                     ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Neutral),
                     egui::Button::new("Save"),
                     "Save options",
-                    egui::Sense::click(),
+                    Sense::click(),
                     |ui, keyboard| {
                         let action = ui.button("Save As");
                         if keyboard {

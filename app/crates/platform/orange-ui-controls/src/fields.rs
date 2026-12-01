@@ -435,7 +435,7 @@ where
 }
 
 /// An eye, struck through while the text is hidden.
-fn paint_eye(ui: &Ui, rect: egui::Rect, ink: egui::Color32, open: bool) {
+fn paint_eye(ui: &Ui, rect: Rect, ink: egui::Color32, open: bool) {
     #[cfg(feature = "icons")]
     {
         use crate::icons::ControlIcon;
@@ -549,7 +549,7 @@ pub fn drag_number_preview(ui: &Ui, id: Id) -> Option<f32> {
 /// to adjust. A completed drag reports its cumulative horizontal distance once.
 pub fn drag_number(
     ui: &mut Ui,
-    rect: egui::Rect,
+    rect: Rect,
     id: Id,
     label: &str,
     hint: &str,
@@ -660,7 +660,7 @@ mod tests {
             let leading = Cell::new(None);
             let trailing = Cell::new(None);
             let mut raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
+                screen_rect: Some(Rect::from_min_size(
                     egui::Pos2::ZERO,
                     egui::vec2(width + 16.0, 120.0),
                 )),
@@ -715,7 +715,7 @@ mod tests {
             ui.horizontal_top(|ui| {
                 let origin = ui.next_widget_position();
                 let clip = ui.clip_rect();
-                ui.set_clip_rect(egui::Rect::from_min_max(
+                ui.set_clip_rect(Rect::from_min_max(
                     origin + egui::vec2(30.0, 0.0),
                     egui::pos2(origin.x + 58.0, clip.bottom()),
                 ));

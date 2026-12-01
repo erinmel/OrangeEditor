@@ -121,7 +121,7 @@ fn dock_insertion_before(
     pointer: egui::Pos2,
     slots: &[(DockItem, egui::Rect)],
     dock: &Dock,
-) -> Option<DockItem> {
+) -> Option<(DockItem, egui::Rect)> {
     toolbar::insertion(
         slots
             .iter()
@@ -130,7 +130,6 @@ fn dock_insertion_before(
         egui::Direction::TopDown,
         pointer,
     )
-    .map(|(item, _)| item)
 }
 
 pub(super) use orange_ui_controls::navigation::inset_scrollbar as workspace_scroll;
@@ -540,13 +539,8 @@ impl Editor {
                 slots.push((item, response.rect));
                 reorder.source(&response, item);
                 response.context_menu(|ui| {
-                    if crate::menu::menu_item(
-                        ui,
-                        t("bar-remove-spacing"),
-                        Some(icons::DELETE),
-                        true,
-                    )
-                    .clicked()
+                    if menu::menu_item(ui, t("bar-remove-spacing"), Some(icons::DELETE), true)
+                        .clicked()
                     {
                         self.dock.remove_spacing(item);
                         ui.close();
@@ -599,8 +593,7 @@ impl Editor {
                 |ui| {
                     ui.set_width(ui.available_width().min(190.0));
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    if crate::menu::menu_item(ui, t("dock-hide-icon"), Some(icons::CLOSE), true)
-                        .clicked()
+                    if menu::menu_item(ui, t("dock-hide-icon"), Some(icons::CLOSE), true).clicked()
                     {
                         self.dock.hide(tool);
                         self.sync_panels_from_dock();
@@ -612,8 +605,7 @@ impl Editor {
                     self.dock_add_spacing_menu(ui, area);
                     ui.add_space(4.0);
                     for (destination, label) in AREA_LABELS.into_iter().enumerate() {
-                        if crate::menu::menu_item(ui, t(label), None, destination != area).clicked()
-                        {
+                        if menu::menu_item(ui, t(label), None, destination != area).clicked() {
                             self.move_dock_tool(tool, destination, None);
                             removed = Some(responses.len());
                             ui.close();
@@ -658,10 +650,10 @@ impl Editor {
         let enabled = Tool::ALL
             .into_iter()
             .any(|tool| available(&self.dock, tool));
-        crate::menu::submenu(ui, t("dock-add-icon"), 170.0, enabled, |ui| {
+        menu::submenu(ui, t("dock-add-icon"), 170.0, enabled, |ui| {
             for tool in Tool::ALL {
                 if available(&self.dock, tool)
-                    && crate::menu::menu_item(ui, t(tool.key()), Some(tool.icon()), true).clicked()
+                    && menu::menu_item(ui, t(tool.key()), Some(tool.icon()), true).clicked()
                 {
                     self.move_dock_tool(tool, area, None);
                     orange_ui_controls::overlay::close(
@@ -675,9 +667,9 @@ impl Editor {
     }
 
     fn dock_add_spacing_menu(&mut self, ui: &mut egui::Ui, area: usize) {
-        crate::menu::submenu(ui, t("toolbar-add-spacing"), 190.0, true, |ui| {
+        menu::submenu(ui, t("toolbar-add-spacing"), 190.0, true, |ui| {
             for kind in Spacing::ALL {
-                if crate::menu::menu_item(ui, t(kind.add_key()), None, true).clicked() {
+                if menu::menu_item(ui, t(kind.add_key()), None, true).clicked() {
                     self.dock.add_spacing(kind, area);
                     orange_ui_controls::overlay::close(
                         ui,
@@ -724,20 +716,12 @@ impl Editor {
         if !over_rail {
             toolbar::Marker::Outline.paint(ui, marker, ui.clip_rect(), target.shrink(1.0));
         } else {
-            let area_slots = slots
-                .iter()
-                .filter(|(slot, _)| self.dock.item_area(*slot) == Some(area))
-                .collect::<Vec<_>>();
             let y = before
-                .and_then(|item| {
-                    area_slots
-                        .iter()
-                        .find(|(slot, _)| *slot == item)
-                        .map(|(_, rect)| rect.top())
-                })
+                .map(|(_, rect)| rect.top())
                 .or_else(|| {
-                    area_slots
+                    slots
                         .iter()
+                        .filter(|(slot, _)| self.dock.item_area(*slot) == Some(area))
                         .map(|(_, rect)| rect.bottom())
                         .max_by(f32::total_cmp)
                 })
@@ -754,7 +738,8 @@ impl Editor {
             );
         }
         if let Some(item) = reorder.release::<DockItem>(ui, hit_bounds) {
-            self.dock.move_item(*item, area, before);
+            self.dock
+                .move_item(*item, area, before.map(|(item, _)| item));
             if let DockItem::Tool(tool) = *item {
                 self.remember_catalogue_tool(tool);
                 self.sync_panels_from_dock();
@@ -1002,7 +987,7 @@ mod tests {
 
         assert_eq!(
             dock_insertion_before(0, egui::pos2(15.0, 43.0), &slots, &dock),
-            Some(tool)
+            Some(slots[2])
         );
         assert_eq!(
             dock_insertion_before(0, egui::pos2(15.0, 80.0), &slots, &dock),
@@ -1135,12 +1120,7 @@ mod tests {
         };
         // Drop just outside the rail's original bounds but inside its nearby hit area.
         let destination = egui::pos2(screen.right() - RAIL - 4.0, screen.bottom() - 28.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         let _ = frame(&mut editor, vec![egui::Event::PointerMoved(start)]);
         let _ = frame(&mut editor, vec![button(start, true)]);
         let _ = frame(
@@ -1250,7 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn splitter_grips_stay_inside_docks_and_drag_without_jumping() {
+    fn invisible_splitter_targets_drag_without_jumping() {
         let ctx = egui::Context::default();
         let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         let mut editor = Editor::new();
@@ -1290,12 +1270,7 @@ mod tests {
             output.drop_without_applying_deltas();
             (handles, grips)
         };
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         for (area, motion) in [
             egui::vec2(25.0, 0.0),
             egui::vec2(-25.0, 0.0),
@@ -1306,12 +1281,14 @@ mod tests {
         {
             let before = editor.dock.sizes;
             let (handles, grips) = frame(&mut editor, vec![]);
-            assert!(
-                grips[area],
-                "dock {area} grip must be inset with matching dimensions"
-            );
+            assert!(!grips[area], "dock {area} should not paint a grip");
             let handle = handles[area];
-            assert!(handle.is_positive());
+            let hit_width = if area == 2 {
+                handle.height()
+            } else {
+                handle.width()
+            };
+            assert!(handle.is_positive() && hit_width >= 24.0);
             let start = handle.center() + motion.normalized() * 6.0;
             let end = start + motion;
             for events in [

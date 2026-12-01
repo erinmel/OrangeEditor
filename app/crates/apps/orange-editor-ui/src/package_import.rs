@@ -67,11 +67,12 @@ impl Editor {
             return;
         };
         let in_use = self.package_in_use(host, key.id.as_str(), Some(key.version.as_str()));
-        let modal = orange_ui_controls::modal(ctx, egui::Id::unique("orange-remove-package")).show(
+        let modal = orange_ui_controls::patterns::dialog(
             ctx,
+            egui::Id::unique("orange-remove-package"),
+            orange_ui_controls::UiTokens::resolve(ctx),
+            orange_ui_controls::patterns::DialogOptions::new(t("remove-package")),
             |ui| {
-                ui.set_max_width(420.0);
-                ui.heading(t("remove-package"));
                 ui.label(tf(
                     "remove-package-hint",
                     &[("package", key.to_string().into())],
@@ -79,6 +80,8 @@ impl Editor {
                 if in_use {
                     ui.label(t("package-in-use"));
                 }
+            },
+            |ui, ()| {
                 controls::dialog_actions(
                     ui,
                     Action::Destructive,
@@ -87,7 +90,7 @@ impl Editor {
                 )
             },
         );
-        let (cancel, remove) = &modal.inner;
+        let (cancel, remove) = &modal.action;
         if !in_use
             && remove.clicked()
             && let Some(key) = self.pending_package_removal.take()
@@ -111,7 +114,7 @@ impl Editor {
             }
             self.panels.log = true;
             self.log_events = true;
-        } else if cancel.clicked() || modal.should_close() {
+        } else if cancel.clicked() || modal.close.is_some() {
             self.pending_package_removal = None;
         }
     }
@@ -137,13 +140,16 @@ impl Editor {
         let Some(import) = &mut self.pending_package else {
             return;
         };
-        let modal = orange_ui_controls::modal(ctx, egui::Id::unique("orange-import-package")).show(
+        let modal = orange_ui_controls::patterns::dialog(
             ctx,
+            egui::Id::unique("orange-import-package"),
+            orange_ui_controls::UiTokens::resolve(ctx),
+            orange_ui_controls::patterns::DialogOptions::new(t("import-package")),
             |ui| {
-                ui.set_max_width(420.0);
-                ui.heading(t("import-package"));
                 ui.label(&import.name);
                 grant_choices(ui, import.requested, &mut import.approved);
+            },
+            |ui, ()| {
                 controls::dialog_actions(
                     ui,
                     Action::Primary,
@@ -152,7 +158,7 @@ impl Editor {
                 )
             },
         );
-        let (cancel, install) = &modal.inner;
+        let (cancel, install) = &modal.action;
         if install.clicked() {
             if let Some(import) = self.pending_package.take() {
                 self.install_approved_package(host, &import.archive, import.approved);
@@ -161,7 +167,7 @@ impl Editor {
                 self.panels.log = true;
                 self.log_events = true;
             }
-        } else if cancel.clicked() || modal.should_close() {
+        } else if cancel.clicked() || modal.close.is_some() {
             self.pending_package = None;
         }
     }
@@ -396,6 +402,39 @@ mod tests {
             assert!(host.info(flow).is_some());
         }
         editor.stop(&mut host);
+    }
+
+    #[test]
+    fn escaping_package_review_discards_the_pending_install() {
+        let mut editor = Editor::new();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let installed = host.packages().count();
+        editor
+            .review_package(&host, "remember.orangeplug".to_owned(), remember_archive())
+            .unwrap();
+
+        let ctx = egui::Context::default();
+        for events in [
+            vec![],
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ] {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.package_import_dialog(ui.ctx(), &mut host),
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(editor.pending_package.is_none());
+        assert_eq!(host.packages().count(), installed);
     }
 
     #[test]

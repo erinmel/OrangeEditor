@@ -21,7 +21,7 @@ const GAIN: f32 = 18.0;
 const WAVE_POINTS: usize = 420;
 const TABLE_SIZE: usize = 2048;
 
-fn legend_line(ui: &mut Ui, color: egui::Color32) {
+fn legend_line(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
     ui.painter().hline(
         rect.x_range(),

@@ -327,6 +327,7 @@ impl Theme {
 
     pub const BUBBLEGUM: Self = Self {
         primary: rgb(0xA02D69),
+        on_primary: Color32::WHITE,
         surface: rgb(0xFCE8F3),
         surface_elevated: rgb(0xFFF6FB),
         divider: rgb(0xD8A8C1),
@@ -365,6 +366,7 @@ impl Theme {
     /// A cool light canvas with a teal selection accent.
     pub const PORCELAIN: Self = Self {
         primary: rgb(0x165F63),
+        on_primary: Color32::WHITE,
         surface: rgb(0xEDF5F4),
         surface_elevated: rgb(0xFAFFFE),
         text: rgb(0x182B2D),

@@ -796,7 +796,7 @@ impl crate::Editor {
         let mut accept = false;
         if edit.recording {
             use orange_ui_controls::shortcut::Capture;
-            match orange_ui_controls::shortcut::capture(ui) {
+            match shortcut::capture(ui) {
                 Capture::Waiting => {}
                 Capture::Cancel => return,
                 Capture::Accept => {

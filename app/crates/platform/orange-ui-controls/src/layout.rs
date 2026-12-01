@@ -146,9 +146,9 @@ impl ResponsiveGrid {
                         cell(&mut child, first + offset);
                         height = height.max(child.min_size().y);
                     }
-                    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+                    ui.advance_cursor_after_rect(Rect::from_min_size(
                         bounds.min,
-                        egui::vec2(width, height),
+                        vec2(width, height),
                     ));
                 }
             },
@@ -191,11 +191,8 @@ pub fn toolbar_overflow_with_sense(
     let trigger = crate::icon_button_with_sense(ui, width, None, None, sense, |ui, rect, ink| {
         let scale = (rect.width() / 12.0).min(1.0);
         for x in [-4.0, 0.0, 4.0] {
-            ui.painter().circle_filled(
-                rect.center() + egui::vec2(x * scale, 0.0),
-                1.25 * scale,
-                ink,
-            );
+            ui.painter()
+                .circle_filled(rect.center() + vec2(x * scale, 0.0), 1.25 * scale, ink);
         }
     })
     .accessible_name(label)
@@ -293,16 +290,16 @@ impl ToolbarFocus {
     }
 
     /// Pass the responses in the same order used to allocate their senses.
-    pub fn finish(self, ui: &egui::Ui, commands: &[egui::Response]) {
+    pub fn finish(self, ui: &Ui, commands: &[Response]) {
         self.finish_on_axis(ui, commands, false);
     }
 
     /// Uses Up/Down navigation for a vertical rail, regardless of draw direction.
-    pub fn finish_vertical(self, ui: &egui::Ui, commands: &[egui::Response]) {
+    pub fn finish_vertical(self, ui: &Ui, commands: &[Response]) {
         self.finish_on_axis(ui, commands, true);
     }
 
-    fn finish_on_axis(self, ui: &egui::Ui, commands: &[egui::Response], vertical: bool) {
+    fn finish_on_axis(self, ui: &Ui, commands: &[Response], vertical: bool) {
         if let Some(clicked) = commands
             .iter()
             .find(|command| command.clicked_by(egui::PointerButton::Primary))
@@ -418,7 +415,7 @@ pub struct ToolbarSetting<'a> {
 /// Responses used to attach the host's drag payload and move commands.
 #[derive(Debug)]
 pub struct ToolbarSettingResponse {
-    pub rect: egui::Rect,
+    pub rect: Rect,
     pub grip: Response,
     pub label: Response,
     pub move_button: Response,
@@ -430,7 +427,7 @@ impl ToolbarSetting<'_> {
         self,
         ui: &mut Ui,
         visible: Option<&mut bool>,
-        paint: impl FnOnce(&Ui, egui::Rect, egui::Color32),
+        paint: impl FnOnce(&Ui, Rect, egui::Color32),
     ) -> ToolbarSettingResponse {
         let mut leading = None;
         let mut move_button = None;
@@ -442,7 +439,7 @@ impl ToolbarSetting<'_> {
                 let grip = crate::navigation::drag_grip(ui, self.grip.0, self.grip.1);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-                let theme = crate::UiTokens::resolve(ui.ctx()).theme;
+                let theme = UiTokens::resolve(ui.ctx()).theme;
                 let ink = crate::theme::ensure_contrast(
                     theme.text,
                     ui.visuals().panel_fill,
@@ -595,7 +592,7 @@ mod tests {
                 .show(ui, 4, |ui, offset| {
                     cells.push(ui.available_rect_before_wrap());
                     ui.allocate_exact_size(
-                        egui::vec2(if offset == 0 { 900.0 } else { 30.0 }, 40.0),
+                        vec2(if offset == 0 { 900.0 } else { 30.0 }, 40.0),
                         egui::Sense::hover(),
                     );
                 });

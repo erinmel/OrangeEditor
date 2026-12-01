@@ -161,23 +161,11 @@ impl MediaGlyph {
         match self {
             Self::Play => polygon(&[(-4.0, -6.0), (6.0, 0.0), (-4.0, 6.0)]),
             Self::Pause => {
-                painter.rect_filled(
-                    egui::Rect::from_min_max(at(-5.0, -6.0), at(-1.5, 6.0)),
-                    1,
-                    ink,
-                );
-                painter.rect_filled(
-                    egui::Rect::from_min_max(at(1.5, -6.0), at(5.0, 6.0)),
-                    1,
-                    ink,
-                );
+                painter.rect_filled(Rect::from_min_max(at(-5.0, -6.0), at(-1.5, 6.0)), 1, ink);
+                painter.rect_filled(Rect::from_min_max(at(1.5, -6.0), at(5.0, 6.0)), 1, ink);
             }
             Self::Stop => {
-                painter.rect_filled(
-                    egui::Rect::from_min_max(at(-5.0, -5.0), at(5.0, 5.0)),
-                    2,
-                    ink,
-                );
+                painter.rect_filled(Rect::from_min_max(at(-5.0, -5.0), at(5.0, 5.0)), 2, ink);
             }
             Self::Record => {
                 painter.circle_filled(center, 5.5 * unit, ink);
@@ -212,7 +200,7 @@ impl MediaGlyph {
             }
             Self::Microphone => {
                 painter.rect_filled(
-                    egui::Rect::from_min_max(at(-2.7, -7.0), at(2.7, 2.0)),
+                    Rect::from_min_max(at(-2.7, -7.0), at(2.7, 2.0)),
                     (2.7 * unit).round() as u8,
                     ink,
                 );
@@ -243,11 +231,7 @@ impl MediaGlyph {
             }
             Self::Send => polygon(&[(-6.0, -6.0), (7.0, 0.0), (-6.0, 6.0), (-3.5, 0.0)]),
             Self::Lock => {
-                painter.rect_filled(
-                    egui::Rect::from_min_max(at(-5.0, -1.0), at(5.0, 6.0)),
-                    2,
-                    ink,
-                );
+                painter.rect_filled(Rect::from_min_max(at(-5.0, -1.0), at(5.0, 6.0)), 2, ink);
                 line((-3.0, -1.0), (-3.0, -4.0));
                 line((3.0, -1.0), (3.0, -4.0));
                 line((-3.0, -4.0), (0.0, -6.5));
@@ -255,7 +239,7 @@ impl MediaGlyph {
             }
             Self::Camera => {
                 painter.rect_stroke(
-                    egui::Rect::from_min_max(at(-7.0, -4.0), at(7.0, 6.0)),
+                    Rect::from_min_max(at(-7.0, -4.0), at(7.0, 6.0)),
                     2,
                     stroke,
                     egui::StrokeKind::Middle,

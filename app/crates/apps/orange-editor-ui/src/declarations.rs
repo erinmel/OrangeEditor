@@ -1054,10 +1054,10 @@ impl Editor {
                                     change = Some(kept);
                                 }
                                 ui.separator();
-                                if orange_ui_controls::button(
+                                if button(
                                     ui,
-                                    orange_ui_controls::Surface::Panel,
-                                    orange_ui_controls::Action::Destructive,
+                                    Surface::Panel,
+                                    Action::Destructive,
                                     true,
                                     egui::Button::new(t("delete")),
                                 )
@@ -2181,10 +2181,10 @@ pub(super) fn text_fields(
                 }
                 if reference.is_some() {
                     ui.weak(t("connection-credential-replace-hint"));
-                    if orange_ui_controls::button(
+                    if button(
                         ui,
-                        orange_ui_controls::Surface::Panel,
-                        orange_ui_controls::Action::Secondary,
+                        Surface::Panel,
+                        Action::Secondary,
                         true,
                         egui::Button::new(t("connection-credential-keep")),
                     )
@@ -2275,10 +2275,10 @@ fn section_heading(ui: &mut egui::Ui, title: &str, add: &str) -> bool {
     ui.horizontal(|ui| {
         ui.heading(title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            orange_ui_controls::button(
+            button(
                 ui,
-                orange_ui_controls::Surface::Panel,
-                orange_ui_controls::Action::Secondary,
+                Surface::Panel,
+                Action::Secondary,
                 true,
                 egui::Button::new(icons::text(icons::ADD)),
             )

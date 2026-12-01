@@ -664,7 +664,7 @@ fn render(
                         let (cancel, apply) = orange_ui_controls::dialog_actions(
                             ui,
                             "Cancel",
-                            egui::Button::new("Apply"),
+                            Button::new("Apply"),
                             Action::Primary,
                             *dirty,
                         );

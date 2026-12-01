@@ -295,7 +295,7 @@ fn obsolete_named_palette_preferences_fall_back_to_the_selected_appearance() {
     restored.restore_preferences(&saved);
     restored.high_contrast = true;
     restored.apply_appearance(&ctx);
-    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::high_contrast_dark());
+    assert_eq!(UiTokens::resolve(&ctx).theme, Theme::high_contrast_light());
     restored.high_contrast = false;
     restored.apply_appearance(&ctx);
     assert_eq!(UiTokens::resolve(&ctx).theme, Theme::LIGHT);

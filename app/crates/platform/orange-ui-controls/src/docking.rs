@@ -85,8 +85,8 @@ pub fn show<T: Copy>(
     sizes: [f32; 3],
     mut show: impl FnMut(&mut Ui, Region<T>),
 ) -> Layout {
-    let mut targets = [egui::Rect::NOTHING; 4];
-    let mut rails = [egui::Rect::NOTHING; 4];
+    let mut targets = [Rect::NOTHING; 4];
+    let mut rails = [Rect::NOTHING; 4];
     let rail_width = rail_width.clamp(0.0, ui.available_width().max(0.0) * 0.20);
     for side in 0..2 {
         let rail = if side == 0 {
@@ -154,11 +154,11 @@ pub fn show<T: Copy>(
                 } else if let Some(tool) = bottom[0].or(bottom[1]) {
                     let bounds = ui.max_rect().intersect(ui.clip_rect());
                     let center = bounds.center().x;
-                    targets[2] = targets[2].union(egui::Rect::from_min_max(
+                    targets[2] = targets[2].union(Rect::from_min_max(
                         bounds.min,
                         egui::pos2(center, bounds.bottom()),
                     ));
-                    targets[3] = targets[3].union(egui::Rect::from_min_max(
+                    targets[3] = targets[3].union(Rect::from_min_max(
                         egui::pos2(center, bounds.top()),
                         bounds.max,
                     ));
@@ -168,7 +168,7 @@ pub fn show<T: Copy>(
         let rect = panel.response.rect;
         splitters.push((
             2,
-            egui::Rect::from_min_max(rect.left_top(), rect.right_top()),
+            Rect::from_min_max(rect.left_top(), rect.right_top()),
             min,
             max,
         ));
@@ -212,7 +212,7 @@ pub fn show<T: Copy>(
             let x = if area == 0 { rect.right() } else { rect.left() };
             splitters.push((
                 area,
-                egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())),
+                Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())),
                 side_min,
                 side_max,
             ));

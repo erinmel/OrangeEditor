@@ -67,7 +67,7 @@ const PEOPLE: [(&str, &str, &str, PresenceKind, &str); 7] = [
 #[derive(Clone)]
 struct PhotoEdit {
     profile: Option<usize>,
-    original: std::sync::Arc<egui::ColorImage>,
+    original: Arc<egui::ColorImage>,
     texture: TextureHandle,
     crop: orange_ui_controls::photo_crop::PhotoCrop,
 }
@@ -283,7 +283,7 @@ pub(super) fn show(ui: &mut Ui, tokens: UiTokens) {
     if state.error {
         orange_ui_controls::notice(
             ui,
-            orange_ui_controls::ButtonTone::Danger,
+            ButtonTone::Danger,
             "Could not open this photo. Choose a PNG or JPEG up to 8 MB and 2048 × 2048 pixels.",
         );
     }

@@ -119,8 +119,8 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             back = orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
-                orange_ui_controls::Action::Secondary,
+                Surface::Panel,
+                Action::Secondary,
                 true,
                 egui::Button::new(t("back-to-graph")),
             )
@@ -128,8 +128,8 @@ impl Editor {
             ui.heading(&body.name);
             if orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
-                orange_ui_controls::Action::Secondary,
+                Surface::Panel,
+                Action::Secondary,
                 true,
                 egui::Button::new(t("add-node-ellipsis")),
             )
@@ -140,8 +140,8 @@ impl Editor {
             }
             if orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
-                orange_ui_controls::Action::Secondary,
+                Surface::Panel,
+                Action::Secondary,
                 true,
                 egui::Button::new(t("fit-to-view")),
             )
@@ -167,8 +167,8 @@ impl Editor {
             .clicked();
             save = orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
-                orange_ui_controls::Action::Primary,
+                Surface::Panel,
+                Action::Primary,
                 true,
                 egui::Button::new(t("save")),
             )

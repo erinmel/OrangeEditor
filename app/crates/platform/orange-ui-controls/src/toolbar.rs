@@ -494,17 +494,12 @@ fn widening_the_toolbar_closes_overflow_and_recovers_focused_child() {
             |ui| {
                 let visible = wide.then(|| ui.button("Save"));
                 let trigger = (!wide).then(|| {
-                    crate::layout::toolbar_overflow_with_sense(
-                        ui,
-                        "More",
-                        egui::Sense::click(),
-                        |ui, entered| {
-                            let command = ui.button("Save");
-                            if entered {
-                                command.request_focus();
-                            }
-                        },
-                    )
+                    toolbar_overflow_with_sense(ui, "More", egui::Sense::click(), |ui, entered| {
+                        let command = ui.button("Save");
+                        if entered {
+                            command.request_focus();
+                        }
+                    })
                 });
                 retain_overflow_focus(ui, key, visible.as_slice(), trigger.as_ref());
                 ids = (

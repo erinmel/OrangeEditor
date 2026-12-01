@@ -1395,7 +1395,7 @@ impl Editor {
             ui.add(egui::Label::new(&comment.text).wrap().selectable(true));
             if orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
+                Surface::Panel,
                 orange_ui_controls::Action::Secondary,
                 true,
                 egui::Button::new(t("canvas-comment-edit")),
@@ -1429,7 +1429,7 @@ impl Editor {
                 }
                 if orange_ui_controls::button(
                     ui,
-                    orange_ui_controls::Surface::Panel,
+                    Surface::Panel,
                     orange_ui_controls::Action::Destructive,
                     true,
                     egui::Button::new(t("delete-them")),
@@ -1578,7 +1578,7 @@ impl Editor {
                         if let Some(connection) = self.named_connection(&node)
                             && orange_ui_controls::button(
                                 ui,
-                                orange_ui_controls::Surface::Panel,
+                                Surface::Panel,
                                 orange_ui_controls::Action::Secondary,
                                 true,
                                 egui::Button::new(t("edit-connection")),
@@ -1596,7 +1596,7 @@ impl Editor {
                             .or_else(|| http.then(|| declarations::network::HTTP.to_owned()))
                             && orange_ui_controls::button(
                                 ui,
-                                orange_ui_controls::Surface::Panel,
+                                Surface::Panel,
                                 orange_ui_controls::Action::Secondary,
                                 true,
                                 egui::Button::new(t("add-connection")),
@@ -1614,7 +1614,7 @@ impl Editor {
                             };
                             if orange_ui_controls::button(
                                 ui,
-                                orange_ui_controls::Surface::Panel,
+                                Surface::Panel,
                                 orange_ui_controls::Action::Secondary,
                                 true,
                                 egui::Button::new(label),
@@ -1666,7 +1666,7 @@ impl Editor {
                                     })
                                 && orange_ui_controls::button(
                                     ui,
-                                    orange_ui_controls::Surface::Panel,
+                                    Surface::Panel,
                                     orange_ui_controls::Action::Secondary,
                                     true,
                                     egui::Button::new(t("switch-enum-cases")),
@@ -1858,7 +1858,7 @@ impl Editor {
                 .is_some_and(|id| declared.iter().any(|(key, _)| key == id))
             && orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
+                Surface::Panel,
                 orange_ui_controls::Action::Secondary,
                 true,
                 egui::Button::new(t("event-rename")),
@@ -2339,7 +2339,7 @@ impl Editor {
                         .unwrap_or(state);
                     let response = orange_ui_controls::button(
                         ui,
-                        orange_ui_controls::Surface::Panel,
+                        Surface::Panel,
                         orange_ui_controls::Action::Secondary,
                         true,
                         egui::Button::new(shown),
@@ -2362,7 +2362,7 @@ impl Editor {
                         orange_ui_controls::color_picker::swatch(ui, chip, color);
                         let response = orange_ui_controls::button(
                             ui,
-                            orange_ui_controls::Surface::Panel,
+                            Surface::Panel,
                             orange_ui_controls::Action::Secondary,
                             true,
                             egui::Button::new(orange_host::rgba_hex(color)),

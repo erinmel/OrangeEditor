@@ -1329,10 +1329,7 @@ impl Catalog {
         let example = orange_ui_controls::split_button(
             ui,
             Surface::Card,
-            orange_ui_controls::ButtonSpec::new(
-                orange_ui_controls::ButtonStyle::Tonal,
-                orange_ui_controls::ButtonTone::Primary,
-            ),
+            ButtonSpec::new(ButtonStyle::Tonal, ButtonTone::Primary),
             Button::new("Save"),
             "Other save actions",
             |ui| {

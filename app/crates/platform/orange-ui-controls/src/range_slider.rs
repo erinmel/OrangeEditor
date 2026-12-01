@@ -217,7 +217,7 @@ fn endpoint_thumbs_fit_inside_a_narrow_track() {
 fn a_drag_from_coincident_bounds_moves_the_handle_in_the_drag_direction() {
     for direction in [-1.0, 1.0] {
         let ctx = egui::Context::default();
-        let id = egui::Id::unique("coincident");
+        let id = Id::unique("coincident");
         let mut values = [50.0, 50.0];
         let mut frame = |events| {
             let mut rect = Rect::NOTHING;

@@ -26,7 +26,7 @@ impl NoteTone {
     fn paint(self, ui: &Ui, rect: egui::Rect, ink: egui::Color32) {
         let center = rect.center();
         let painter = ui.painter_at(rect);
-        let stroke = egui::Stroke::new(1.5, ink);
+        let stroke = Stroke::new(1.5, ink);
         let offset = |x, y| center + egui::vec2(x, y);
         match self {
             Self::Warning => {

@@ -227,7 +227,7 @@ pub(super) fn card(
     let fill = ui.visuals().panel_fill.lerp_to_gamma(accent, 0.11);
     let ink = orange_ui_controls::theme::ensure_contrast(ui.visuals().text_color(), fill, 4.5);
     let accent_ink = orange_ui_controls::theme::ensure_contrast(accent, fill, 4.5);
-    let rounding = crate::canvas::card_rounding(zoom);
+    let rounding = canvas::card_rounding(zoom);
     painter.rect_filled(rect, rounding, fill);
     painter.rect_stroke(
         rect,
@@ -683,7 +683,7 @@ impl Editor {
 }
 
 fn comment_command(ui: &mut egui::Ui, icon: char, label: &str) -> egui::Response {
-    crate::menu::menu_item(ui, label, Some(icon), true)
+    menu::menu_item(ui, label, Some(icon), true)
 }
 
 fn note_swatch(ui: &mut egui::Ui, color: [u8; 4], selected: bool) -> bool {
@@ -770,7 +770,7 @@ fn comment_rename(ui: &mut egui::Ui, comment: &CanvasComment) -> Option<Action> 
 }
 
 fn comment_submenu(ui: &mut egui::Ui, label: &str, show: impl FnOnce(&mut egui::Ui)) {
-    crate::menu::submenu(ui, label, 220.0, true, show);
+    menu::submenu(ui, label, 220.0, true, show);
 }
 
 #[cfg(test)]
@@ -919,7 +919,7 @@ mod tests {
                 },
             );
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(shape) if shape.rect == rect && shape.corner_radius == crate::canvas::card_rounding(1.0)
+                egui::Shape::Rect(shape) if shape.rect == rect && shape.corner_radius == canvas::card_rounding(1.0)
             )));
             let menu = text_center(&output.shapes, t("canvas-comment-group"));
             let target = text_center(&output.shapes, "Pipeline");
@@ -991,12 +991,7 @@ mod tests {
         );
         let start = rect.min + egui::vec2(10.0, 10.0);
         let end = start + egui::vec2(42.0, 19.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         let mut action = None;
         for events in [
             vec![],
@@ -1049,12 +1044,7 @@ mod tests {
         );
         let start = rect.right_bottom() - egui::vec2(5.0, 5.0);
         let end = start + egui::vec2(40.0, 35.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         let mut action = None;
         for events in [
             vec![],

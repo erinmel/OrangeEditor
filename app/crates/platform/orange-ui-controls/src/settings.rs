@@ -176,7 +176,7 @@ impl Shell {
 
 /// A child UI confined and clipped to `rect`.
 pub fn pane(ui: &mut Ui, id: &str, rect: Rect) -> Ui {
-    crate::layout::clipped_child(ui, egui::UiBuilder::new().id_salt(id), rect, rect)
+    crate::layout::clipped_child(ui, UiBuilder::new().id_salt(id), rect, rect)
 }
 
 /// A titled group of settings on a page.

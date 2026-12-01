@@ -5973,7 +5973,7 @@ mod snap_tests {
             let far = canvas.grid_mesh(area, 2.0, &colors);
             assert!(!far.vertices.is_empty());
             assert!(far.vertices.iter().all(|vertex| vertex.color == major));
-            assert!(far.vertices.chunks_exact(8).all(|outline| {
+            assert!(far.vertices.as_chunks::<8>().0.iter().all(|outline| {
                 let center = outline
                     .iter()
                     .fold(Vec2::ZERO, |sum, vertex| sum + vertex.pos.to_vec2())

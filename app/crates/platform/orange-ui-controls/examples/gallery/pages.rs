@@ -19,28 +19,28 @@ pub(super) enum Section {
 
 impl Section {
     pub(super) const ALL: [Self; 9] = [
-        Self::Foundations,
-        Self::Actions,
-        Self::Inputs,
-        Self::Selection,
-        Self::Navigation,
-        Self::Overlays,
-        Self::Data,
-        Self::Media,
-        Self::People,
+        Foundations,
+        Actions,
+        Inputs,
+        Selection,
+        Navigation,
+        Overlays,
+        Data,
+        Media,
+        People,
     ];
 
     pub(super) const fn title(self) -> &'static str {
         match self {
-            Self::Foundations => "Foundations",
-            Self::Actions => "Actions",
-            Self::Inputs => "Inputs and pickers",
-            Self::Selection => "Selection",
-            Self::Navigation => "Navigation",
-            Self::Overlays => "Overlays and feedback",
-            Self::Data => "Data",
-            Self::Media => "Media",
-            Self::People => "People",
+            Foundations => "Foundations",
+            Actions => "Actions",
+            Inputs => "Inputs and pickers",
+            Selection => "Selection",
+            Navigation => "Navigation",
+            Overlays => "Overlays and feedback",
+            Data => "Data",
+            Media => "Media",
+            People => "People",
         }
     }
 }

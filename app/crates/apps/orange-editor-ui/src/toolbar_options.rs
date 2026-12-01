@@ -585,16 +585,14 @@ impl Editor {
         if !full {
             ui.set_width(ui.available_width().min(226.0));
             ui.spacing_mut().item_spacing.y = 0.0;
-            if crate::menu::menu_item(ui, t("customize-toolbar"), Some(icons::SETTINGS), true)
-                .clicked()
-            {
+            if menu::menu_item(ui, t("customize-toolbar"), Some(icons::SETTINGS), true).clicked() {
                 self.toolbar_options.customize_edge = Some(edge);
                 self.settings_open = true;
                 self.settings_tab = settings::Section::Toolbar;
                 self.settings_search.clear();
                 ui.close();
             }
-            crate::menu::submenu(
+            menu::submenu(
                 ui,
                 t("toolbar-add-spacing"),
                 184.0,
@@ -604,7 +602,7 @@ impl Editor {
                         .into_iter()
                         .enumerate()
                     {
-                        crate::menu::submenu(ui, t(label), 190.0, true, |ui| {
+                        menu::submenu(ui, t(label), 190.0, true, |ui| {
                             self.toolbar_spacing_menu(ui, edge, group)
                         });
                     }
@@ -725,7 +723,7 @@ impl Editor {
             self.toolbar_drop(ui, &zones, &rows);
             if orange_ui_controls::button(
                 ui,
-                orange_ui_controls::Surface::Panel,
+                Surface::Panel,
                 orange_ui_controls::Action::Secondary,
                 true,
                 egui::Button::new(t("toolbar-reset")),
@@ -761,7 +759,7 @@ impl Editor {
             let unused = Action::ALL.into_iter().find(|action| {
                 action.spacing() == Some(kind) && !self.toolbar_options.visible(*action)
             });
-            if crate::menu::menu_item(ui, t(kind.add_key()), None, unused.is_some()).clicked()
+            if menu::menu_item(ui, t(kind.add_key()), None, unused.is_some()).clicked()
                 && let Some(action) = unused
             {
                 self.toolbar_options.set_edge(action, edge);
@@ -804,7 +802,7 @@ impl Editor {
                 let other = index
                     .checked_add_signed(offset)
                     .and_then(|target| actions.get(target));
-                if crate::menu::menu_item(
+                if menu::menu_item(
                     ui,
                     t(label),
                     Some(if offset < 0 {
@@ -837,7 +835,7 @@ impl Editor {
             .into_iter()
             .enumerate()
             {
-                if crate::menu::menu_item(ui, t(label), Some(glyph), group != target).clicked() {
+                if menu::menu_item(ui, t(label), Some(glyph), group != target).clicked() {
                     self.toolbar_options.place(action, target, None);
                     ui.close();
                 }
@@ -849,7 +847,7 @@ impl Editor {
                 target == Edge::Bottom
             } else {
                 target.is_horizontal() || action.spacing().is_none()
-            }) && crate::menu::menu_item(ui, t(label), None, target != edge).clicked()
+            }) && menu::menu_item(ui, t(label), None, target != edge).clicked()
             {
                 self.toolbar_options.set_edge(action, target);
                 close_toolbar_overflow(ui);
@@ -857,9 +855,7 @@ impl Editor {
         }
         if action.spacing().is_some() {
             ui.separator();
-            if crate::menu::menu_item(ui, t("bar-remove-spacing"), Some(icons::DELETE), true)
-                .clicked()
-            {
+            if menu::menu_item(ui, t("bar-remove-spacing"), Some(icons::DELETE), true).clicked() {
                 self.toolbar_options.set_visible(action, false);
                 ui.close();
             }
@@ -1963,7 +1959,7 @@ mod tests {
         let mut editor = Editor::new();
         let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         editor.open_untitled(&mut host, orange_host::new_document().unwrap());
-        editor.set_system_status(crate::SystemStatus {
+        editor.set_system_status(SystemStatus {
             cpu_percent: Some(37.0),
             network_kib_per_second: Some([12, 5]),
         });
@@ -2098,12 +2094,7 @@ mod tests {
         frame(&mut editor, vec![]);
         let from = position.lock().unwrap().unwrap();
         let to = egui::pos2(540.0, 483.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         for events in [
             vec![egui::Event::PointerMoved(from)],
             vec![button(from, true)],
@@ -2172,12 +2163,7 @@ mod tests {
                 _ => None,
             })
             .expect("rendered divider");
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         for events in [
             vec![egui::Event::PointerMoved(start)],
             vec![button(start, true)],
@@ -2388,12 +2374,7 @@ mod tests {
             })
             .expect("center group is visible");
         let target = center + egui::vec2(220.0, 5.0);
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         for events in [
             vec![egui::Event::PointerMoved(grip)],
             vec![button(grip, true)],
@@ -2461,12 +2442,7 @@ mod tests {
         };
         let grip = at(&icons::DRAG.to_string())[0];
         let center = at(t("toolbar-center"))[0];
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
+        let button = orange_testkit::ui::primary_button;
         let target = center + egui::vec2(180.0, 3.0);
         let mut saw_preview = false;
         let mut saw_drop_marker = false;

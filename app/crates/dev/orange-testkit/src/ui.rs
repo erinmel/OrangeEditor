@@ -15,6 +15,16 @@ pub fn click(pos: Pos2, button: PointerButton, mut frame: impl FnMut(Vec<Event>)
     }
 }
 
+/// A primary-button event for tests that send intermediate drag frames.
+pub fn primary_button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
 /// Finds the visual center of a rendered label.
 pub fn text_center(shapes: &[ClippedShape], label: &str) -> Option<Pos2> {
     shapes.iter().find_map(|item| match &item.shape {

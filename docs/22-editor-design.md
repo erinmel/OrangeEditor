@@ -353,7 +353,9 @@ Click either connector, then click the opposite endpoint to wire without draggin
   Text on tinted canvas headers adjusts to the actual fill for contrast.
   `crate::modal` is the only modal builder: it applies the shared scrim and
   overlay surface. `patterns::dialog` adds a title, body, footer and a typed
-  close reason. `settings` owns the searchable settings shell: a sidebar with a
+  close reason. Package import and removal use this shared dialog. The editor
+  owns the pending request and selected grants, and the host enforces grants and
+  package lifetime rules. `settings` owns the searchable settings shell: a sidebar with a
   search field and section navigation, a separately scrolling page, an optional
   footer, and label-and-control rows that stack when the page narrows.
   `ControlColors` holds the control roles resolved from the installed
