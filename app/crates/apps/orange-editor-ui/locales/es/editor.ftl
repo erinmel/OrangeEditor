@@ -406,8 +406,6 @@ settings-search-all = Buscar ajustes o atajos
 settings-search-hint = Buscar ajustes
 appearance = Apariencia
 appearance-system = Sistema
-appearance-palette = Tema de colores
-appearance-default-palette = Paleta predeterminada
 appearance-light = Claro
 appearance-dark = Oscuro
 appearance-high-contrast = Alto contraste
@@ -1030,10 +1028,13 @@ group-item-count = { $count } { $count ->
     [one] elemento
    *[other] elementos
 }
-status-cpu = Uso de CPU del sistema
-status-network = Tráfico de red del sistema
+status-cpu = Uso de CPU de OrangeEditor
+status-network = Uso de red de OrangeEditor
 status-cpu-reading = CPU { $percent }%
 status-network-reading = Red ↓ { $rx } ↑ { $tx } KiB/s
+status-cpu-unavailable = CPU no disponible
+status-network-unavailable = Uso de red de OrangeEditor no disponible
+toolbar-saved-indicator = Guardado
 
 radius-docks = Paneles acoplados
 radius-windows = Ventanas

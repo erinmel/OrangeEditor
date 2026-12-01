@@ -397,11 +397,10 @@ impl crate::Editor {
                         "log":self.panels.log},
               "dock":self.dock_preferences(),
               "toolbar":self.toolbar_options.preferences(),
-              "bars":{"status":self.bars.status,"zoom":self.bars.zoom,"graph_state":self.bars.graph_state,"cpu":self.bars.cpu,"network":self.bars.network},
+              "bars":{"status":self.bars.status},
               "corners":{"docks":self.corners.docks,"windows":self.corners.windows,"menus":self.corners.menus,"controls":self.corners.controls},
               "tree":{"guides":self.tree_style.guides,"arrows":self.tree_style.arrows,"background":self.tree_style.branch_background},
               "appearance":self.preferred_theme.map(egui::ThemePreference::name),
-              "appearance_preset":self.theme_preset.map(orange_ui_controls::theme::ThemePreset::key),
               "high_contrast": self.high_contrast,
               "node_search_previews":self.node_search_previews,
               "recent_comment_colors":self.recent_comment_colors,
@@ -433,17 +432,12 @@ impl crate::Editor {
             Some("system") => Some(egui::ThemePreference::System),
             _ => None,
         };
-        self.theme_preset = value["appearance_preset"].as_str().and_then(|key| {
-            orange_ui_controls::theme::ThemePreset::named().find(|preset| preset.key() == key)
-        });
+        // Older preference files may contain `appearance_preset`. It is ignored;
+        // the display mode and high-contrast switch now define the full appearance.
         let bars = &value["bars"];
         self.toolbar_options.restore(&value["toolbar"], bars);
         self.bars = crate::settings::Bars {
             status: bars["status"].as_bool().unwrap_or(true),
-            zoom: bars["zoom"].as_bool().unwrap_or(true),
-            graph_state: bars["graph_state"].as_bool().unwrap_or(true),
-            cpu: bars["cpu"].as_bool().unwrap_or(false),
-            network: bars["network"].as_bool().unwrap_or(false),
         };
         let radius = |entry: &serde_json::Value| {
             entry

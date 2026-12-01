@@ -20,26 +20,38 @@ placement, order, visibility, and panel sizes in application preferences.
 Nodes, Variables, Types, and Connections start on the left, Properties starts on the
 right, Graph Info starts at the bottom left, and Problems and Log start at the bottom
 right. Right-click an icon to hide it, then right-click free space on a rail to add
-it back in that position. The Add icon menu shows each tool’s glyph and name.
+an icon that is currently hidden. The Add icon menu shows each available tool’s glyph
+and name; tools already visible on another rail are moved by dragging. Note colors
+use a restrained surface tint and readable text.
 Context menus on an icon or empty rail can add fixed or flexible spacers and
 separators; drag these items to reorder them. Spacer slots use small, muted marks so they remain discoverable on the rail. Flexible spacers share available
 rail height. Docks use padded surfaces and gutters to separate adjacent panels.
-Resize edges become visible on hover or while dragging. Scrollbars expand within a
-reserved gutter.
+Resize edges keep a broad invisible drag target and show the resize cursor without
+a visible grip. Scrollbars stay thin and inset within their reserved gutter.
+The central graph workspace sits inside a rounded shared-controls island.
 
 The Settings sidebar groups General display, Panels, Toolbar, and Canvas under
 Display and canvas. Search narrows the tree to matching pages. General display
-groups the System, Light and Dark previews with the named color palettes and
-High contrast. Named palettes use stable preference keys and the same catalog
-as the Gallery. Returning to the default palette restores the last base
-appearance. High contrast takes precedence over standard palettes while on.
-General display also sets separate corner radii for docks, windows, menus, and controls. Panels
-controls icon names and status items. Optional CPU and network readings are
-system-wide and sampled by the desktop.
+offers System, Light and Dark appearance choices, plus a separate High contrast
+switch. High contrast takes precedence over the selected appearance while on.
+General display also sets separate corner radii for docks, windows, menus, and controls.
+The shared controls palette supplies surfaces, text, semantic colors and selected
+states throughout the editor. The graph workspace uses the same raised surface as dock
+tools, distinct from the base toolbar chrome. Light and dark appearances use the same
+roles with palette-specific values; high contrast replaces the active palette while enabled.
+Panels controls dock tools and icon names. Optional CPU readings measure the
+OrangeEditor process. The desktop does not yet have a portable per-process network
+counter, so its network widget reports unavailable rather than showing machine-wide
+traffic as if it belonged to OrangeEditor.
 
-The bottom toolbar shows workspace status, including unsaved changes, and
-offers its own customization menu. Run and Stop show execution state on their
-command. Scrolling over the zoom percentage zooms the canvas around its center.
+The bottom toolbar shows icon-led workspace widgets for zoom, save state, CPU and
+network readings; hovering or using assistive technology gives their full labels and
+readings. Settings → Toolbar configures the top and bottom bars. Its Bottom page lets
+each widget be shown or hidden, dragged or moved between Left, Center and Right, and
+ordered alongside commands. The status bar visibility switch hides the whole bottom
+bar. CPU and network sampling runs only while the matching widget is visible. Run and
+Stop show execution state on their command. Scrolling over the zoom percentage zooms
+the canvas around its center.
 
 Commands can move among the top toolbar, bottom toolbar, and either side rail
 by drag or from their placement menu. Both horizontal bars have Left, Center,
@@ -223,6 +235,11 @@ combination in the selected language.
 | Empty | A graph with no nodes shows, at the centre of the canvas, how to begin: Tab or right-click to add a node, or drag one from the Nodes panel. |
 | Groups | Frames are drawn under cards and move by their title bars, including when collapsed. Nodes and comments are members; snapping moves every member by the same offset and anchors the frame at its upper-left corner. The context menu can arrange the group's nodes along their wires. Clicking a collapsed frame selects it for Ungroup. |
 | Comments | Canvas comments are portless editor annotations, not graph nodes. Click their body to edit plain text in place; the text area scrolls when needed. Drag the prominent lower-right grip to resize, and drag the card to move it. Text commits on focus loss or Command/Ctrl+Enter; Escape discards the current edit. The context menu provides rename, copy, duplicate, delete, 30 note icons, ten theme-adaptive colors, custom colors, and group membership. |
+
+Comment text scrolls within the card while editing. Duplicating a comment preserves
+its appearance and text in a single undo step. The canvas culls cards and wireless
+links against the visible workspace clip. Active card drags finish even outside
+that clip, and insertion uses the wire at release.
 
 Click either connector, then click the opposite endpoint to wire without dragging.\nPress Escape, click the starting port again, or click the background to cancel.\n\n## 3. Cards
 
@@ -880,7 +897,8 @@ normalization and typo matching for those aliases.
   Undo and Redo and sit next to them in the same row. Selection actions are enabled
   when the selection supports them. Snap to grid shows its active state on the toolbar.
 * The workspace starts with both side docks visible. The bottom toolbar starts
-  with zoom and workspace status at the left. Command placement and overflow
+  with zoom and workspace status at the left. Bottom widgets follow the saved toolbar
+  groups and order, and can be hidden individually. Command placement and overflow
   follow the toolbar layout. Properties and Packages share the inspector's top tabs.
   Problems and Log share the same resizable panel.
   Ctrl/Cmd+1 and Ctrl/Cmd+2 toggle the left and right docks. The right dock

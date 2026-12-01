@@ -139,6 +139,16 @@ impl ControlColors {
         Self::resolve(ui.ctx(), ui.visuals())
     }
 
+    /// The shared selected-control surface: a restrained tint over its base.
+    pub fn accent_state_fill(self, base: egui::Color32) -> egui::Color32 {
+        base.lerp_to_gamma(self.primary, 0.12)
+    }
+
+    /// Accent ink for selected icons and markers on their actual fill.
+    pub fn accent_state_ink(self, fill: egui::Color32) -> egui::Color32 {
+        theme::ensure_contrast(self.primary, fill, theme::UI_CONTRAST)
+    }
+
     fn resolve(ctx: &egui::Context, visuals: &egui::Visuals) -> Self {
         if let Some(theme) =
             ctx.data(|data| data.get_temp(egui::Id::unique("orange-ui-controls-theme")))

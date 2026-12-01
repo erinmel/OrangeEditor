@@ -407,8 +407,6 @@ settings-search-all = Search settings or shortcuts
 settings-search-hint = Search settings
 appearance = Appearance
 appearance-system = System
-appearance-palette = Color theme
-appearance-default-palette = Default palette
 appearance-light = Light
 appearance-dark = Dark
 appearance-high-contrast = High contrast
@@ -1035,10 +1033,13 @@ group-item-count = { $count } { $count ->
     [one] item
    *[other] items
 }
-status-cpu = System CPU usage
-status-network = System network throughput
+status-cpu = OrangeEditor CPU usage
+status-network = OrangeEditor network usage
 status-cpu-reading = CPU { $percent }%
 status-network-reading = Network ↓ { $rx } ↑ { $tx } KiB/s
+status-cpu-unavailable = CPU unavailable
+status-network-unavailable = OrangeEditor network usage unavailable
+toolbar-saved-indicator = Saved
 
 radius-docks = Dock panels
 radius-windows = Windows

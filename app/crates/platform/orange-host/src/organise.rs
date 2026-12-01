@@ -192,6 +192,20 @@ impl Draft {
         Ok(id)
     }
 
+    /// Copies an annotation to a new position in one undoable layout edit.
+    pub fn duplicate_comment(
+        &mut self,
+        comment: &CanvasComment,
+        at: [f32; 2],
+    ) -> Result<String, HostError> {
+        let id = self.fresh_id("comment");
+        let mut duplicate = comment.clone();
+        duplicate.id.clone_from(&id);
+        duplicate.at = at;
+        self.write_comment(&duplicate)?;
+        Ok(id)
+    }
+
     /// Updates the content and presentation of an existing annotation.
     pub fn update_comment(&mut self, comment: &CanvasComment) -> Result<bool, HostError> {
         if self

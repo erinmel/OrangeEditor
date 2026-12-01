@@ -104,6 +104,16 @@ const AREA_LABELS: [&str; 4] = [
     "dock-bottom-right",
 ];
 const RAIL: f32 = 30.0;
+const DOCK_DROP_HIT_SLOP: f32 = 8.0;
+
+fn dock_drop_bounds(target: egui::Rect, clip: egui::Rect) -> egui::Rect {
+    target.expand(DOCK_DROP_HIT_SLOP).intersect(clip)
+}
+
+fn dock_marker_y(bounds: egui::Rect, y: f32) -> f32 {
+    let inset = 2.0_f32.min(bounds.height().max(0.0) * 0.5);
+    y.clamp(bounds.top() + inset, bounds.bottom() - inset)
+}
 pub(super) use orange_ui_controls::docking::Splitter as DockSplitter;
 
 fn dock_insertion_before(
@@ -644,8 +654,7 @@ impl Editor {
     }
 
     fn dock_add_menu(&mut self, ui: &mut egui::Ui, area: usize) {
-        let available =
-            |dock: &Dock, tool| dock.hidden.contains(&tool) || dock.area(tool) != Some(area);
+        let available = |dock: &Dock, tool| dock.hidden.contains(&tool);
         let enabled = Tool::ALL
             .into_iter()
             .any(|tool| available(&self.dock, tool));
@@ -692,17 +701,22 @@ impl Editor {
             return;
         };
         self.dock_drag_preview(ui, *item, pointer);
-        let Some((area, target)) = toolbar::target_at(
-            ui,
-            pointer,
-            rails
-                .into_iter()
-                .enumerate()
-                .chain(targets.into_iter().enumerate()),
-        ) else {
+        let clip = ui.clip_rect();
+        let candidates = rails
+            .into_iter()
+            .enumerate()
+            .map(|(area, target)| ((area, target, true), dock_drop_bounds(target, clip)))
+            .chain(
+                targets
+                    .into_iter()
+                    .enumerate()
+                    .map(|(area, target)| ((area, target, false), dock_drop_bounds(target, clip))),
+            );
+        let Some(((area, target, over_rail), hit_bounds)) =
+            toolbar::target_at(ui, pointer, candidates)
+        else {
             return;
         };
-        let over_rail = rails[area].contains(pointer);
         let before = over_rail
             .then(|| dock_insertion_before(area, pointer, slots, &self.dock))
             .flatten();
@@ -727,9 +741,9 @@ impl Editor {
                         .map(|(_, rect)| rect.bottom())
                         .max_by(f32::total_cmp)
                 })
-                .unwrap_or(pointer.y)
-                .clamp(rails[area].top() + 2.0, rails[area].bottom() - 2.0);
-            toolbar::Marker::Line.paint(
+                .unwrap_or(pointer.y);
+            let y = dock_marker_y(rails[area], y);
+            toolbar::Marker::CappedLine.paint(
                 ui,
                 marker,
                 rails[area],
@@ -739,7 +753,7 @@ impl Editor {
                 ),
             );
         }
-        if let Some(item) = reorder.release::<DockItem>(ui, target) {
+        if let Some(item) = reorder.release::<DockItem>(ui, hit_bounds) {
             self.dock.move_item(*item, area, before);
             if let DockItem::Tool(tool) = *item {
                 self.remember_catalogue_tool(tool);
@@ -775,7 +789,9 @@ impl Editor {
         let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Panel);
         orange_ui_controls::layout::island(tokens, self.corners.docks).show(ui, |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-            ui.set_min_size(ui.available_size());
+            let assigned_size = ui.available_size();
+            ui.set_max_size(assigned_size);
+            ui.set_min_size(assigned_size);
             if tool != Tool::GraphInfo {
                 ui.strong(t(tool.key()));
                 ui.add_space(4.0);
@@ -995,6 +1011,76 @@ mod tests {
     }
 
     #[test]
+    fn dock_drop_hit_bounds_include_nearby_points_and_stay_inside_the_clip() {
+        let clip = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 80.0));
+        let target = egui::Rect::from_min_max(egui::pos2(20.0, 20.0), egui::pos2(40.0, 60.0));
+        let hit_bounds = dock_drop_bounds(target, clip);
+
+        assert!(hit_bounds.contains(egui::pos2(14.0, 40.0)));
+        assert!(clip.contains_rect(hit_bounds));
+        assert!(!hit_bounds.contains(egui::pos2(11.0, 40.0)));
+    }
+
+    #[test]
+    fn dock_drop_marker_stays_visible_inside_a_short_rail() {
+        let rail = egui::Rect::from_min_max(egui::pos2(0.0, 10.0), egui::pos2(30.0, 12.0));
+
+        assert_eq!(dock_marker_y(rail, 2.0), 11.0);
+    }
+
+    #[test]
+    fn narrow_side_panels_keep_their_rounded_islands_inside_the_panel() {
+        let ctx = egui::Context::default();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let mut editor = Editor::new();
+        editor.dock.move_tool(Tool::Connections, 0, None);
+        editor.dock.sizes[0] = 100.0;
+        editor.dock.sizes[1] = 100.0;
+        icons::install(&ctx);
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 420.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                editor.ui(ui, &mut host);
+            },
+        );
+
+        let rounded_islands = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.corner_radius != egui::CornerRadius::ZERO
+                        && rect.rect.height() > 300.0 =>
+                {
+                    Some((rect.rect, shape.clip_rect))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let narrow_islands = rounded_islands
+            .iter()
+            .filter(|(rect, _)| (85.0..=90.0).contains(&rect.width()))
+            .count();
+        assert_eq!(
+            narrow_islands, 2,
+            "both narrow side islands should retain rounded bounds: {rounded_islands:?}"
+        );
+        assert!(
+            rounded_islands
+                .iter()
+                .filter(|(rect, _)| (85.0..=90.0).contains(&rect.width()))
+                .all(|(rect, clip)| clip.contains_rect(*rect))
+        );
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
     fn dragging_an_icon_moves_it_to_an_empty_area_and_persists() {
         let mut editor = Editor::new();
         let ctx = egui::Context::default();
@@ -1047,7 +1133,8 @@ mod tests {
             assert!(at(Tool::Properties).x > screen.right() - RAIL);
             nodes
         };
-        let destination = egui::pos2(screen.right() - RAIL * 0.5, screen.bottom() - 28.0);
+        // Drop just outside the rail's original bounds but inside its nearby hit area.
+        let destination = egui::pos2(screen.right() - RAIL - 4.0, screen.bottom() - 28.0);
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             pressed,

@@ -49,17 +49,28 @@ pub fn rail_button(
     let (_, rect) = ui.allocate_space(vec2(width, 26.0));
     let response = ui.interact(rect, id, sense);
     let visuals = ui.visuals();
-    let ink = if active {
-        visuals.strong_text_color()
-    } else {
-        visuals.text_color()
-    };
+    let palette = crate::ControlColors::of(ui);
+    let active_fill = palette.accent_state_fill(visuals.panel_fill);
+    let ink = crate::theme::ensure_contrast(
+        palette.text,
+        if active {
+            active_fill
+        } else {
+            visuals.panel_fill
+        },
+        crate::theme::TEXT_CONTRAST,
+    );
     let base = if active {
-        visuals.selection.bg_fill
+        active_fill
     } else {
         visuals.panel_fill
     };
     let (fill, border) = crate::interaction_face(ui, &response, base, ink);
+    let icon_ink = if active {
+        palette.accent_state_ink(fill)
+    } else {
+        ink
+    };
     let radius = visuals.widgets.inactive.corner_radius;
     ui.painter()
         .rect(rect, radius, fill, border, StrokeKind::Inside);
@@ -79,7 +90,7 @@ pub fn rail_button(
                 pos2(rect.left() + icon_slot * 0.5, rect.center().y),
                 Vec2::splat((icon_slot - 4.0).clamp(0.0, 18.0)),
             ),
-            ink,
+            icon_ink,
         );
     }
     if let Some(label) = label

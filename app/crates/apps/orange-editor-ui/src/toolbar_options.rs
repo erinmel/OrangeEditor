@@ -44,10 +44,14 @@ enum Action {
     Divider,
     DividerTwo,
     DividerThree,
+    ZoomWidget,
+    UnsavedWidget,
+    CpuWidget,
+    NetworkWidget,
 }
 
 impl Action {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 28] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -72,6 +76,10 @@ impl Action {
         Self::Divider,
         Self::DividerTwo,
         Self::DividerThree,
+        Self::ZoomWidget,
+        Self::UnsavedWidget,
+        Self::CpuWidget,
+        Self::NetworkWidget,
     ];
 
     fn details(self) -> (&'static str, char, &'static str, &'static str) {
@@ -100,7 +108,18 @@ impl Action {
             Self::Divider => ("divider-layout", icons::MINIMIZE, "", "spacer"),
             Self::DividerTwo => ("dividertwo-layout", icons::MINIMIZE, "", "spacer"),
             Self::DividerThree => ("dividerthree-layout", icons::MINIMIZE, "", "spacer"),
+            Self::ZoomWidget => ("zoom-controls", icons::FIT, "", "status"),
+            Self::UnsavedWidget => ("toolbar-unsaved-indicator", icons::SAVE, "", "status"),
+            Self::CpuWidget => ("status-cpu", icons::DISPLAY, "", "status"),
+            Self::NetworkWidget => ("status-network", icons::NETWORK, "", "status"),
         }
+    }
+
+    fn is_workspace_widget(self) -> bool {
+        matches!(
+            self,
+            Self::ZoomWidget | Self::UnsavedWidget | Self::CpuWidget | Self::NetworkWidget
+        )
     }
 
     fn supported(self, dialogs: bool) -> bool {
@@ -132,9 +151,98 @@ impl Action {
     fn default_group(self) -> usize {
         usize::from(matches!(self, Self::Check | Self::Run)) * 2
     }
+
+    fn default_edge(self) -> Edge {
+        if self.is_workspace_widget() {
+            Edge::Bottom
+        } else {
+            Edge::Top
+        }
+    }
+
+    fn widget_width(self) -> f32 {
+        match self {
+            Self::ZoomWidget => 72.0,
+            Self::UnsavedWidget => 42.0,
+            Self::CpuWidget => 58.0,
+            Self::NetworkWidget => 76.0,
+            _ => icons::BUTTON_WIDTH,
+        }
+    }
 }
 
 impl Editor {
+    pub(super) fn workspace_widgets_without_host(
+        &mut self,
+        ui: &mut egui::Ui,
+        trailing: f32,
+    ) -> (ToolbarFocus, Vec<egui::Response>) {
+        let gap = ui.spacing().item_spacing.x;
+        let button = icons::BUTTON_WIDTH + gap;
+        let groups = std::array::from_fn(|group| {
+            self.toolbar_options
+                .actions(Edge::Bottom, group, self.file_dialogs, false)
+                .into_iter()
+                .filter(|action| action.is_workspace_widget())
+                .collect::<Vec<_>>()
+        });
+        let base = groups
+            .each_ref()
+            .map(|actions| Toolbar::group_width(actions, button));
+        let spacer_counts = [0.0; 3];
+        let available = (ui.available_width() - trailing).max(0.0);
+        let mut positions = GroupPositions::fit(available, base, spacer_counts, 96.0);
+        let center_width = (positions.extents[1] - gap).max(0.0);
+        positions.starts[1] = (ui.max_rect().center().x - ui.cursor().left() - center_width * 0.5)
+            .clamp(
+                positions.extents[0],
+                (positions.starts[2] - positions.extents[1]).max(positions.extents[0]),
+            );
+        let count = groups.iter().flatten().count();
+        let mut focus =
+            ToolbarFocus::new(ui, ui.scope_id().with("bottom-workspace-widgets"), count);
+        let mut responses = Vec::new();
+        let mut zones = Vec::new();
+        let mut slots = Vec::new();
+        let origin = ui.cursor().left();
+        for (group, actions) in groups.iter().enumerate() {
+            if actions.is_empty() {
+                continue;
+            }
+            let distance = origin + positions.starts[group] - ui.cursor().left();
+            if distance > 0.0 {
+                ui.add_space(distance);
+            }
+            let mut bounds = egui::Rect::NOTHING;
+            for &action in actions {
+                let sense = focus.sense_for(true, egui::Sense::click_and_drag());
+                let response = self.toolbar_workspace_widget(ui, action, sense);
+                live_toolbar_reorder(ui).source(&response, action);
+                bounds = bounds.union(response.rect);
+                slots.push((group, action, response.rect));
+                responses.push(response);
+            }
+            zones.push((group, bounds.expand2(egui::vec2(gap * 0.5, 3.0))));
+        }
+        for (group, actions) in groups.iter().enumerate() {
+            if actions.is_empty() {
+                let x = positions.starts[group];
+                zones.push((
+                    group,
+                    egui::Rect::from_min_max(
+                        egui::pos2(origin + (x - 12.0).max(0.0), ui.cursor().top()),
+                        egui::pos2(
+                            origin + (x + 12.0).min(available),
+                            ui.cursor().top() + ui.spacing().interact_size.y,
+                        ),
+                    ),
+                ));
+            }
+        }
+        self.toolbar_drop_live(ui, Edge::Bottom, &zones, &slots);
+        (focus, responses)
+    }
+
     pub(super) fn show_command_palette(&mut self, ui: &egui::Ui, host: &mut Host) {
         use orange_ui_controls::command_palette::{Command, CommandPalette, PaletteEvent};
 
@@ -146,7 +254,8 @@ impl Editor {
         let open = self.document.is_some();
         let mut entries = Vec::new();
         for action in Action::ALL {
-            if action.spacing().is_some() || action == Action::Grid {
+            if action.spacing().is_some() || action.is_workspace_widget() || action == Action::Grid
+            {
                 continue;
             }
             let (label, _, key, _) = action.details();
@@ -225,7 +334,10 @@ impl Default for Toolbar {
             order: Action::ALL.to_vec(),
             hidden: Action::ALL
                 .into_iter()
-                .filter(|action| action.spacing().is_some())
+                .filter(|action| {
+                    action.spacing().is_some()
+                        || matches!(action, Action::CpuWidget | Action::NetworkWidget)
+                })
                 .collect(),
             center: Vec::new(),
             right: vec![Action::Check, Action::Run],
@@ -279,11 +391,14 @@ impl Toolbar {
         self.edges
             .iter()
             .find(|(item, _)| *item == action)
-            .map_or(Edge::Top, |(_, edge)| *edge)
+            .map_or(action.default_edge(), |(_, edge)| *edge)
     }
 
     fn set_edge(&mut self, action: Action, edge: Edge) {
         self.edges.retain(|(item, _)| *item != action);
+        if action.is_workspace_widget() && edge != Edge::Bottom {
+            return;
+        }
         if edge != Edge::Top && (edge.is_horizontal() || action.spacing().is_none()) {
             self.edges.push((action, edge));
         }
@@ -322,16 +437,18 @@ impl Toolbar {
                 width += GROUP_GAP;
             }
             previous = Some(category);
-            width += button;
+            width += action.widget_width() + button - icons::BUTTON_WIDTH;
         }
         width
     }
 
     pub(super) fn preferences(&self) -> serde_json::Value {
         serde_json::json!({
+            "workspace_items": 1,
             "order": self.order.iter().map(|action| action.details().0).collect::<Vec<_>>(),
             "groups": self.order.iter().map(|action| (action.details().0, self.group(*action))).collect::<std::collections::BTreeMap<_, _>>(),
             "hidden": self.hidden.iter().map(|action| action.details().0).collect::<Vec<_>>(),
+            "customize_edge": self.customize_edge.and_then(|edge| BAR_EDGES.iter().find(|(candidate, _, _)| *candidate == edge).map(|(_, key, _)| *key)),
             "edges": self.edges.iter().filter_map(|(action, edge)| {
                 BAR_EDGES.iter().find(|(candidate, _, _)| candidate == edge)
                     .map(|(_, key, _)| (action.details().0, key))
@@ -341,6 +458,9 @@ impl Toolbar {
 
     pub(super) fn restore(&mut self, value: &serde_json::Value, legacy: &serde_json::Value) {
         *self = Self::default();
+        self.customize_edge = BAR_EDGES.iter().find_map(|(edge, key, _)| {
+            (value["customize_edge"].as_str() == Some(*key)).then_some(*edge)
+        });
         let read = |value: &serde_json::Value| {
             Action::ALL
                 .into_iter()
@@ -394,6 +514,27 @@ impl Toolbar {
                 );
             }
         }
+        if value["workspace_items"].as_u64() != Some(1) {
+            for (action, key, fallback) in [
+                (Action::ZoomWidget, "zoom", true),
+                (Action::UnsavedWidget, "graph_state", true),
+                (Action::CpuWidget, "cpu", false),
+                (Action::NetworkWidget, "network", false),
+            ] {
+                self.set_edge(action, Edge::Bottom);
+                self.set_visible(action, legacy[key].as_bool().unwrap_or(fallback));
+            }
+        }
+    }
+
+    pub(super) fn samples_status(&self) -> bool {
+        (self.visible(Action::CpuWidget) && self.edge(Action::CpuWidget) == Edge::Bottom)
+            || (self.visible(Action::NetworkWidget)
+                && self.edge(Action::NetworkWidget) == Edge::Bottom)
+    }
+
+    pub(super) fn samples_cpu(&self) -> bool {
+        self.visible(Action::CpuWidget) && self.edge(Action::CpuWidget) == Edge::Bottom
     }
 }
 
@@ -422,7 +563,11 @@ impl Editor {
     ) -> Option<orange_host::SearchRank> {
         Action::ALL
             .into_iter()
-            .filter(|action| action.supported(self.file_dialogs) && action.spacing().is_none())
+            .filter(|action| {
+                action.supported(self.file_dialogs)
+                    && action.spacing().is_none()
+                    && !action.is_workspace_widget()
+            })
             .filter_map(|action| i18n::message_relevance(query, &[action.details().0], &[]))
             .min()
     }
@@ -568,6 +713,15 @@ impl Editor {
                 zones.push((group, frame.response.rect));
                 ui.add_space(6.0);
             }
+            if edge == Edge::Bottom {
+                orange_ui_controls::settings::group(ui, t("status-visibility"), |ui| {
+                    orange_ui_controls::settings::switch_row(
+                        ui,
+                        &mut self.bars.status,
+                        t("status-show"),
+                    );
+                });
+            }
             self.toolbar_drop(ui, &zones, &rows);
             if orange_ui_controls::button(
                 ui,
@@ -691,8 +845,11 @@ impl Editor {
         }
         ui.separator();
         for (target, _, label) in BAR_EDGES {
-            if (target.is_horizontal() || action.spacing().is_none())
-                && crate::menu::menu_item(ui, t(label), None, target != edge).clicked()
+            if (if action.is_workspace_widget() {
+                target == Edge::Bottom
+            } else {
+                target.is_horizontal() || action.spacing().is_none()
+            }) && crate::menu::menu_item(ui, t(label), None, target != edge).clicked()
             {
                 self.toolbar_options.set_edge(action, target);
                 close_toolbar_overflow(ui);
@@ -1235,8 +1392,7 @@ impl Editor {
         let mut previous = None;
         let mut commands = Vec::new();
         let mut slots = Vec::new();
-        let mut actions = actions.iter().copied().peekable();
-        while let Some(action) = actions.next() {
+        for action in actions.iter().copied() {
             if let Some(kind) = action.spacing() {
                 let height = ui.spacing().interact_size.y;
                 let response = ui
@@ -1267,57 +1423,10 @@ impl Editor {
             let sense = focus.as_mut().map_or_else(egui::Sense::click, |group| {
                 group.sense_for(enabled, egui::Sense::click_and_drag())
             });
-            if action == Action::Save
-                && actions.peek() == Some(&Action::SaveAs)
-                && let Some(group) = focus.as_mut()
-            {
-                actions.next();
-                let menu_sense = group.sense(self.toolbar_command_enabled(Action::SaveAs, open));
-                let (main, menu, save_as) = ui
-                    .push_id(label, |ui| {
-                        use orange_ui_controls::{ButtonSpec, ButtonStyle, ButtonTone};
-                        let save = egui::Button::new(icons::centered(icon))
-                            .min_size(egui::vec2(icons::BUTTON_WIDTH, 0.0))
-                            .sense(sense);
-                        orange_ui_controls::split_button_with_sense(
-                            ui,
-                            Surface::Panel,
-                            ButtonSpec::new(ButtonStyle::Ghost, ButtonTone::Neutral)
-                                .enabled(enabled),
-                            save,
-                            t("save-as"),
-                            menu_sense,
-                            |ui, keyboard| {
-                                let response = controls::button(
-                                    ui,
-                                    Surface::Dialog,
-                                    controls::Action::Menu,
-                                    true,
-                                    egui::Button::new(t("save-as")),
-                                );
-                                if keyboard {
-                                    response.request_focus();
-                                }
-                                let activate = response.clicked();
-                                if activate {
-                                    ui.close();
-                                }
-                                activate
-                            },
-                        )
-                        .inner
-                    })
-                    .inner;
-                let main = main.accessible_name(t(label)).on_hover_text(t(label));
-                if main.clicked() {
-                    self.execute_toolbar_command(ui, host, Action::Save);
-                } else if save_as == Some(true) {
-                    menu.request_focus();
-                    self.execute_toolbar_command(ui, host, Action::SaveAs);
-                }
-                commands.extend([main, menu]);
-                slots.push((action, commands[commands.len() - 2].rect));
-                slots.push((Action::SaveAs, commands[commands.len() - 1].rect));
+            if action.is_workspace_widget() {
+                let response = self.toolbar_workspace_widget(ui, action, sense);
+                slots.push((action, response.rect));
+                commands.push(response);
                 continue;
             }
             match action {
@@ -1438,10 +1547,247 @@ impl Editor {
         (commands, slots)
     }
 
+    fn toolbar_workspace_widget(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: Action,
+        sense: egui::Sense,
+    ) -> egui::Response {
+        let (label, _, _, _) = action.details();
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(action.widget_width(), ui.spacing().interact_size.y),
+            sense,
+        );
+        let fill = if response.hovered() {
+            ui.visuals().widgets.hovered.weak_bg_fill
+        } else {
+            ui.visuals().panel_fill
+        };
+        let palette = orange_ui_controls::ControlColors::of(ui);
+        let ink = orange_ui_controls::theme::ensure_contrast(
+            palette.text,
+            fill,
+            orange_ui_controls::theme::TEXT_CONTRAST,
+        );
+        ui.painter().rect(
+            rect,
+            ui.visuals().widgets.inactive.corner_radius,
+            fill,
+            ui.visuals().widgets.inactive.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        let detail = match action {
+            Action::ZoomWidget => format!("{:.0}%", self.canvas.zoom() * 100.0),
+            Action::UnsavedWidget => {
+                if self.is_unsaved() {
+                    t("unsaved").to_owned()
+                } else {
+                    t("toolbar-saved-indicator").to_owned()
+                }
+            }
+            Action::CpuWidget => self.system_status.cpu_percent.map_or_else(
+                || t("status-cpu-unavailable").to_owned(),
+                |percent| {
+                    tf(
+                        "status-cpu-reading",
+                        &[("percent", format!("{percent:.0}").into())],
+                    )
+                },
+            ),
+            Action::NetworkWidget => self.system_status.network_kib_per_second.map_or_else(
+                || t("status-network-unavailable").to_owned(),
+                |[rx, tx]| {
+                    tf(
+                        "status-network-reading",
+                        &[("rx", rx.to_string().into()), ("tx", tx.to_string().into())],
+                    )
+                },
+            ),
+            _ => unreachable!("only workspace widgets are drawn here"),
+        };
+        let display = match action {
+            Action::ZoomWidget => detail.clone(),
+            Action::UnsavedWidget => String::new(),
+            Action::CpuWidget => self
+                .system_status
+                .cpu_percent
+                .map_or_else(|| "—".to_owned(), |percent| format!("{percent:.0}%")),
+            Action::NetworkWidget => self
+                .system_status
+                .network_kib_per_second
+                .map_or_else(|| "—".to_owned(), |[rx, tx]| format!("↓{rx} ↑{tx}")),
+            _ => unreachable!("only workspace widgets are drawn here"),
+        };
+        let has_value = !display.is_empty();
+        let icon_rect = if has_value {
+            egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 11.0, rect.center().y),
+                egui::vec2(14.0, 14.0),
+            )
+        } else {
+            egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0))
+        };
+        let theme = orange_ui_controls::UiTokens::resolve(ui.ctx()).theme;
+        let (icon_ink, unsaved) = match action {
+            Action::UnsavedWidget if self.is_unsaved() => (
+                orange_ui_controls::theme::ensure_contrast(
+                    theme.primary,
+                    fill,
+                    orange_ui_controls::theme::UI_CONTRAST,
+                ),
+                true,
+            ),
+            Action::UnsavedWidget => (
+                orange_ui_controls::theme::ensure_contrast(
+                    theme.success(),
+                    fill,
+                    orange_ui_controls::theme::UI_CONTRAST,
+                ),
+                false,
+            ),
+            _ => (ink, false),
+        };
+        match action {
+            Action::UnsavedWidget => {
+                icons::paint_command(ui, icon_rect, icons::SAVE, icon_ink);
+                if unsaved {
+                    let badge = egui::Rect::from_center_size(
+                        egui::pos2(icon_rect.right() - 2.5, icon_rect.bottom() - 2.5),
+                        egui::vec2(10.0, 10.0),
+                    );
+                    ui.painter()
+                        .circle_filled(badge.center(), badge.width() * 0.5, theme.primary);
+                    ui.painter().circle_stroke(
+                        badge.center(),
+                        badge.width() * 0.5,
+                        egui::Stroke::new(0.75, theme.on_primary),
+                    );
+                    orange_ui_controls::icons::paint_svg(
+                        ui,
+                        badge.shrink(2.0),
+                        orange_ui_controls::icons::Lucide::X,
+                        theme.on_primary,
+                    );
+                }
+            }
+            Action::CpuWidget => orange_ui_controls::icons::paint_svg(
+                ui,
+                icon_rect,
+                orange_ui_controls::icons::Lucide::Cpu,
+                icon_ink,
+            ),
+            Action::NetworkWidget => orange_ui_controls::icons::paint_svg(
+                ui,
+                icon_rect,
+                orange_ui_controls::icons::Lucide::Network,
+                icon_ink,
+            ),
+            _ => icons::paint_command(ui, icon_rect, icons::ACTUAL_SIZE, icon_ink),
+        }
+        if has_value {
+            let value_rect = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 21.0, rect.top()),
+                egui::pos2(rect.right() - 4.0, rect.bottom()),
+            );
+            ui.painter_at(value_rect).text(
+                value_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                display,
+                egui::TextStyle::Body.resolve(ui.style()),
+                ink,
+            );
+        }
+        let description = format!("{}: {detail}", t(label));
+        let accessible_name = if action == Action::UnsavedWidget {
+            detail.clone()
+        } else {
+            description.clone()
+        };
+        let response = response
+            .accessible_name(accessible_name)
+            .on_hover_text(description);
+        if action == Action::ZoomWidget {
+            egui::Popup::menu(&response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.workspace_zoom_menu(ui));
+            if response.hovered() {
+                let delta = ui.input_mut(|input| {
+                    let delta = input.smooth_scroll_delta.y;
+                    input.smooth_scroll_delta.y = 0.0;
+                    delta
+                });
+                if delta != 0.0 {
+                    self.canvas
+                        .zoom_around_center(self.canvas.zoom() * (delta * 0.002).exp());
+                }
+            }
+        }
+        response
+    }
+
+    fn workspace_zoom_menu(&mut self, ui: &mut egui::Ui) {
+        let label = ui.label(t("canvas-zoom"));
+        let mut zoom = self.canvas.zoom();
+        let start = *canvas::ZOOM_RANGE.start();
+        let end = *canvas::ZOOM_RANGE.end();
+        let guides = [50, 75, 100, 125, 150, 175].map(|percent| orange_ui_controls::SliderGuide {
+            fraction: ((f64::from(percent) / 100.0 - f64::from(start))
+                / (f64::from(end) - f64::from(start))) as f32,
+            label: match percent {
+                50 => "50%",
+                75 => "75%",
+                100 => "100%",
+                125 => "125%",
+                150 => "150%",
+                _ => "175%",
+            },
+        });
+        if orange_ui_controls::guided_slider(
+            ui,
+            Surface::Dialog,
+            &mut zoom,
+            canvas::ZOOM_RANGE,
+            orange_ui_controls::SliderBehavior::Free,
+            orange_ui_controls::SliderMarks::NotchesAndValues,
+            &guides,
+        )
+        .labelled_by(label.id)
+        .changed()
+        {
+            self.canvas.zoom_around_center(zoom);
+        }
+        ui.add_space(6.0);
+        if orange_ui_controls::button(
+            ui,
+            Surface::Panel,
+            controls::Action::Secondary,
+            true,
+            egui::Button::new(t("fit-to-view")),
+        )
+        .clicked()
+        {
+            self.canvas.fit();
+            ui.close();
+        }
+        if orange_ui_controls::button(
+            ui,
+            Surface::Panel,
+            controls::Action::Secondary,
+            true,
+            egui::Button::new(t("actual-size")),
+        )
+        .clicked()
+        {
+            self.canvas.reset_zoom();
+            ui.close();
+        }
+    }
+
     fn toolbar_command_enabled(&self, action: Action, open: bool) -> bool {
         let selection = self.canvas.selection();
         let group = self.canvas.selected_group();
         match action {
+            action if action.is_workspace_widget() => true,
             Action::New | Action::Open => self.file_dialogs,
             Action::Grid => true,
             Action::SaveAs => open && self.file_dialogs,
@@ -1547,6 +1893,7 @@ mod tests {
     #[test]
     fn command_edges_and_bottom_alignment_round_trip_as_single_placements() {
         let mut editor = Editor::new();
+        editor.toolbar_options.customize_edge = Some(Edge::Bottom);
         editor.toolbar_options.set_edge(Action::Fit, Edge::Bottom);
         editor.toolbar_options.place(Action::Fit, 1, None);
         editor.toolbar_options.set_edge(Action::Snap, Edge::Left);
@@ -1554,6 +1901,7 @@ mod tests {
         let mut restored = Editor::new();
         restored.restore_preferences(&saved);
         let options = &mut restored.toolbar_options;
+        assert_eq!(options.customize_edge, Some(Edge::Bottom));
         assert_eq!(options.actions(Edge::Bottom, 1, true, false), [Action::Fit]);
         assert_eq!(options.actions(Edge::Left, 0, true, false), [Action::Snap]);
         assert!(
@@ -1564,6 +1912,152 @@ mod tests {
         options.set_edge(Action::Fit, Edge::Right);
         assert!(options.actions(Edge::Bottom, 1, true, false).is_empty());
         assert_eq!(options.actions(Edge::Right, 0, true, false), [Action::Fit]);
+    }
+
+    #[test]
+    fn legacy_status_preferences_migrate_to_bottom_widget_visibility() {
+        let mut toolbar = Toolbar::default();
+        toolbar.restore(
+            &serde_json::json!({}),
+            &serde_json::json!({
+                "zoom": false,
+                "graph_state": true,
+                "cpu": true,
+                "network": false
+            }),
+        );
+        assert_eq!(toolbar.edge(Action::ZoomWidget), Edge::Bottom);
+        assert_eq!(toolbar.edge(Action::CpuWidget), Edge::Bottom);
+        assert!(!toolbar.visible(Action::ZoomWidget));
+        assert!(toolbar.visible(Action::UnsavedWidget));
+        assert!(toolbar.visible(Action::CpuWidget));
+        assert!(!toolbar.visible(Action::NetworkWidget));
+
+        toolbar.place(Action::CpuWidget, 1, None);
+        let saved = toolbar.preferences();
+        let mut restored = Toolbar::default();
+        restored.restore(&saved, &serde_json::Value::Null);
+        assert_eq!(restored.group(Action::CpuWidget), 1);
+        assert!(restored.samples_status());
+    }
+
+    #[test]
+    fn process_cpu_sampling_requires_the_cpu_widget_not_only_network() {
+        let mut editor = Editor::new();
+        editor.bars.status = true;
+        editor.toolbar_options.set_visible(Action::CpuWidget, false);
+        editor
+            .toolbar_options
+            .set_visible(Action::NetworkWidget, true);
+        assert!(editor.system_status_requested());
+        assert!(!editor.process_cpu_status_requested());
+
+        editor.toolbar_options.set_visible(Action::CpuWidget, true);
+        assert!(editor.process_cpu_status_requested());
+    }
+
+    #[test]
+    fn bottom_status_widgets_show_icons_with_compact_values() {
+        use orange_testkit::ui::text_center;
+
+        let mut editor = Editor::new();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        editor.set_system_status(crate::SystemStatus {
+            cpu_percent: Some(37.0),
+            network_kib_per_second: Some([12, 5]),
+        });
+        for action in [
+            Action::ZoomWidget,
+            Action::UnsavedWidget,
+            Action::CpuWidget,
+            Action::NetworkWidget,
+        ] {
+            editor.toolbar_options.set_visible(action, true);
+            editor.toolbar_options.set_edge(action, Edge::Bottom);
+        }
+
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let painted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = painted.clone();
+        icons::set_command_painter(
+            &ctx,
+            Some(std::sync::Arc::new(move |_, _, icon, _| {
+                if [icons::ACTUAL_SIZE, icons::SAVE].contains(&icon) {
+                    captured.lock().unwrap().push(icon);
+                    true
+                } else {
+                    false
+                }
+            })),
+        );
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1100.0, 72.0),
+                )),
+                ..Default::default()
+            },
+            |ui| editor.workspace_bar_with_commands(ui, &mut host),
+        );
+
+        let painted = painted.lock().unwrap();
+        for icon in [icons::ACTUAL_SIZE, icons::SAVE] {
+            assert!(painted.contains(&icon), "missing status icon {icon:?}");
+        }
+        assert!(text_center(&output.shapes, "100%").is_some());
+        assert!(text_center(&output.shapes, "37%").is_some());
+        assert!(text_center(&output.shapes, "↓12 ↑5").is_some());
+        assert_eq!(Action::NetworkWidget.widget_width(), 76.0);
+        output.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn save_and_save_as_keep_separate_icons_when_the_toolbar_has_room() {
+        let mut editor = Editor::new();
+        editor.file_dialogs = true;
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let painted = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = painted.clone();
+        icons::set_command_painter(
+            &ctx,
+            Some(std::sync::Arc::new(move |_, rect, icon, _| {
+                if icon == icons::SAVE || icon == icons::SAVE_AS {
+                    captured.lock().unwrap().push((icon, rect));
+                    true
+                } else {
+                    false
+                }
+            })),
+        );
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 64.0),
+                )),
+                ..Default::default()
+            },
+            |ui| editor.toolbar(ui, &mut host),
+        )
+        .drop_without_applying_deltas();
+        let painted = painted.lock().unwrap();
+        let save = painted
+            .iter()
+            .find(|(icon, _)| *icon == icons::SAVE)
+            .unwrap()
+            .1;
+        let save_as = painted
+            .iter()
+            .find(|(icon, _)| *icon == icons::SAVE_AS)
+            .unwrap()
+            .1;
+        assert!(save.right() < save_as.left() || save_as.right() < save.left());
     }
 
     #[test]
@@ -1833,6 +2327,86 @@ mod tests {
         assert_eq!(
             preview,
             [(icons::SNAP, egui::Order::Tooltip, egui::Vec2::splat(16.0))]
+        );
+    }
+
+    #[test]
+    fn bottom_widget_can_be_dragged_between_settings_groups() {
+        let mut editor = Editor::new();
+        editor.toolbar_options.customize_edge = Some(Edge::Bottom);
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let render = |editor: &mut Editor, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(850.0)
+                        .show(ui, |ui| editor.toolbar_options(ui, true));
+                },
+            );
+            let shapes = std::mem::take(&mut output.shapes);
+            output.drop_without_applying_deltas();
+            shapes
+        };
+        let shapes = render(&mut editor, vec![]);
+        let title = Action::ZoomWidget.title();
+        let label = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == title => Some(text),
+                _ => None,
+            })
+            .expect("zoom widget row is visible");
+        let row_y = label.pos.y + label.galley.size().y * 0.5;
+        let grip = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.text() == icons::DRAG.to_string()
+                        && (text.pos.y + text.galley.size().y * 0.5 - row_y).abs() < 2.0 =>
+                {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("zoom row has a drag grip");
+        let center = shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == t("toolbar-center") => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("center group is visible");
+        let target = center + egui::vec2(220.0, 5.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(grip)],
+            vec![button(grip, true)],
+            vec![egui::Event::PointerMoved(grip + egui::vec2(12.0, 0.0))],
+            vec![egui::Event::PointerMoved(target)],
+            vec![button(target, false)],
+        ] {
+            render(&mut editor, events);
+        }
+        assert_eq!(editor.toolbar_options.group(Action::ZoomWidget), 1);
+        assert_eq!(
+            editor.toolbar_options.edge(Action::ZoomWidget),
+            Edge::Bottom
         );
     }
 

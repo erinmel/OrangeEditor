@@ -187,7 +187,6 @@ impl Session {
                 false,
                 request_input,
                 CanvasCommentState {
-                    items: &[],
                     editing: None,
                     focus: false,
                     recent_colors: &[],

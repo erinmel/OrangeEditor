@@ -2,6 +2,12 @@
 use crate::toolbar::Edge;
 use egui::{Id, Rect, Ui};
 
+/// Vertical spacing between a side-panel boundary and its island surface.
+pub const PANEL_CONTENT_VERTICAL_INSET: i8 = 4;
+/// Spacing between a side-panel island and the central workspace.
+pub const PANEL_WORKSPACE_GUTTER: i8 = 8;
+const PANEL_EDGE_INSET: i8 = 3;
+
 /// Area being drawn by the host. Rails are ordered top left, top right, bottom left, bottom right.
 #[derive(Clone, Copy, Debug)]
 pub enum Region<T> {
@@ -181,7 +187,20 @@ pub fn show<T: Copy>(
                 .frame(
                     egui::Frame::NONE
                         .fill(ui.visuals().panel_fill)
-                        .inner_margin(egui::Margin::symmetric(3, 4)),
+                        .inner_margin(egui::Margin {
+                            left: if area == 0 {
+                                PANEL_EDGE_INSET
+                            } else {
+                                PANEL_WORKSPACE_GUTTER
+                            },
+                            right: if area == 0 {
+                                PANEL_WORKSPACE_GUTTER
+                            } else {
+                                PANEL_EDGE_INSET
+                            },
+                            top: PANEL_CONTENT_VERTICAL_INSET,
+                            bottom: PANEL_CONTENT_VERTICAL_INSET,
+                        }),
                 )
                 .exact_size(sizes[area].clamp(side_min, side_max))
                 .show(ui, |ui| {

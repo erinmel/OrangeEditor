@@ -6,6 +6,8 @@ use orange_host::preset;
 use orange_host::{Draft, Host, NodeView};
 use std::collections::HashMap;
 
+pub(crate) const RESULT_ROW_HEIGHT: f32 = 28.0;
+
 #[derive(Clone)]
 pub(crate) struct PaletteDrag {
     pub item: PaletteItem,
@@ -37,9 +39,14 @@ pub(crate) fn result_row(
     } else {
         None
     };
-    let height = preview.map_or(if comment_preview { 84.0 } else { 28.0 }, |(_, size, _)| {
-        size.y + 12.0
-    });
+    let height = preview.map_or(
+        if comment_preview {
+            84.0
+        } else {
+            RESULT_ROW_HEIGHT
+        },
+        |(_, size, _)| size.y + 12.0,
+    );
     let response = orange_ui_controls::tree::leaf(
         ui,
         crate::controls::Surface::Panel,
@@ -758,7 +765,7 @@ impl NodeFamily {
             Self::Files => [190, 144, 65],
             Self::Log => [172, 129, 74],
             Self::Data => [62, 152, 130],
-            Self::Flow => [211, 131, 66],
+            Self::Flow => [245, 135, 36],
             Self::Package => [132, 132, 143],
         };
         egui::Color32::from_rgb(r, g, b)

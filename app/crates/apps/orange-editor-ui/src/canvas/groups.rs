@@ -52,6 +52,13 @@ impl Canvas {
             .filter(|group| group.collapsed)
             .flat_map(|group| group.comments.iter().cloned())
             .collect();
+        if self
+            .selected_comment
+            .as_ref()
+            .is_some_and(|id| self.hidden_comments.contains(id))
+        {
+            self.selected_comment = None;
+        }
         let hidden = &self.hidden;
         self.selection.retain(|node| !hidden.contains(node));
         if self.selected.is_some_and(|node| hidden.contains(&node)) {
@@ -186,6 +193,7 @@ impl Canvas {
             if group.comments.contains(&comment.id) {
                 comment.at[0] += delta.x;
                 comment.at[1] += delta.y;
+                self.comment_state = None;
             }
         }
     }

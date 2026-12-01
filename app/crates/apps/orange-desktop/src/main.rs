@@ -182,7 +182,9 @@ impl eframe::App for Desktop {
                     .send_viewport_cmd(eframe::egui::ViewportCommand::Title(self.title.clone()));
             }
         }
-        if self.bare.is_none() && !self.capture_canvas_only && self.editor.system_status_requested()
+        if self.bare.is_none()
+            && !self.capture_canvas_only
+            && self.editor.process_cpu_status_requested()
         {
             if self.system_status.is_none() {
                 self.system_status = system_status::Sampler::start(ui.ctx().clone());

@@ -4,21 +4,11 @@ use super::*;
 #[derive(Debug)]
 pub(super) struct Bars {
     pub(super) status: bool,
-    pub(super) zoom: bool,
-    pub(super) graph_state: bool,
-    pub(super) cpu: bool,
-    pub(super) network: bool,
 }
 
 impl Default for Bars {
     fn default() -> Self {
-        Self {
-            status: true,
-            zoom: true,
-            graph_state: true,
-            cpu: false,
-            network: false,
-        }
+        Self { status: true }
     }
 }
 
@@ -146,7 +136,6 @@ impl Section {
                 "display-section-words",
                 "interface-scale",
                 "appearance",
-                "appearance-palette",
                 "appearance-system",
                 "appearance-light",
                 "appearance-dark",
@@ -161,9 +150,6 @@ impl Section {
                 "dock-show-names",
                 "show-left-panel",
                 "show-right-panel",
-                "status-visibility",
-                "status-cpu",
-                "status-network",
                 "tree-appearance",
                 "tree-guides",
                 "tree-arrows",
@@ -180,6 +166,12 @@ impl Section {
                 "toolbar-edge-bottom",
                 "toolbar-edge-left",
                 "toolbar-edge-right",
+                "status-visibility",
+                "status-show",
+                "zoom-controls",
+                "toolbar-unsaved-indicator",
+                "status-cpu",
+                "status-network",
             ],
             Self::Canvas => &[
                 "wheel-pans",
@@ -640,31 +632,6 @@ impl Editor {
         if self.settings_tab == Section::Toolbar {
             self.toolbar_options(ui, true);
         }
-        if self.settings_tab == Section::Panels {
-            orange_ui_controls::settings::group(ui, t("status-visibility"), |ui| {
-                orange_ui_controls::settings::switch_row(
-                    ui,
-                    &mut self.bars.status,
-                    t("status-show"),
-                );
-                orange_ui_controls::settings::switch_row(
-                    ui,
-                    &mut self.bars.zoom,
-                    t("zoom-controls"),
-                );
-                orange_ui_controls::settings::switch_row(
-                    ui,
-                    &mut self.bars.graph_state,
-                    t("toolbar-unsaved-indicator"),
-                );
-                orange_ui_controls::settings::switch_row(ui, &mut self.bars.cpu, t("status-cpu"));
-                orange_ui_controls::settings::switch_row(
-                    ui,
-                    &mut self.bars.network,
-                    t("status-network"),
-                );
-            });
-        }
         if self.settings_tab == Section::Canvas {
             ui.add_space(SPACE_LARGE);
             orange_ui_controls::settings::group(ui, t("settings-canvas"), |ui| {
@@ -785,7 +752,7 @@ impl Editor {
             .show_with_gap(ui, previews.len(), gap, |ui, index| {
                 let (choice, name) = previews[index];
                 let width = ui.available_width();
-                let selected = self.theme_preset.is_none() && preference == choice;
+                let selected = preference == choice;
                 let response = controls::button(
                     ui,
                     Surface::Dialog,
@@ -825,55 +792,23 @@ impl Editor {
                 );
                 if response.clicked() {
                     self.preferred_theme = Some(choice);
-                    self.theme_preset = None;
                     self.apply_appearance(ctx);
                 }
             });
         });
-        setting_row(ui, t("appearance-palette"), |ui, label| {
-            use orange_ui_controls::theme::ThemePreset;
-            let before = self.theme_preset;
-            let mut options = vec![(None, t("appearance-default-palette"))];
-            options.extend(ThemePreset::named().map(|preset| (Some(preset), preset.name())));
-            let caption = before.map_or(t("appearance-default-palette"), ThemePreset::name);
-            let id = ui.make_persistent_id("appearance-palette");
-            orange_ui_controls::select(
+        let previous = self.high_contrast;
+        let contrast_label = t("appearance-high-contrast");
+        setting_row(ui, contrast_label, |ui, label| {
+            orange_ui_controls::checkbox(
                 ui,
                 Surface::Dialog,
-                id,
-                &mut self.theme_preset,
-                caption,
-                &options,
+                orange_ui_controls::CheckStyle::Toggle,
+                &mut self.high_contrast,
+                "",
             )
-            .labelled_by(label.id);
-            if self.theme_preset != before {
-                self.preferred_theme
-                    .get_or_insert_with(|| ctx.options(|options| options.theme_preference));
-                self.apply_appearance(ctx);
-            }
-            if self.theme_preset.is_some() {
-                let width = ui.available_width();
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(width, 65.0), egui::Sense::hover());
-                if ui.is_rect_visible(rect) {
-                    let colors = orange_ui_controls::ControlColors::from_palette(
-                        orange_ui_controls::UiTokens::resolve(ctx).theme,
-                    );
-                    orange_ui_controls::paint_theme_preview(
-                        &ui.painter_at(rect),
-                        rect,
-                        colors,
-                        None,
-                    );
-                }
-            }
+            .labelled_by(label.id)
+            .accessible_name(contrast_label);
         });
-        let previous = self.high_contrast;
-        orange_ui_controls::settings::switch_row(
-            ui,
-            &mut self.high_contrast,
-            t("appearance-high-contrast"),
-        );
         if self.high_contrast != previous {
             self.apply_appearance(ctx);
         }

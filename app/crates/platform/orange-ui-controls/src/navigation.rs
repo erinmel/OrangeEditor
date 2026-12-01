@@ -55,7 +55,7 @@ pub fn sidebar_row_styled(
         let palette = crate::ControlColors::of(ui);
         let base = style.background.unwrap_or(palette.panel);
         let fill = if selected {
-            base.lerp_to_gamma(palette.primary, 0.18)
+            palette.accent_state_fill(base)
         } else if response.hovered() {
             base.lerp_to_gamma(palette.text, 0.09)
         } else {
@@ -82,10 +82,15 @@ pub fn sidebar_row_styled(
         let leading = expanded.is_some() && style.arrow == DisclosureArrow::Leading;
         let inset = if leading { 16.0 } else { 0.0 };
         let center = egui::pos2(rect.left() + 15.0 + inset, rect.center().y);
+        let icon_ink = if selected {
+            palette.accent_state_ink(fill)
+        } else {
+            ink
+        };
         icon(
             ui,
             egui::Rect::from_center_size(center, egui::Vec2::splat(18.0)),
-            ink,
+            icon_ink,
         );
         if let Some(open) = expanded
             && style.arrow != DisclosureArrow::Hidden
@@ -198,7 +203,7 @@ pub fn drag_grip(ui: &mut Ui, glyph: char, label: &str) -> Response {
         .on_hover_text(label)
 }
 
-/// A splitter with a wide hit area across the edge and a slim grip inside it.
+/// A splitter with an invisible wide hit area and a resize cursor.
 /// Pass a cardinal unit vector pointing from the edge into the panel.
 pub fn splitter(
     ui: &Ui,
@@ -208,12 +213,10 @@ pub fn splitter(
     label: &str,
 ) -> Response {
     let vertical = inward.x != 0.0;
-    let thickness = 3.0;
-    let length = 40.0;
     let hit = edge.expand2(if vertical {
-        egui::vec2(8.0, 0.0)
+        egui::vec2(12.0, 0.0)
     } else {
-        egui::vec2(0.0, 8.0)
+        egui::vec2(0.0, 12.0)
     });
     let response = ui
         .interact(hit, id, egui::Sense::click_and_drag())
@@ -224,27 +227,6 @@ pub fn splitter(
         });
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, ui.is_enabled(), label));
-    let size = if vertical {
-        egui::vec2(thickness, edge.height().min(length))
-    } else {
-        egui::vec2(edge.width().min(length), thickness)
-    };
-    let color = if response.hovered() || response.dragged() || response.has_focus() {
-        ui.visuals().selection.stroke.color
-    } else {
-        ui.visuals().weak_text_color().gamma_multiply(0.48)
-    };
-    let center = edge.center() + inward * (2.0 + thickness / 2.0);
-    let mark = if vertical {
-        Grip::Vertical
-    } else {
-        Grip::Horizontal
-    };
-    mark.paint(
-        ui.painter(),
-        egui::Rect::from_center_size(center, size),
-        Stroke::new(thickness, color),
-    );
     response
 }
 
@@ -3462,9 +3444,9 @@ fn sidebar_rows_share_width_and_keep_icons_in_one_column() {
 pub fn inset_scrollbar() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle {
         floating: false,
-        bar_width: 5.0,
-        bar_inner_margin: 2.0,
-        bar_outer_margin: 2.0,
+        bar_width: 4.0,
+        bar_inner_margin: 1.0,
+        bar_outer_margin: 3.0,
         dormant_handle_opacity: 0.42,
         active_handle_opacity: 0.65,
         interact_handle_opacity: 0.9,

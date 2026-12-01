@@ -203,9 +203,9 @@ impl ScrollView {
         let width = match self.thumb {
             ThumbShape::ThinLine => 5.0,
             ThumbShape::WidePill => 14.0,
-            _ => (tokens.density.spacing().sm + 2.0).max(9.0),
+            _ => 5.0,
         };
-        let margin = tokens.density.spacing().xs;
+        let margin = 3.0;
         let radius = self.thumb.corner_radius(ui, tokens);
         let theme = tokens.theme;
         let contrast = theme.border_policy == crate::BorderPolicy::HighContrast;

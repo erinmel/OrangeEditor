@@ -1,5 +1,6 @@
 //! Edits the shared body behind a local function call.
 use crate::canvas::{Canvas, CanvasCommentState, CanvasResponse};
+use crate::controls::{self, Action, Surface};
 use crate::i18n::{t, tf};
 use crate::{Editor, properties};
 use orange_host::intrinsic;
@@ -148,12 +149,22 @@ impl Editor {
             {
                 body.canvas.fit();
             }
-            undo = ui
-                .add_enabled(can_undo, egui::Button::new(t("undo")))
-                .clicked();
-            redo = ui
-                .add_enabled(can_redo, egui::Button::new(t("redo")))
-                .clicked();
+            undo = controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                can_undo,
+                egui::Button::new(t("undo")),
+            )
+            .clicked();
+            redo = controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                can_redo,
+                egui::Button::new(t("redo")),
+            )
+            .clicked();
             save = orange_ui_controls::button(
                 ui,
                 orange_ui_controls::Surface::Panel,
@@ -194,13 +205,12 @@ impl Editor {
             let enter = ui.memory(|memory| memory.has_focus(id))
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             let new_search = search.choices.is_none();
-            let field = orange_ui_controls::fields::TextField {
-                placeholder: t("add-node-ellipsis"),
-                char_limit: Some(orange_ui_controls::MAX_SEARCH_CHARS),
-                surface: Some(orange_ui_controls::Surface::Dialog),
-                ..Default::default()
-            }
-            .show(ui, id, &mut search.query);
+            let field = controls::search(
+                ui,
+                "function-node-search",
+                &mut search.query,
+                t("add-node-ellipsis"),
+            );
             if new_search {
                 field.request_focus();
             }
@@ -214,20 +224,35 @@ impl Editor {
                 ));
                 search.revision = Some(revision);
             }
-            egui::ScrollArea::vertical()
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    for (index, choice) in search.choices.iter().flatten().enumerate() {
-                        if ui
-                            .button(choice.label.as_str())
-                            .on_hover_text(choice.purpose.as_str())
-                            .clicked()
-                            || (index == 0 && enter)
-                        {
+            let choices = search.choices.as_deref().unwrap_or_default();
+            if enter {
+                add = choices.first().map(|choice| choice.definition.clone());
+            }
+            egui::ScrollArea::vertical().max_height(140.0).show_rows(
+                ui,
+                crate::palette::RESULT_ROW_HEIGHT,
+                choices.len(),
+                |ui, visible| {
+                    for choice in &choices[visible] {
+                        let row = ui
+                            .push_id(&choice.definition, |ui| {
+                                crate::palette::result_row(
+                                    ui,
+                                    &choice.label,
+                                    &choice.purpose,
+                                    None,
+                                    false,
+                                    crate::palette::ResultPreview::None,
+                                    Some(&choice.definition),
+                                )
+                            })
+                            .inner;
+                        if row.clicked() {
                             add = Some(choice.definition.clone());
                         }
                     }
-                });
+                },
+            );
         }
         if let Some(error) = &body.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -243,7 +268,6 @@ impl Editor {
                     false,
                     Some(&stored),
                     CanvasCommentState {
-                        items: &[],
                         editing: None,
                         focus: false,
                         recent_colors: &[],

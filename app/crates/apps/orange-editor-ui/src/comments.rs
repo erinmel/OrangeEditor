@@ -166,10 +166,8 @@ pub(super) fn card(
     } = context;
     let id = ui.scope_id().with(("canvas-comment", &comment.id));
     let editing_comment = editing_comment.filter(|editing| editing.id == comment.id);
-    let current = editing_comment
-        .as_deref()
-        .cloned()
-        .unwrap_or_else(|| comment.clone());
+    let current = editing_comment.as_deref().cloned();
+    let current = current.as_ref().unwrap_or(comment);
     let response = ui.interact(
         rect.intersect(painter.clip_rect()),
         id,
@@ -224,7 +222,9 @@ pub(super) fn card(
         ) * zoom,
     );
     let accent = note_accent(ui, &current.color);
-    let fill = ui.visuals().panel_fill.lerp_to_gamma(accent, 0.22);
+    // Keep the note surface close to the editor panel. The accent remains a
+    // clear identifier without washing the entire card in a bright color.
+    let fill = ui.visuals().panel_fill.lerp_to_gamma(accent, 0.11);
     let ink = orange_ui_controls::theme::ensure_contrast(ui.visuals().text_color(), fill, 4.5);
     let accent_ink = orange_ui_controls::theme::ensure_contrast(accent, fill, 4.5);
     let rounding = crate::canvas::card_rounding(zoom);
@@ -233,7 +233,16 @@ pub(super) fn card(
         rect,
         rounding,
         if selected {
-            ui.visuals().selection.stroke
+            egui::Stroke::new(
+                2.0,
+                orange_ui_controls::theme::ensure_contrast(
+                    orange_ui_controls::UiTokens::resolve(ui.ctx())
+                        .theme
+                        .primary,
+                    fill,
+                    orange_ui_controls::theme::UI_CONTRAST,
+                ),
+            )
         } else {
             egui::Stroke::new(
                 1.0,
@@ -262,7 +271,7 @@ pub(super) fn card(
         egui::Align2::LEFT_TOP,
         title,
         egui::FontId::proportional(14.0 * zoom),
-        accent_ink,
+        ink,
     );
     let body_rect = egui::Rect::from_min_max(
         inset.min + egui::vec2(0.0, 23.0 * zoom),
@@ -274,32 +283,47 @@ pub(super) fn card(
     });
     let mut menu_anchor = response.clone();
     if let Some(editing) = editing_comment {
-        let field = ui.put(
-            body_rect,
-            egui::TextEdit::multiline(&mut editing.text)
-                .id(id.with("text"))
-                .font(egui::FontId::proportional(13.0 * zoom))
-                .text_color(ink)
-                .desired_width(body_rect.width())
-                .desired_rows(3)
-                .char_limit(4096)
-                .frame(egui::Frame::NONE)
-                .margin(egui::Margin::ZERO)
-                .hint_text(t("canvas-comment-help")),
+        let field_id = id.with("text");
+        let (save, cancel) = ui.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+            )
+        });
+        let mut body = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(id.with("edit-body"))
+                .max_rect(body_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
         );
+        body.set_clip_rect(painter.clip_rect().intersect(body_rect));
+        let field = egui::ScrollArea::vertical()
+            .max_height(body_rect.height())
+            .auto_shrink([false, false])
+            .show(&mut body, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut editing.text)
+                        .id(field_id)
+                        .font(egui::FontId::proportional(13.0 * zoom))
+                        .text_color(ink)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(1)
+                        .min_size(egui::vec2(0.0, body_rect.height()))
+                        .char_limit(4096)
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::ZERO)
+                        .hint_text(t("canvas-comment-help")),
+                )
+            })
+            .inner;
         if focus {
             field.request_focus();
         }
-        let has_focus = field.has_focus();
-        let (save, cancel) = ui.input(|input| {
-            (
-                has_focus && input.key_pressed(egui::Key::Enter) && input.modifiers.command,
-                has_focus && input.key_pressed(egui::Key::Escape),
-            )
-        });
         if cancel {
+            field.surrender_focus();
             result = Some(Action::Cancel(editing.id.clone()));
         } else if save || field.lost_focus() {
+            field.surrender_focus();
             result = Some(Action::Save(editing.clone()));
         }
     } else {
@@ -372,7 +396,7 @@ pub(super) fn card(
             result = Some(Action::Edit(current.clone()));
             overlay::close(ui, overlay::MenuCloseBehavior::CloseAll);
         }
-        if let Some(rename) = comment_rename(ui, &current) {
+        if let Some(rename) = comment_rename(ui, current) {
             result = Some(rename);
         }
         if comment_command(ui, icons::COPY, t("canvas-comment-copy-text")).clicked() {
@@ -491,7 +515,7 @@ pub(super) fn card(
 pub(super) fn preview(ui: &egui::Ui, painter: &egui::Painter, rect: egui::Rect) {
     let ink = ui.visuals().text_color();
     let color = note_accent(ui, CanvasComment::DEFAULT_COLOR);
-    let background = ui.visuals().panel_fill.lerp_to_gamma(color, 0.2);
+    let background = ui.visuals().panel_fill.lerp_to_gamma(color, 0.11);
     painter.rect_filled(rect, 5.0, background);
     painter.rect_stroke(
         rect,
@@ -627,21 +651,10 @@ impl Editor {
                     Ok(false)
                 }
             }
-            Action::Duplicate(comment) => {
-                match document
-                    .draft
-                    .add_comment([comment.at[0] + 24.0, comment.at[1] + 24.0], &comment.text)
-                {
-                    Ok(id) => {
-                        let mut duplicate = comment;
-                        duplicate.id = id;
-                        duplicate.at[0] += 24.0;
-                        duplicate.at[1] += 24.0;
-                        document.draft.update_comment(&duplicate)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
+            Action::Duplicate(comment) => document
+                .draft
+                .duplicate_comment(&comment, [comment.at[0] + 24.0, comment.at[1] + 24.0])
+                .map(|_| true),
             Action::Cancel(id) => {
                 if self
                     .comment_edit
@@ -1073,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn rendering_an_inline_comment_editor_does_not_reenter_the_context_lock() {
+    fn the_inline_comment_editor_clips_long_text_and_escape_discards_it() {
         let ctx = egui::Context::default();
         let comment = CanvasComment {
             id: "test".into(),
@@ -1092,30 +1105,100 @@ mod tests {
             ),
         );
         let mut editing = comment.clone();
-        ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(500.0, 400.0),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                let painter = ui.painter().clone();
-                let _ = card(
-                    ui,
-                    &painter,
-                    &comment,
-                    rect,
-                    1.0,
-                    CardContext {
-                        editing: Some(&mut editing),
-                        ..CardContext::default()
-                    },
-                );
-            },
-        )
-        .drop_without_applying_deltas();
+        editing.text = "line of note text\n".repeat(30);
+        let mut frame = |events, focus| {
+            let mut action = None;
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let painter = ui.painter().clone();
+                    action = card(
+                        ui,
+                        &painter,
+                        &comment,
+                        rect,
+                        1.0,
+                        CardContext {
+                            editing: Some(&mut editing),
+                            focus,
+                            ..CardContext::default()
+                        },
+                    );
+                },
+            );
+            let text_clip = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("line of note text") => {
+                    Some(shape.clip_rect)
+                }
+                _ => None,
+            });
+            output.drop_without_applying_deltas();
+            (action, text_clip)
+        };
+        let (_, clip) = frame(vec![], true);
+        assert!(rect.shrink(8.0).contains_rect(clip.unwrap()));
+        let (action, _) = frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            false,
+        );
+        assert!(
+            matches!(action, Some(Action::Cancel(ref id)) if id == &comment.id),
+            "{action:?}"
+        );
+    }
+
+    #[test]
+    fn a_duplicate_preserves_presentation_and_undo_removes_it_in_one_step() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let mut editor = Editor::new();
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        let draft = &mut editor.document.as_mut().unwrap().draft;
+        let id = draft.add_comment([12.0, 48.0], "draft note").unwrap();
+        let mut original = draft.comments().next().unwrap();
+        original.title = Some("Label".into());
+        original.icon = "warning".into();
+        original.color = "#7844aa".into();
+        original.size = [280.0, 150.0];
+        assert!(draft.update_comment(&original).unwrap());
+        editor.apply_comment_action(Action::Duplicate(original.clone()));
+        let duplicate = editor
+            .document
+            .as_ref()
+            .unwrap()
+            .draft
+            .comments()
+            .find(|comment| comment.id != id)
+            .unwrap();
+        assert_eq!(duplicate.at, [36.0, 72.0]);
+        assert_eq!(duplicate.title, original.title);
+        assert_eq!(duplicate.icon, original.icon);
+        assert_eq!(duplicate.color, original.color);
+        assert_eq!(duplicate.size, original.size);
+        assert_eq!(duplicate.text, original.text);
+        editor.undo(&mut host);
+        assert_eq!(
+            editor
+                .document
+                .as_ref()
+                .unwrap()
+                .draft
+                .comments()
+                .collect::<Vec<_>>(),
+            [original]
+        );
     }
 
     #[test]

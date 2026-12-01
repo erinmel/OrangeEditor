@@ -95,6 +95,7 @@ pub enum BorderPolicy {
 pub enum SurfaceLayer {
     Base,
     Raised,
+    /// The graph workspace surface, matching dock tool panels.
     Canvas,
     Panel,
     Control,
@@ -141,7 +142,8 @@ impl Theme {
 
     pub fn layer(self, layer: SurfaceLayer) -> Color32 {
         match layer {
-            SurfaceLayer::Canvas | SurfaceLayer::Base => self.surface,
+            SurfaceLayer::Base => self.surface,
+            SurfaceLayer::Canvas => self.surface_elevated,
             SurfaceLayer::Panel | SurfaceLayer::Raised => self.surface_elevated,
             SurfaceLayer::Control => self.bg_input(),
             SurfaceLayer::Elevated => self.bg_elevated(),
@@ -245,8 +247,8 @@ impl Theme {
         control_outlines: false,
         radius_override: None,
         dark: true,
-        primary: rgb(0xFFC085),
-        on_primary: rgb(0x2B1708),
+        primary: rgb(0xFF972F),
+        on_primary: rgb(0x1C1F25),
         surface: rgb(0x1C1F25),
         surface_elevated: rgb(0x282D36),
         text: rgb(0xF5F4F7),
@@ -254,7 +256,7 @@ impl Theme {
         divider: rgb(0x525B6A),
         border: stroke(1.0, 0x525B6A),
         border_strong: stroke(1.0, 0xA6ADBA),
-        focus_ring: stroke(2.0, 0xFFC085),
+        focus_ring: stroke(2.0, 0xFF972F),
         info: rgb(0x9BCBFF),
         tip: rgb(0x9DE3B0),
         warning: rgb(0xFFD17D),
@@ -269,16 +271,16 @@ impl Theme {
     };
     pub const LIGHT: Self = Self {
         dark: false,
-        primary: rgb(0x8B3E13),
-        on_primary: Color32::WHITE,
+        primary: rgb(0xE87518),
+        on_primary: rgb(0x1C1F25),
         surface: rgb(0xF4F1EC),
         surface_elevated: Color32::WHITE,
-        text: rgb(0x211B17),
-        text_muted: rgb(0x544943),
+        text: rgb(0x20252B),
+        text_muted: rgb(0x505861),
         divider: rgb(0xD0C5BC),
         border: stroke(1.0, 0xD0C5BC),
         border_strong: stroke(1.0, 0x786A62),
-        focus_ring: stroke(2.0, 0x8B3E13),
+        focus_ring: stroke(2.0, 0xC25000),
         info: rgb(0x175286),
         tip: rgb(0x1F6640),
         warning: rgb(0x7B4B06),
@@ -770,9 +772,9 @@ pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
 }
 
 /// WCAG 2 AA minimum contrast for text against its background.
-pub(crate) const TEXT_CONTRAST: f32 = 4.5;
+pub const TEXT_CONTRAST: f32 = 4.5;
 /// WCAG 2 AA minimum contrast for borders, icons and other parts of a control.
-pub(crate) const UI_CONTRAST: f32 = 3.0;
+pub const UI_CONTRAST: f32 = 3.0;
 /// Text on a selected toggle, held above [`TEXT_CONTRAST`].
 pub(crate) const SELECTED_TEXT_CONTRAST: f32 = 5.3;
 
@@ -921,7 +923,10 @@ fn built_in_palettes_keep_nested_tones_distinct_and_legible() {
                     "{theme:?}: {fill:?} / {ink:?}"
                 );
             }
-            for ink in [theme.focus_ring.color, theme.primary] {
+            for ink in [
+                theme.focus_ring.color,
+                ensure_contrast(theme.primary, fill, UI_CONTRAST),
+            ] {
                 assert!(
                     contrast(ink, fill) >= UI_CONTRAST,
                     "{theme:?}: {fill:?} / {ink:?}"
@@ -929,6 +934,41 @@ fn built_in_palettes_keep_nested_tones_distinct_and_legible() {
             }
         }
         assert_eq!(theme.nested_surface(4), fills[3]);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn canvas_surface_matches_panels_and_differs_from_base_chrome() {
+    for preset in ThemePreset::ALL {
+        let theme = preset.theme();
+        let canvas = theme.layer(SurfaceLayer::Canvas);
+        assert_eq!(
+            canvas,
+            theme.layer(SurfaceLayer::Panel),
+            "{}",
+            preset.name()
+        );
+        assert_ne!(canvas, theme.layer(SurfaceLayer::Base), "{}", preset.name());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_selected_control_colors_keep_text_and_icons_contrasted() {
+    for theme in [
+        Theme::LIGHT,
+        Theme::DARK,
+        Theme::high_contrast_light(),
+        Theme::high_contrast_dark(),
+    ] {
+        let colors = crate::ControlColors::from_palette(theme);
+        let fill = colors.accent_state_fill(theme.bg_canvas());
+        assert!(contrast(theme.text, fill) >= TEXT_CONTRAST, "{theme:?}");
+        assert!(
+            contrast(colors.accent_state_ink(fill), fill) >= UI_CONTRAST,
+            "{theme:?}"
+        );
     }
 }
 

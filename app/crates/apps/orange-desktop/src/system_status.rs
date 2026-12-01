@@ -1,8 +1,8 @@
 //! Low-frequency sampling, off the UI thread and only while requested.
 use orange_editor_ui::SystemStatus;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
-use sysinfo::{Networks, System};
+use std::time::Duration;
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
 pub(super) struct Sampler {
     _stop: mpsc::Sender<()>,
@@ -11,6 +11,7 @@ pub(super) struct Sampler {
 
 impl Sampler {
     pub(super) fn start(ctx: eframe::egui::Context) -> Option<Self> {
+        let pid = sysinfo::get_current_pid().ok()?;
         let (stop, stopped) = mpsc::channel();
         let sample = Arc::new(Mutex::new(SystemStatus::default()));
         let shared = Arc::clone(&sample);
@@ -19,30 +20,21 @@ impl Sampler {
             .spawn(move || {
                 let mut system = System::new();
                 system.refresh_cpu_usage();
-                let mut networks = Networks::new_with_refreshed_list();
-                let mut last = Instant::now();
+                let _ = process_cpu(&mut system, pid);
                 while let Err(mpsc::RecvTimeoutError::Timeout) =
                     stopped.recv_timeout(Duration::from_secs(1))
                 {
-                    networks.refresh(true);
-                    let now = Instant::now();
-                    let elapsed = now.duration_since(last);
-                    last = now;
                     system.refresh_cpu_usage();
-                    let (received, sent) =
-                        networks.values().fold((0u64, 0u64), |(rx, tx), data| {
-                            (
-                                rx.saturating_add(data.received()),
-                                tx.saturating_add(data.transmitted()),
-                            )
-                        });
+                    let cpu_percent = process_cpu(&mut system, pid);
                     let Ok(mut latest) = shared.lock() else {
                         break;
                     };
                     *latest = SystemStatus {
-                        cpu_percent: (!system.cpus().is_empty()).then(|| system.global_cpu_usage()),
-                        network_kib_per_second: (!networks.is_empty())
-                            .then(|| [rate(received, elapsed), rate(sent, elapsed)]),
+                        cpu_percent,
+                        // sysinfo only reports traffic for whole network interfaces.
+                        // Leave this unset instead of presenting unrelated machine traffic
+                        // as OrangeEditor's usage.
+                        network_kib_per_second: None,
                     };
                     drop(latest);
                     ctx.request_repaint();
@@ -60,9 +52,22 @@ impl Sampler {
     }
 }
 
-fn rate(bytes: u64, elapsed: Duration) -> u64 {
-    let kib_per_second = u128::from(bytes) * 1000 / (1024 * elapsed.as_millis().max(1));
-    u64::try_from(kib_per_second).unwrap_or(u64::MAX)
+fn process_cpu(system: &mut System, pid: sysinfo::Pid) -> Option<f32> {
+    let pids = [pid];
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        false,
+        ProcessRefreshKind::nothing().with_cpu(),
+    );
+    let cpu_count = system.cpus().len();
+    system
+        .process(pid)
+        .and_then(|process| process_cpu_percent(process.cpu_usage(), cpu_count))
+}
+
+fn process_cpu_percent(cpu_usage: f32, logical_cpu_count: usize) -> Option<f32> {
+    (cpu_usage.is_finite() && logical_cpu_count > 0)
+        .then(|| (cpu_usage / logical_cpu_count as f32).clamp(0.0, 100.0))
 }
 
 #[cfg(test)]
@@ -70,8 +75,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn network_rates_account_for_elapsed_time() {
-        assert_eq!(rate(3072, Duration::from_millis(1500)), 2);
-        assert_eq!(rate(0, Duration::from_millis(1000)), 0);
+    fn cpu_usage_is_normalized_to_the_process_share_of_the_machine() {
+        assert_eq!(process_cpu_percent(100.0, 8), Some(12.5));
+        assert_eq!(process_cpu_percent(350.0, 4), Some(87.5));
+        assert_eq!(process_cpu_percent(f32::NAN, 4), None);
+        assert_eq!(process_cpu_percent(50.0, 0), None);
     }
 }

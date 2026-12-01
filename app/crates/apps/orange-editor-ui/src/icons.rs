@@ -260,8 +260,10 @@ pub(crate) fn toggle_button_with_sense(
     shortcut: &str,
     sense: egui::Sense,
 ) -> egui::Response {
-    let fill = active.then_some(ui.visuals().selection.bg_fill);
-    let response = button_face(ui, icon, None, fill, sense);
+    let colors = orange_ui_controls::ControlColors::of(ui);
+    let fill = active.then(|| colors.accent_state_fill(ui.visuals().panel_fill));
+    let color = fill.map(|fill| colors.accent_state_ink(fill));
+    let response = button_face(ui, icon, color, fill, sense);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     response.on_hover_text(tooltip(label, shortcut))
 }
@@ -307,16 +309,23 @@ pub(crate) fn run_button(
     } else {
         (RUN, t("run"))
     };
+    let theme = orange_ui_controls::UiTokens::resolve(ui.ctx()).theme;
+    let fill = running.then_some(theme.danger);
     let color = if !enabled {
-        ui.visuals().weak_text_color()
+        theme.text_muted
     } else if running {
-        egui::Color32::from_gray(246)
-    } else if ui.visuals().dark_mode {
-        egui::Color32::from_rgb(108, 216, 150)
+        orange_ui_controls::theme::ensure_contrast(
+            theme.text,
+            theme.danger,
+            orange_ui_controls::theme::TEXT_CONTRAST,
+        )
     } else {
-        egui::Color32::from_rgb(20, 116, 62)
+        orange_ui_controls::theme::ensure_contrast(
+            theme.tip,
+            ui.visuals().panel_fill,
+            orange_ui_controls::theme::UI_CONTRAST,
+        )
     };
-    let fill = running.then_some(egui::Color32::from_rgb(180, 40, 57));
     let response = ui.add_enabled(enabled, |ui: &mut egui::Ui| {
         button_face(ui, icon, Some(color), fill, sense)
     });

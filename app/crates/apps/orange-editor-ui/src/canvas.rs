@@ -496,6 +496,7 @@ pub struct Canvas {
     hidden: HashSet<NodeId>,
     hidden_comments: HashSet<String>,
     comments: Vec<orange_host::CanvasComment>,
+    comment_state: Option<u64>,
     selected_comment: Option<String>,
     /// A node just spawned from an emitter that follows the pointer until a click
     /// places it (+ Add Subscriber).
@@ -576,6 +577,7 @@ impl Default for Canvas {
             hidden: HashSet::new(),
             hidden_comments: HashSet::new(),
             comments: Vec::new(),
+            comment_state: None,
             selected_comment: None,
             follow: None,
             wireless_opacity: DEFAULT_WIRELESS_OPACITY,
@@ -635,23 +637,22 @@ impl Palette {
     }
 
     fn of(ui: &egui::Ui) -> Self {
-        let visuals = ui.visuals();
-        let dark = visuals.dark_mode;
+        let theme = orange_ui_controls::UiTokens::resolve(ui.ctx()).theme;
         Self {
-            error: visuals.error_fg_color,
-            warning: visuals.warn_fg_color,
-            background: visuals.extreme_bg_color,
-            card: visuals.window_fill,
-            header: visuals.faint_bg_color,
-            outline: visuals.widgets.noninteractive.bg_stroke.color,
-            selected: visuals.selection.stroke.color,
-            text: visuals.strong_text_color(),
-            weak: visuals.weak_text_color(),
-            exec: if dark {
-                Color32::from_rgb(247, 187, 105)
-            } else {
-                Color32::from_rgb(142, 79, 10)
-            },
+            error: theme.danger,
+            warning: theme.warning,
+            background: theme.layer(orange_ui_controls::SurfaceLayer::Canvas),
+            card: theme.layer(orange_ui_controls::SurfaceLayer::Panel),
+            header: theme.nested_surface(1),
+            outline: theme.border_strong.color,
+            selected: orange_ui_controls::theme::ensure_contrast(
+                theme.primary,
+                theme.layer(orange_ui_controls::SurfaceLayer::Panel),
+                orange_ui_controls::theme::UI_CONTRAST,
+            ),
+            text: theme.text,
+            weak: theme.text_muted,
+            exec: theme.tip,
         }
     }
 }
@@ -689,7 +690,6 @@ pub(crate) fn type_color(ty: Option<&str>) -> Color32 {
 }
 
 pub(crate) struct CanvasCommentState<'a> {
-    pub items: &'a [orange_host::CanvasComment],
     pub editing: Option<&'a mut orange_host::CanvasComment>,
     pub focus: bool,
     pub recent_colors: &'a [String],
@@ -801,6 +801,7 @@ impl Canvas {
         self.selected_group_frame = None;
         self.collapsed_spectra.clear();
         self.comments.clear();
+        self.comment_state = None;
         self.selected_comment = None;
         self.hidden_comments.clear();
         self.titles = titles(graph);
@@ -967,6 +968,22 @@ impl Canvas {
 
     pub(super) fn selected_comment(&self) -> Option<&str> {
         self.selected_comment.as_deref()
+    }
+
+    pub(super) fn sync_comments(&mut self, draft: &orange_host::Draft) {
+        let state = draft.document().state_id();
+        if self.moving || self.comment_state == Some(state) {
+            return;
+        }
+        self.comments = draft.comments().collect();
+        self.comment_state = Some(state);
+        if self
+            .selected_comment
+            .as_ref()
+            .is_some_and(|id| !self.comments.iter().any(|comment| comment.id == *id))
+        {
+            self.selected_comment = None;
+        }
     }
 
     pub fn select_many(&mut self, nodes: &[NodeId]) {
@@ -1185,12 +1202,12 @@ impl Canvas {
         let minor = mix(
             colors.background,
             colors.text,
-            if dots { 0.32 } else { 0.22 } * fade,
+            if dots { 0.22 } else { 0.14 } * fade,
         );
         let major = mix(
             colors.background,
             colors.text,
-            if dots { 0.48 } else { 0.36 },
+            if dots { 0.40 } else { 0.28 },
         );
         let color = |strong| if strong { major } else { minor };
         let pixel_edge = |at: f32| (at * pixels_per_point).floor() / pixels_per_point;
@@ -1203,7 +1220,12 @@ impl Canvas {
                 for (x, strong_column) in columns.clone() {
                     let strong = strong_row && strong_column;
                     let radius = if strong { 1.75 } else { 1.2 };
-                    grid_dot(&mut mesh, Pos2::new(x, y), radius, color(strong));
+                    let center = Pos2::new(
+                        pixel_center(x, pixels_per_point),
+                        pixel_center(y, pixels_per_point),
+                    );
+                    let radius = (radius * pixels_per_point).round().max(1.0) / pixels_per_point;
+                    grid_dot(&mut mesh, center, radius, color(strong));
                 }
             }
         } else {
@@ -1676,7 +1698,6 @@ impl Canvas {
             false,
             None,
             CanvasCommentState {
-                items: &[],
                 editing: None,
                 focus: false,
                 recent_colors: &[],
@@ -1699,9 +1720,6 @@ impl Canvas {
     ) -> CanvasResponse {
         crate::icons::install(ui.ctx());
         let mut done = CanvasResponse::default();
-        if !self.moving {
-            self.comments = comments.items.to_vec();
-        }
         // A Bridge In's picker lists the Bridge Outs; a bound one shows its Bridge Out's
         // current channel name.
         self.bridges = graph
@@ -1754,6 +1772,7 @@ impl Canvas {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let response = response.accessible_name(t("canvas"));
         let area = response.rect;
+        let clip = painter.clip_rect();
         let previous_size = std::mem::replace(&mut self.size, area.size());
         let colors = Palette::of(ui);
         let untouched = self.fitted == Some((self.zoom, self.origin));
@@ -1762,7 +1781,7 @@ impl Canvas {
             let bounds = self
                 .bounds(graph)
                 .into_iter()
-                .chain(comments.items.iter().map(|comment| {
+                .chain(self.comments.iter().map(|comment| {
                     Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
                 }))
                 .reduce(Rect::union);
@@ -1906,6 +1925,9 @@ impl Canvas {
 
         // Nodes are handled before anything is drawn, so a wire follows the node
         // being moved in the same frame.
+        let dragged = ui.ctx().dragged_id();
+        let drag_released = ui.ctx().drag_stopped_id();
+        let mut dropped_node = None;
         for node in node_order(graph, self.front) {
             let Some(place) = self.places.get(&node.id).copied() else {
                 continue;
@@ -1914,10 +1936,11 @@ impl Canvas {
                 continue;
             }
             let rect = Rect::from_min_size(to_screen(place), geometry.size(node.id) * zoom);
-            if !area.intersects(rect) {
+            let id = response.id.with(node.id);
+            if !clip.intersects(rect) && dragged != Some(id) && drag_released != Some(id) {
                 continue;
             }
-            let touched = ui.interact(rect, response.id.with(node.id), Sense::click_and_drag());
+            let touched = ui.interact(rect, id, Sense::click_and_drag());
             touched.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::Role::Button,
@@ -1943,14 +1966,7 @@ impl Canvas {
             if touched.drag_stopped() && self.moving {
                 self.moving = false;
                 done.moved = true;
-                // One node let go over a wire that is not its own goes into it.
-                if self.selection.len() == 1
-                    && let Some(wire) = self.hover_wire.clone()
-                    && wire.0.0 != node.id
-                    && wire.1.0 != node.id
-                {
-                    done.insert = Some((node.id, wire));
-                }
+                dropped_node = (self.selection.len() == 1).then_some(node.id);
                 let free = ui.input(|input| input.modifiers.alt);
                 if self.snap
                     && !free
@@ -2181,7 +2197,7 @@ impl Canvas {
         }
         let pointer = ui
             .input(|input| input.pointer.interact_pos())
-            .filter(|at| area.contains(*at));
+            .filter(|at| clip.contains(*at));
         let released = ui.input(|input| input.pointer.any_released());
         if released {
             self.inbound_givers = None;
@@ -2499,6 +2515,13 @@ impl Canvas {
         self.hover_wire = nearest
             .filter(|(away, _)| *away <= WIRE_GRAB * zoom.max(0.6))
             .map(|(_, ends)| ends);
+        if let Some(node) = dropped_node
+            && let Some(wire) = &self.hover_wire
+            && wire.0.0 != node
+            && wire.1.0 != node
+        {
+            done.insert = Some((node, wire.clone()));
+        }
         if palette_item
             .as_ref()
             .is_some_and(|drag| drag.item.id != crate::comments::DEFINITION)
@@ -2534,13 +2557,20 @@ impl Canvas {
             let hovered_card =
                 card_at_pointer.filter(|_| ui.input(|input| !input.pointer.any_down()));
             let mut links = Vec::new();
+            let grab = WIRE_GRAB * zoom.max(0.6);
+            let mut add_link = |sender, receiver, from, to| {
+                let points = wire_points(from, to, zoom);
+                if wire_visible(&points, clip, grab) {
+                    links.push((sender, receiver, points));
+                }
+            };
             for wire in graph.wires.iter().filter(|wire| bridge_link(wire)) {
                 if let (Some(from), Some(to)) =
                     (edge_of(wire.from.0, true), edge_of(wire.to.0, false))
                     && !self.hidden.contains(&wire.from.0)
                     && !self.hidden.contains(&wire.to.0)
                 {
-                    links.push((wire.from.0, wire.to.0, wire_points(from, to, zoom)));
+                    add_link(wire.from.0, wire.to.0, from, to);
                 }
             }
             let mut listeners = HashMap::<&str, Vec<(NodeId, Pos2)>>::new();
@@ -2558,17 +2588,14 @@ impl Canvas {
                     && let Some(from) = edge_of(node.id, true)
                     && let Some(receivers) = listeners.get(event)
                 {
-                    links.extend(
-                        receivers
-                            .iter()
-                            .map(|&(id, to)| (node.id, id, wire_points(from, to, zoom))),
-                    );
+                    for &(id, to) in receivers {
+                        add_link(node.id, id, from, to);
+                    }
                 }
             }
             // Resting on one faint link for a second reveals every link. The time
             // belongs to that link: leaving it, or moving straight onto another, restarts it.
             let now = ui.input(|input| input.time);
-            let grab = WIRE_GRAB * zoom.max(0.6);
             let under = pointer
                 .filter(|_| self.wiring.is_none() && hovered_card.is_none())
                 .and_then(|at| {
@@ -2596,6 +2623,9 @@ impl Canvas {
             self.wireless_rest = rest;
             let (_, color, _) = crate::palette::badge(intrinsic::EMIT);
             for (sender, receiver, points) in links {
+                if !wire_visible(&points, clip, 2.0) {
+                    continue;
+                }
                 let shown =
                     all || hovered_card.is_some_and(|card| card == sender || card == receiver);
                 let alpha = ui.ctx().animate_value_with_time(
@@ -2603,7 +2633,7 @@ impl Canvas {
                     if shown { 1.0 } else { base },
                     WIRELESS_FADE_SECONDS,
                 );
-                if alpha <= 0.0 || !wire_visible(&points, area, 2.0) {
+                if alpha <= 0.0 {
                     continue;
                 }
                 let curve = CubicBezierShape::from_points_stroke(
@@ -2615,7 +2645,7 @@ impl Canvas {
                 let stroke = Stroke::new(1.8, color.gamma_multiply(alpha));
                 let mut visible = Vec::new();
                 for pair in curve.flatten(Some(0.6)).windows(2) {
-                    if let Some([start, end]) = clip_signal_line(pair[0], pair[1], area) {
+                    if let Some([start, end]) = clip_signal_line(pair[0], pair[1], clip) {
                         if visible.last() != Some(&start) {
                             painter.extend(egui::Shape::dashed_line(&visible, stroke, 7.0, 5.0));
                             visible.clear();
@@ -2649,7 +2679,7 @@ impl Canvas {
                 continue;
             }
             let rect = Rect::from_min_size(to_screen(place), geometry.size(node.id) * zoom);
-            if !area.intersects(rect) {
+            if !clip.intersects(rect) {
                 continue;
             }
             // A Listen no Dispatch sends to is Unbound: a tag above it names the
@@ -3365,7 +3395,7 @@ impl Canvas {
                 area.min + (Pos2::from(comment.at) - self.origin) * self.zoom,
                 Vec2::from(comment.size) * self.zoom,
             );
-            if rect.intersects(area)
+            if rect.intersects(clip)
                 && let Some(action) = crate::comments::card(
                     ui,
                     &painter,
@@ -3408,6 +3438,10 @@ fn grid_dot(mesh: &mut egui::Mesh, center: Pos2, radius: f32, color: Color32) {
     for edge in 1..7 {
         mesh.add_triangle(first, first + edge, first + edge + 1);
     }
+}
+
+fn pixel_center(at: f32, scale: f32) -> f32 {
+    ((at * scale).floor() + 0.5) / scale
 }
 
 /// The values a whole-number type holds.
@@ -5651,6 +5685,55 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_finishes_outside_the_canvas_clip_without_using_a_stale_wire() {
+        let graph = GraphView {
+            nodes: vec![node(1, vec![]).into()],
+            wires: vec![],
+        };
+        let context = egui::Context::default();
+        let mut canvas = Canvas::new();
+        canvas.fit = false;
+        let frame = |canvas: &mut Canvas, events| {
+            let mut response = CanvasResponse::default();
+            context
+                .run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ui.set_clip_rect(Rect::from_min_size(Pos2::ZERO, Vec2::new(450.0, 400.0)));
+                        response = canvas.show(ui, &graph, &[]);
+                    },
+                )
+                .drop_without_applying_deltas();
+            response
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let start = Pos2::new(170.0, 115.0);
+        let outside = Pos2::new(640.0, 115.0);
+        frame(&mut canvas, vec![]);
+        canvas.origin = Pos2::ZERO;
+        canvas.places.insert(id(1), Pos2::new(140.0, 100.0));
+        frame(&mut canvas, vec![egui::Event::PointerMoved(start)]);
+        frame(&mut canvas, vec![button(start, true)]);
+        frame(&mut canvas, vec![egui::Event::PointerMoved(outside)]);
+        assert!(canvas.moving);
+        assert!(canvas.places[&id(1)].x > 450.0);
+        canvas.hover_wire = Some(((id(2), "then".to_owned()), (id(3), "in".to_owned())));
+        let release = frame(&mut canvas, vec![button(outside, false)]);
+        assert!(release.moved);
+        assert!(release.insert.is_none());
+        assert!(!canvas.moving);
+    }
+
+    #[test]
     fn drawing_culls_offscreen_wires_but_keeps_crossings_and_tracks_moved_endpoints() {
         let mut graph = GraphView {
             nodes: (1..=4)
@@ -5890,7 +5973,15 @@ mod snap_tests {
             let far = canvas.grid_mesh(area, 2.0, &colors);
             assert!(!far.vertices.is_empty());
             assert!(far.vertices.iter().all(|vertex| vertex.color == major));
-            assert!((far.vertices[0].pos.x - 0.25).abs() < f32::EPSILON);
+            assert!(far.vertices.chunks_exact(8).all(|outline| {
+                let center = outline
+                    .iter()
+                    .fold(Vec2::ZERO, |sum, vertex| sum + vertex.pos.to_vec2())
+                    / 8.0;
+                let twice = center * 2.0;
+                (twice.x.rem_euclid(1.0) - 0.5).abs() < f32::EPSILON
+                    && (twice.y.rem_euclid(1.0) - 0.5).abs() < f32::EPSILON
+            }));
 
             canvas.grid_style = GridStyle::Lines;
             canvas.origin = Pos2::new(7.0, 7.0);

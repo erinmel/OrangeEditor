@@ -287,9 +287,9 @@ struct ConversionChoice {
 /// Optional system-wide readings, supplied by the application that hosts the UI.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemStatus {
-    /// CPU usage across all processors, from 0 to 100.
+    /// The OrangeEditor process's share of total machine CPU, from 0 to 100.
     pub cpu_percent: Option<f32>,
-    /// Aggregate receive and transmit rates, in KiB/s.
+    /// The OrangeEditor process's receive and transmit rates, in KiB/s.
     pub network_kib_per_second: Option<[u64; 2]>,
 }
 
@@ -519,7 +519,6 @@ pub struct Editor {
     settings_tab: settings::Section,
     preferred_scale: Option<f32>,
     preferred_theme: Option<egui::ThemePreference>,
-    theme_preset: Option<orange_ui_controls::theme::ThemePreset>,
     high_contrast: bool,
     tree_style: orange_ui_controls::TreeStyle,
     corners: settings::Corners,
@@ -2038,7 +2037,7 @@ impl Editor {
             if let Some(scale) = self.preferred_scale {
                 ui.ctx().set_zoom_factor(scale);
             }
-            if self.preferred_theme.is_some() || self.theme_preset.is_some() || self.high_contrast {
+            if self.preferred_theme.is_some() || self.high_contrast {
                 self.apply_appearance(ui.ctx());
                 let style = ui.ctx().global_style();
                 ui.set_style(style);
@@ -2264,7 +2263,12 @@ impl Editor {
 
     /// Whether the visible status bar has opted in to CPU or network sampling.
     pub fn system_status_requested(&self) -> bool {
-        self.bars.status && (self.bars.cpu || self.bars.network)
+        self.bars.status && self.toolbar_options.samples_status()
+    }
+
+    /// Whether the desktop should sample this process's CPU usage.
+    pub fn process_cpu_status_requested(&self) -> bool {
+        self.bars.status && self.toolbar_options.samples_cpu()
     }
 
     /// Supplies the latest system sample from the embedding application.
@@ -2283,7 +2287,7 @@ impl Editor {
     }
 
     fn workspace_bar_inner(&mut self, ui: &mut egui::Ui, host: Option<&mut Host>) {
-        use orange_ui_controls::toolbar::{Edge, ToolbarFocus};
+        use orange_ui_controls::toolbar::Edge;
         orange_ui_controls::toolbar::Edge::Bottom
             .panel("orange-workspace-bar")
             .frame(
@@ -2294,7 +2298,6 @@ impl Editor {
             .show(ui, |ui| {
                 ui.spacing_mut().interact_size.y = 28.0;
                 ui.horizontal(|ui| {
-                    self.workspace_status(ui);
                     let reserve = icons::BUTTON_WIDTH + ui.spacing().item_spacing.x;
                     let (mut focus, mut commands) = if let Some(host) = host {
                         self.toolbar_groups_at(
@@ -2305,10 +2308,7 @@ impl Editor {
                             (reserve, 1),
                         )
                     } else {
-                        (
-                            ToolbarFocus::new(ui, ui.scope_id().with("bottom-options"), 1),
-                            Vec::new(),
-                        )
+                        self.workspace_widgets_without_host(ui, reserve)
                     };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let options = icons::button_with_sense(
@@ -2326,14 +2326,6 @@ impl Editor {
                             Some(220.0),
                             |ui| {
                                 self.toolbar_options_for(ui, false, Edge::Bottom);
-                                ui.separator();
-                                ui.checkbox(&mut self.bars.zoom, t("zoom-controls"));
-                                ui.checkbox(
-                                    &mut self.bars.graph_state,
-                                    t("toolbar-unsaved-indicator"),
-                                );
-                                ui.checkbox(&mut self.bars.cpu, t("status-cpu"));
-                                ui.checkbox(&mut self.bars.network, t("status-network"));
                             },
                         );
                         commands.push(options);
@@ -2352,133 +2344,6 @@ impl Editor {
             self.renaming_node = None;
         }
         self.panels.properties = !self.panels.properties;
-    }
-
-    fn workspace_status(&mut self, ui: &mut egui::Ui) {
-        if self.bars.zoom && self.document.is_some() {
-            let zoom_control = ui
-                .menu_button(format!("{:.0}%", self.canvas.zoom() * 100.0), |ui| {
-                    let label = ui.label(t("canvas-zoom"));
-                    let mut zoom = self.canvas.zoom();
-                    let start = *canvas::ZOOM_RANGE.start();
-                    let end = *canvas::ZOOM_RANGE.end();
-                    let guides = [
-                        orange_ui_controls::SliderGuide {
-                            fraction: ((0.50 - f64::from(start))
-                                / (f64::from(end) - f64::from(start)))
-                                as f32,
-                            label: "50%",
-                        },
-                        orange_ui_controls::SliderGuide {
-                            fraction: ((0.75 - f64::from(start))
-                                / (f64::from(end) - f64::from(start)))
-                                as f32,
-                            label: "75%",
-                        },
-                        orange_ui_controls::SliderGuide {
-                            fraction: ((1.00 - f64::from(start))
-                                / (f64::from(end) - f64::from(start)))
-                                as f32,
-                            label: "100%",
-                        },
-                        orange_ui_controls::SliderGuide {
-                            fraction: ((1.25 - f64::from(start))
-                                / (f64::from(end) - f64::from(start)))
-                                as f32,
-                            label: "125%",
-                        },
-                        orange_ui_controls::SliderGuide {
-                            fraction: ((1.50 - f64::from(start))
-                                / (f64::from(end) - f64::from(start)))
-                                as f32,
-                            label: "150%",
-                        },
-                        orange_ui_controls::SliderGuide {
-                            fraction: ((1.75 - f64::from(start))
-                                / (f64::from(end) - f64::from(start)))
-                                as f32,
-                            label: "175%",
-                        },
-                    ];
-                    if orange_ui_controls::guided_slider(
-                        ui,
-                        Surface::Dialog,
-                        &mut zoom,
-                        canvas::ZOOM_RANGE,
-                        orange_ui_controls::SliderBehavior::Free,
-                        orange_ui_controls::SliderMarks::NotchesAndValues,
-                        &guides,
-                    )
-                    .labelled_by(label.id)
-                    .changed()
-                    {
-                        self.canvas.zoom_around_center(zoom);
-                    }
-                    ui.add_space(6.0);
-                    if orange_ui_controls::button(
-                        ui,
-                        orange_ui_controls::Surface::Panel,
-                        orange_ui_controls::Action::Secondary,
-                        true,
-                        egui::Button::new(t("fit-to-view")),
-                    )
-                    .clicked()
-                    {
-                        self.canvas.fit();
-                        ui.close();
-                    }
-                    if orange_ui_controls::button(
-                        ui,
-                        orange_ui_controls::Surface::Panel,
-                        orange_ui_controls::Action::Secondary,
-                        true,
-                        egui::Button::new(t("actual-size")),
-                    )
-                    .clicked()
-                    {
-                        self.canvas.reset_zoom();
-                        ui.close();
-                    }
-                })
-                .response
-                .on_hover_text(t("zoom-controls"));
-            if zoom_control.hovered() {
-                let delta = ui.input_mut(|input| {
-                    let delta = input.smooth_scroll_delta.y;
-                    input.smooth_scroll_delta.y = 0.0;
-                    delta
-                });
-                if delta != 0.0 {
-                    self.canvas
-                        .zoom_around_center(self.canvas.zoom() * (delta * 0.002).exp());
-                }
-            }
-        }
-        if self.bars.graph_state && self.is_unsaved() {
-            ui.horizontal(|ui| {
-                let accent = ui.visuals().warn_fg_color;
-                ui.label(icons::text(icons::SAVE).color(accent));
-                ui.colored_label(accent, t("unsaved"));
-            });
-        }
-        if self.bars.cpu
-            && let Some(percent) = self.system_status.cpu_percent
-        {
-            ui.label(tf(
-                "status-cpu-reading",
-                &[("percent", format!("{percent:.0}").into())],
-            ))
-            .on_hover_text(t("status-cpu"));
-        }
-        if self.bars.network
-            && let Some([rx, tx]) = self.system_status.network_kib_per_second
-        {
-            ui.label(tf(
-                "status-network-reading",
-                &[("rx", rx.to_string().into()), ("tx", tx.to_string().into())],
-            ))
-            .on_hover_text(t("status-network"));
-        }
     }
 
     /// Draws the Inspector in the supplied container.
@@ -2926,21 +2791,36 @@ impl Editor {
             .map_or(&[][..], |(_, entries)| entries.as_slice());
         let stored_text =
             |node, port: &str| properties::stored_input_text(host, &document.draft, node, port);
-        let comments: Vec<_> = document.draft.comments().collect();
+        self.canvas.sync_comments(&document.draft);
         let comment_focus = std::mem::take(&mut self.comment_focus);
-        let done = self.canvas.show_with_path_controls(
-            ui,
-            &document.graph,
-            triggers,
-            self.file_dialogs,
-            Some(&stored_text),
-            CanvasCommentState {
-                items: &comments,
-                editing: self.comment_edit.as_mut(),
-                focus: comment_focus,
-                recent_colors: &self.recent_comment_colors,
-            },
+        let backdrop = ui.max_rect().intersect(ui.clip_rect());
+        ui.painter()
+            .rect_filled(backdrop, 0.0, ui.visuals().panel_fill);
+        let island_rect = canvas_island_bounds(backdrop);
+        let mut island_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(island_rect)
+                .layout(*ui.layout()),
         );
+        island_ui.set_clip_rect(ui.clip_rect().intersect(island_rect));
+        let tokens = orange_ui_controls::UiTokens::resolve(ui.ctx());
+        let done = orange_ui_controls::layout::island(tokens, self.corners.docks)
+            .show(&mut island_ui, |ui| {
+                self.canvas.show_with_path_controls(
+                    ui,
+                    &document.graph,
+                    triggers,
+                    self.file_dialogs,
+                    Some(&stored_text),
+                    CanvasCommentState {
+                        editing: self.comment_edit.as_mut(),
+                        focus: comment_focus,
+                        recent_colors: &self.recent_comment_colors,
+                    },
+                )
+            })
+            .inner;
+        ui.advance_cursor_after_rect(backdrop);
         if let Some(target) = self.canvas.pending_inbound_givers() {
             let matches = host.output_givers(&document.draft, &document.graph, target);
             self.canvas.set_inbound_givers(matches);
@@ -3140,6 +3020,15 @@ impl Editor {
     }
 }
 
+fn canvas_island_bounds(bounds: egui::Rect) -> egui::Rect {
+    let inset = f32::from(orange_ui_controls::docking::PANEL_CONTENT_VERTICAL_INSET)
+        .min(bounds.height().max(0.0) * 0.5);
+    egui::Rect::from_min_max(
+        bounds.min + egui::vec2(0.0, inset),
+        bounds.max - egui::vec2(0.0, inset),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3162,6 +3051,16 @@ mod tests {
     use orange_host::HostOptions;
     use serde_json::json;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn canvas_island_uses_the_side_panel_vertical_inset() {
+        let bounds = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(300.0, 400.0));
+
+        assert_eq!(
+            canvas_island_bounds(bounds),
+            egui::Rect::from_min_max(egui::pos2(10.0, 24.0), egui::pos2(300.0, 396.0))
+        );
+    }
 
     fn id(n: u32) -> String {
         format!("10000000-0000-4000-8000-{n:012x}")

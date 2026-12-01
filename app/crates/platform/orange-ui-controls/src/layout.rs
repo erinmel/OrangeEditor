@@ -442,7 +442,13 @@ impl ToolbarSetting<'_> {
                 let grip = crate::navigation::drag_grip(ui, self.grip.0, self.grip.1);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-                paint(ui, rect, ui.visuals().selection.stroke.color);
+                let theme = crate::UiTokens::resolve(ui.ctx()).theme;
+                let ink = crate::theme::ensure_contrast(
+                    theme.text,
+                    ui.visuals().panel_fill,
+                    crate::theme::UI_CONTRAST,
+                );
+                paint(ui, rect, ink);
                 let label = ui.add(
                     egui::Label::new(egui::RichText::new(self.title).size(14.0))
                         .sense(egui::Sense::click())
