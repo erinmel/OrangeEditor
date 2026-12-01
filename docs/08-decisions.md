@@ -38,9 +38,9 @@ Status key: **Selected** is the planning default; **Conditional** must pass a na
 
 Evidence: project requirements and the headless probe P-05 ([10](10-development.md)); this is an architectural inference, not a benchmark conclusion. **Falsification:** the WU-00 reference interpreter and the WU-04 executor agree on the G-suite and on compiled pure/effect/async fixtures; P-03/05 completes network/timer work while the UI is paused and the core build has no UI or engine dependency. Failure of these invariants requires redesign, not another frame-loop workaround. Owner runtime lead; G2.
 
-## ADR-02 — Editor UI on egui; no Bevy
+## ADR-02 — Domain-neutral editor UI on egui; no engine dependency in the foundation
 
-**Selected by the user, 2026-10-21; Conditional** until the probe below passes. Replaces the earlier Bevy 0.20 native UI/Feathers direction. The editor UI is a Rust library on **egui**, separate from the core (ADR-01, ADR-21). The reference desktop app hosts it through `eframe`. The UI crate depends on `egui` only, not on `eframe`, so a downstream product can host the same editor inside its own window or engine (`egui-wgpu`/`egui-winit` or another egui integration). **Bevy is dropped from the project** (user decision, 2026-10-21): no Bevy application, UI or adapter. A downstream product built on an engine embeds the core and the egui UI on its own side.
+**Selected by the user, 2026-10-21; Conditional** until the probe below passes. Replaces the earlier Bevy 0.20 native UI/Feathers direction. The editor UI is a Rust library on **egui**, separate from the core (ADR-01, ADR-21). The reference desktop app hosts it through `eframe`. The UI crate depends on `egui` only, not on `eframe`, so a downstream product can host the same editor inside its own window or engine (`egui-wgpu`/`egui-winit` or another egui integration). **Bevy is not a dependency of OrangeEditor itself** (user decision, 2026-10-21): the foundation provides no Bevy application, UI or adapter. This is a domain and dependency boundary, not a restriction on downstream products. A downstream product may embed the core and egui UI in Bevy, another game engine, or another host and may build game-engine functionality around them.
 
 Why egui:
 

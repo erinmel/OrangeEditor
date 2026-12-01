@@ -7,6 +7,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+video-smoke = []
+
 # Media Foundation on Windows: device enumeration, capture and decoding ship with the
 # system, so neither a camera library nor FFmpeg is needed.
 [target.'cfg(windows)'.dependencies]

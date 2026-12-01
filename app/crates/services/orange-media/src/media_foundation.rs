@@ -840,7 +840,7 @@ fn camera_mode_ranking_prefers_motion_and_then_hd_detail() {
 }
 
 #[test]
-#[ignore = "requires an ORANGE_VIDEO_SMOKE_FILE 1920×1080 H.264 file at 30 fps"]
+#[cfg(all(windows, feature = "video-smoke"))]
 fn native_video_preview_keeps_resolution_and_frame_time_when_seeking() {
     let path = std::env::var_os("ORANGE_VIDEO_SMOKE_FILE").expect("smoke-test video file");
     let (send, wake) = mpsc::channel();
