@@ -13,80 +13,50 @@ use serde_json::json;
 
 use crate::{BindingError, CatalogError, KernelError, MathPackage};
 
-/// Float-only pure operations. Every input has type `$T`; `result` is `$T`, or
-/// `core/bool@1` for the comparison and classification predicates.
-///
-/// Operations whose names L02a already gives `T: int` integer contracts use a
-/// `float-` prefix: their NaN, signed-zero and domain rules differ, so they are
-/// separate definitions rather than a silent widening of the integer contracts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FloatOperation {
-    SquareRoot,
-    Exponential,
-    NaturalLog,
-    Log2,
-    Log10,
-    Power,
-    MapRange,
-    Floor,
-    Ceiling,
-    Truncate,
-    RoundTiesEven,
-    Negate,
-    Absolute,
-    Minimum,
-    Maximum,
-    Clamp,
-    Remainder,
-    Sine,
-    Cosine,
-    Tangent,
-    Arcsine,
-    Arccosine,
-    Arctangent,
-    Arctangent2,
-    Equal,
-    NotEqual,
-    TotalOrderLess,
-    IsNan,
-    IsFinite,
-    IsInfinite,
+operation_catalog! {
+    /// Float-only pure operations. Every input has type `$T`; `result` is `$T`, or
+    /// `core/bool@1` for the comparison and classification predicates.
+    ///
+    /// Operations whose names L02a already gives `T: int` integer contracts use a
+    /// `float-` prefix: their NaN, signed-zero and domain rules differ, so they are
+    /// separate definitions rather than a silent widening of the integer contracts.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum FloatOperation {
+        SquareRoot => "org.orange.math/square-root",
+        Exponential => "org.orange.math/exponential",
+        NaturalLog => "org.orange.math/natural-log",
+        Log2 => "org.orange.math/log2",
+        Log10 => "org.orange.math/log10",
+        Power => "org.orange.math/power",
+        MapRange => "org.orange.math/map-range",
+        Floor => "org.orange.math/floor",
+        Ceiling => "org.orange.math/ceiling",
+        Truncate => "org.orange.math/truncate",
+        RoundTiesEven => "org.orange.math/round-ties-even",
+        // One definition for every number kind; see [`Self::shared`].
+        Negate => "org.orange.math/negate",
+        Absolute => "org.orange.math/absolute",
+        Minimum => "org.orange.math/minimum",
+        Maximum => "org.orange.math/maximum",
+        Clamp => "org.orange.math/clamp",
+        Remainder => "org.orange.math/float-remainder",
+        Sine => "org.orange.math/sine",
+        Cosine => "org.orange.math/cosine",
+        Tangent => "org.orange.math/tangent",
+        Arcsine => "org.orange.math/arcsine",
+        Arccosine => "org.orange.math/arccosine",
+        Arctangent => "org.orange.math/arctangent",
+        Arctangent2 => "org.orange.math/arctangent2",
+        Equal => "org.orange.math/float-equal",
+        NotEqual => "org.orange.math/float-not-equal",
+        TotalOrderLess => "org.orange.math/total-order-less",
+        IsNan => "org.orange.math/is-nan",
+        IsFinite => "org.orange.math/is-finite",
+        IsInfinite => "org.orange.math/is-infinite",
+    }
 }
 
 impl FloatOperation {
-    pub const ALL: [Self; 30] = [
-        Self::SquareRoot,
-        Self::Exponential,
-        Self::NaturalLog,
-        Self::Log2,
-        Self::Log10,
-        Self::Power,
-        Self::MapRange,
-        Self::Floor,
-        Self::Ceiling,
-        Self::Truncate,
-        Self::RoundTiesEven,
-        Self::Negate,
-        Self::Absolute,
-        Self::Minimum,
-        Self::Maximum,
-        Self::Clamp,
-        Self::Remainder,
-        Self::Sine,
-        Self::Cosine,
-        Self::Tangent,
-        Self::Arcsine,
-        Self::Arccosine,
-        Self::Arctangent,
-        Self::Arctangent2,
-        Self::Equal,
-        Self::NotEqual,
-        Self::TotalOrderLess,
-        Self::IsNan,
-        Self::IsFinite,
-        Self::IsInfinite,
-    ];
-
     /// Whether this operation's definition also serves whole numbers (one Negate,
     /// Absolute, Minimum, Maximum and Clamp for every number kind).
     pub const fn shared(self) -> bool {
@@ -94,46 +64,6 @@ impl FloatOperation {
             self,
             Self::Negate | Self::Absolute | Self::Minimum | Self::Maximum | Self::Clamp
         )
-    }
-
-    pub const fn definition_id(self) -> &'static str {
-        match self {
-            Self::SquareRoot => "org.orange.math/square-root",
-            Self::Exponential => "org.orange.math/exponential",
-            Self::NaturalLog => "org.orange.math/natural-log",
-            Self::Log2 => "org.orange.math/log2",
-            Self::Log10 => "org.orange.math/log10",
-            Self::Power => "org.orange.math/power",
-            Self::MapRange => "org.orange.math/map-range",
-            Self::Floor => "org.orange.math/floor",
-            Self::Ceiling => "org.orange.math/ceiling",
-            Self::Truncate => "org.orange.math/truncate",
-            Self::RoundTiesEven => "org.orange.math/round-ties-even",
-            // One definition for every number kind; see [`Self::shared`].
-            Self::Negate => "org.orange.math/negate",
-            Self::Absolute => "org.orange.math/absolute",
-            Self::Minimum => "org.orange.math/minimum",
-            Self::Maximum => "org.orange.math/maximum",
-            Self::Clamp => "org.orange.math/clamp",
-            Self::Remainder => "org.orange.math/float-remainder",
-            Self::Sine => "org.orange.math/sine",
-            Self::Cosine => "org.orange.math/cosine",
-            Self::Tangent => "org.orange.math/tangent",
-            Self::Arcsine => "org.orange.math/arcsine",
-            Self::Arccosine => "org.orange.math/arccosine",
-            Self::Arctangent => "org.orange.math/arctangent",
-            Self::Arctangent2 => "org.orange.math/arctangent2",
-            Self::Equal => "org.orange.math/float-equal",
-            Self::NotEqual => "org.orange.math/float-not-equal",
-            Self::TotalOrderLess => "org.orange.math/total-order-less",
-            Self::IsNan => "org.orange.math/is-nan",
-            Self::IsFinite => "org.orange.math/is-finite",
-            Self::IsInfinite => "org.orange.math/is-infinite",
-        }
-    }
-
-    pub fn from_definition_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.definition_id() == id)
     }
 
     /// Strict executable input order; every input has type `$T`.

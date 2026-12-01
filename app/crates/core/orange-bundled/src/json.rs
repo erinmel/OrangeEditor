@@ -13,104 +13,42 @@ use serde_json::json;
 
 use crate::{BindingError, CatalogError, KernelError, MathPackage};
 
-/// Pure JSON operations with separate representations for null and missing values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JsonOperation {
-    Parse,
-    Kind,
-    IsNull,
-    Get,
-    GetPath,
-    At,
-    Length,
-    AsBool,
-    AsString,
-    AsI64,
-    AsU64,
-    AsF64,
-    BuildObject,
-    BuildArray,
-    SetField,
-    RemoveField,
-    FromBool,
-    FromString,
-    FromI64,
-    FromU64,
-    FromF64,
-    Null,
-    ReadText,
-    ReadInt,
-    ReadNumber,
-    ReadBool,
+operation_catalog! {
+    /// Pure JSON operations with separate representations for null and missing values.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum JsonOperation {
+        Parse => "org.orange.json/parse",
+        Kind => "org.orange.json/kind",
+        IsNull => "org.orange.json/is-null",
+        Get => "org.orange.json/get",
+        GetPath => "org.orange.json/get-path",
+        At => "org.orange.json/at",
+        Length => "org.orange.json/length",
+        AsBool => "org.orange.json/as-bool",
+        AsString => "org.orange.json/as-string",
+        AsI64 => "org.orange.json/as-i64",
+        AsU64 => "org.orange.json/as-u64",
+        AsF64 => "org.orange.json/as-f64",
+        BuildObject => "org.orange.json/build-object",
+        BuildArray => "org.orange.json/build-array",
+        SetField => "org.orange.json/set-field",
+        RemoveField => "org.orange.json/remove-field",
+        FromBool => "org.orange.json/from-bool",
+        FromString => "org.orange.json/from-string",
+        FromI64 => "org.orange.json/from-i64",
+        FromU64 => "org.orange.json/from-u64",
+        FromF64 => "org.orange.json/from-f64",
+        Null => "org.orange.json/null",
+        ReadText => "org.orange.json/read-text",
+        ReadInt => "org.orange.json/read-int",
+        ReadNumber => "org.orange.json/read-number",
+        ReadBool => "org.orange.json/read-bool",
+    }
 }
 
 const JSON: &str = "core/json@1";
 
 impl JsonOperation {
-    pub const ALL: [Self; 26] = [
-        Self::Parse,
-        Self::Kind,
-        Self::IsNull,
-        Self::Get,
-        Self::GetPath,
-        Self::At,
-        Self::Length,
-        Self::AsBool,
-        Self::AsString,
-        Self::AsI64,
-        Self::AsU64,
-        Self::AsF64,
-        Self::BuildObject,
-        Self::BuildArray,
-        Self::SetField,
-        Self::RemoveField,
-        Self::FromBool,
-        Self::FromString,
-        Self::FromI64,
-        Self::FromU64,
-        Self::FromF64,
-        Self::Null,
-        Self::ReadText,
-        Self::ReadInt,
-        Self::ReadNumber,
-        Self::ReadBool,
-    ];
-
-    pub const fn definition_id(self) -> &'static str {
-        match self {
-            Self::Parse => "org.orange.json/parse",
-            Self::Kind => "org.orange.json/kind",
-            Self::IsNull => "org.orange.json/is-null",
-            Self::Get => "org.orange.json/get",
-            Self::GetPath => "org.orange.json/get-path",
-            Self::At => "org.orange.json/at",
-            Self::Length => "org.orange.json/length",
-            Self::AsBool => "org.orange.json/as-bool",
-            Self::AsString => "org.orange.json/as-string",
-            Self::AsI64 => "org.orange.json/as-i64",
-            Self::AsU64 => "org.orange.json/as-u64",
-            Self::AsF64 => "org.orange.json/as-f64",
-            Self::BuildObject => "org.orange.json/build-object",
-            Self::BuildArray => "org.orange.json/build-array",
-            Self::SetField => "org.orange.json/set-field",
-            Self::RemoveField => "org.orange.json/remove-field",
-            Self::FromBool => "org.orange.json/from-bool",
-            Self::FromString => "org.orange.json/from-string",
-            Self::FromI64 => "org.orange.json/from-i64",
-            Self::FromU64 => "org.orange.json/from-u64",
-            Self::FromF64 => "org.orange.json/from-f64",
-            Self::Null => "org.orange.json/null",
-            Self::ReadText => "org.orange.json/read-text",
-            Self::ReadInt => "org.orange.json/read-int",
-            Self::ReadNumber => "org.orange.json/read-number",
-            Self::ReadBool => "org.orange.json/read-bool",
-        }
-    }
-
-    pub fn from_definition_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.definition_id() == id)
-    }
-
     pub const fn inputs(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Parse => &[("text", "core/string@1")],
