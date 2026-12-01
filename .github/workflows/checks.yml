@@ -89,9 +89,12 @@ jobs:
         name: Select explicit native architecture coverage
         env:
           EXTENDED: ${{ github.event_name == 'schedule' || inputs.extended == true }}
+          # Pull requests test three hosts; pushes, the schedule, release validation and
+          # extended manual runs add both ARM64 hosts (tools/ci-platforms.mjs).
+          ALL_HOSTS: ${{ github.event_name != 'pull_request' || inputs.extended == true }}
         shell: bash
         run: |
-          matrix=$(node tools/ci-platforms.mjs)
+          matrix=$(EXTENDED="$ALL_HOSTS" node tools/ci-platforms.mjs)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "extended=$EXTENDED" >> "$GITHUB_OUTPUT"
       - name: Core crates stay free of UI and engine frameworks
@@ -175,6 +178,7 @@ jobs:
       # Weekly/extended runs search four times deeper; PRs keep proptest's default 256.
       # Suites that pin their own case count are unchanged.
       PROPTEST_CASES: ${{ needs.policy.outputs.extended == 'true' && '1024' || '256' }}
+      NEXTEST_VERSION: 0.9.152
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,29 +203,54 @@ jobs:
           key: native-${{ matrix.os }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Run workspace tests, including doctests
+      # nextest runs every test binary in parallel and stops a hung test by name
+      # (.config/nextest.toml) instead of letting it use up the job's time.
+      - name: Restore pinned cargo-nextest installation
+        id: nextest_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-nextest*
+          key: cargo-nextest-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ env.NEXTEST_VERSION }}
+      - name: Install pinned cargo-nextest on cache miss
+        if: steps.nextest_cache.outputs.cache-hit != 'true'
         shell: bash
-        run: cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/test.log"
+        run: cargo install --locked cargo-nextest --version "$NEXTEST_VERSION"
+      - name: Check the pinned cargo-nextest version
+        shell: bash
+        run: cargo nextest --version | grep -F "cargo-nextest $NEXTEST_VERSION"
+      - name: Run workspace tests
+        shell: bash
+        run: cargo nextest run --workspace --locked --profile ci 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # nextest does not run doctests.
+      - name: Run doctests
+        shell: bash
+        run: cargo test --workspace --doc --locked 2>&1 | tee "$RUNNER_TEMP/doctest.log"
+      - name: Refuse ignored tests
+        shell: bash
+        run: |
+          ignored=$(cargo nextest list --workspace --locked --run-ignored only --message-format oneline --color never)
+          if [[ -n "$ignored" ]]; then
+            printf '%s\n' "$ignored"
+            echo "::error::Workspace tests include ignored tests."
+            exit 1
+          fi
+          if grep -Eq '^test result: .*; [1-9][0-9]* ignored;' "$RUNNER_TEMP/doctest.log"; then
+            echo "::error::Doctests reported ignored tests."
+            exit 1
+          fi
       - name: Summarize test results
         if: ${{ !cancelled() }}
         shell: bash
         env:
           OS: ${{ matrix.label }}
         run: |
-          grep -E '^test result:' "$RUNNER_TEMP/test.log" | awk -v os="$OS" '
-            { passed += $4; failed += $6; ignored += $8 }
-            END { printf "| %s | %d | %d | %d |\n", os, passed, failed, ignored }' > "$RUNNER_TEMP/row.md" || true
+          plain() { sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null || true; }
+          summary=$(plain "$RUNNER_TEMP/test.log" | grep -E '^ *Summary \[' | tail -n 1 | sed 's/^ *//')
           {
             echo "### Debug workspace tests on $OS"
-            echo "| OS | Passed | Failed | Ignored |"
-            echo "|---|---|---|---|"
-            cat "$RUNNER_TEMP/row.md"
-            grep -E '^test .* FAILED$' "$RUNNER_TEMP/test.log" | sed 's/^/- /' || true
+            echo "${summary:-No nextest summary; see the test step log.}"
+            plain "$RUNNER_TEMP/test.log" | grep -E '^ *(FAIL|TIMEOUT|SIGSEGV|SIGABRT|ABORT|LEAK-FAIL) ' | sed 's/^ */- /' | sort -u || true
           } >> "$GITHUB_STEP_SUMMARY"
-          if grep -Eq '^test result: .*; [1-9][0-9]* ignored;' "$RUNNER_TEMP/test.log"; then
-            echo "::error::Workspace tests reported ignored tests."
-            exit 1
-          fi
 
   optimized:
     name: 2 · behavior / release + examples
