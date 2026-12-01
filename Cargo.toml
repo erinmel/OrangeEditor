@@ -100,11 +100,19 @@ all = { level = "warn", priority = -1 }
 # Line numbers for backtraces and profiles, without full debug info: with it, each test
 # binary and its .pdb took hundreds of megabytes and a build folder grew past 100 GB.
 debug = "line-tables-only"
-opt-level = 1
 
 [profile.dev.package."*"]
-opt-level = 3
 debug = false
+
+# Optimised local runs of the editor (`cargo run --profile dev-fast`), e.g. for media
+# preview. Kept out of `dev`: optimising every dependency there made each CI test build
+# recompile ~480 crates at full optimisation (12 min on Linux, over 26 min on Windows).
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 1
+
+[profile.dev-fast.package."*"]
+opt-level = 3
 
 [profile.release]
 # Optimise across crate boundaries. Unwinding stays: the runtime catches a node's panic
