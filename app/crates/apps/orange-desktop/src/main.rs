@@ -846,7 +846,9 @@ mod tests {
             }
             assert!(
                 missing.is_empty(),
-                "{locale} missing node labels: {missing:?}"
+                "{locale} missing node labels: {missing:?}. Add a `name-<id with /, . and _ \
+                 as ->` message to the package's locales/{locale}/*.ftl (bundled nodes: \
+                 app/crates/platform/orange-host/locales/{locale}/nodes.ftl)"
             );
         }
     }
