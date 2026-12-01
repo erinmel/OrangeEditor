@@ -1811,6 +1811,11 @@ impl Editor {
                 }
             }
         });
+        orange_ui_controls::settings::switch_row(
+            ui,
+            &mut self.canvas.zoomed_out_summaries,
+            t("zoomed-out-summaries"),
+        );
         ui.separator();
         let tokens = orange_ui_controls::UiTokens::for_surface(ui, Surface::Dialog);
         let fit_key = self.canvas.keys.label("fit");

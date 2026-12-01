@@ -404,7 +404,8 @@ impl crate::Editor {
               "high_contrast": self.high_contrast,
               "node_search_previews":self.node_search_previews,
               "recent_comment_colors":self.recent_comment_colors,
-              "wireless_opacity":self.canvas.wireless_opacity})
+              "wireless_opacity":self.canvas.wireless_opacity,
+              "zoomed_out_summaries":self.canvas.zoomed_out_summaries})
     }
     /// Restores supported preferences while preserving defaults for absent settings.
     pub fn restore_preferences(&mut self, value: &serde_json::Value) {
@@ -461,6 +462,7 @@ impl crate::Editor {
             branch_background: value["tree"]["background"].as_bool().unwrap_or(false),
         };
         self.node_search_previews = value["node_search_previews"].as_bool().unwrap_or(false);
+        self.canvas.zoomed_out_summaries = value["zoomed_out_summaries"].as_bool().unwrap_or(true);
         self.recent_comment_colors.clear();
         if let Some(colors) = value["recent_comment_colors"].as_array() {
             for color in colors.iter().filter_map(serde_json::Value::as_str) {

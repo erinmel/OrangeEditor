@@ -522,6 +522,9 @@ pub struct Canvas {
     follow: Option<NodeId>,
     /// Wireless Link Opacity, 0–100 %: how visible links are at rest (0 hides them).
     pub wireless_opacity: u8,
+    /// Zoomed far out, cards show a summary of their node in type big enough to read
+    /// (22 §2, Overview). Off, they keep their usual drawing, too small to read.
+    pub zoomed_out_summaries: bool,
     /// The wireless link (sender, receiver) the pointer rests on and since when, to reveal
     /// all after a second on that same link.
     wireless_rest: Option<((NodeId, NodeId), f64)>,
@@ -603,6 +606,7 @@ impl Default for Canvas {
             selected_comment: None,
             follow: None,
             wireless_opacity: DEFAULT_WIRELESS_OPACITY,
+            zoomed_out_summaries: true,
             wireless_rest: None,
             renaming: None,
             waypoints: HashMap::new(),
@@ -1403,7 +1407,7 @@ impl Canvas {
     }
 
     fn card<'a>(&self, node: &'a NodeView) -> card::Card<'a> {
-        self.card_at(node, self.zoom < OVERVIEW_ZOOM)
+        self.card_at(node, self.zoomed_out_summaries && self.zoom < OVERVIEW_ZOOM)
     }
 
     /// A node's card, in its overview form when `overview`.
@@ -4005,7 +4009,7 @@ fn overview_fonts(zoom: f32) -> (FontId, FontId) {
 /// body, carrying the name itself (`true`).
 fn overview_title_and_fire(rect: Rect, zoom: f32) -> (f32, Rect, bool) {
     let (title, _) = overview_fonts(zoom);
-    let pad = (CARD_PADDING * zoom).max(3.0);
+    let pad = overview_pad(zoom);
     let top = rect.top() + card::OVERVIEW_STRIPE * zoom;
     let title_bottom = top + title.size * 1.5;
     let room = rect.bottom() - title_bottom - pad;
@@ -4042,113 +4046,155 @@ fn draw_overview_summary(
         return;
     }
     let (title_font, fact_font) = overview_fonts(zoom);
-    let pad = (CARD_PADDING * zoom).max(3.0);
+    let pad = overview_pad(zoom);
+    let left = rect.left() + pad;
     let width = (rect.width() - 2.0 * pad).max(0.0);
     let top = rect.top() + card::OVERVIEW_STRIPE * zoom;
-    let line = fact_font.size * 1.35;
+    let line = fact_font.size * 1.5;
     // The name, led by the node family's icon.
     let icon = title_font.size;
+    let title_y = top + (title_bottom - top) / 2.0;
     crate::icons::paint_centered(
         painter,
-        Pos2::new(rect.left() + pad + icon / 2.0, top + title_font.size * 0.75),
+        Pos2::new(left + icon / 2.0, title_y),
         family_icon(node),
         icon,
         family_color(&node.definition),
     );
+    let gap = icon * 0.4;
     let (shown, _) = elide(
         painter,
         text.name,
         &title_font,
-        (width - icon * 1.3).max(0.0),
+        (width - icon - gap).max(0.0),
     );
     let _ = painter.text(
-        Pos2::new(rect.left() + pad + icon * 1.3, top + title_font.size * 0.75),
+        Pos2::new(left + icon + gap, title_y),
         Align2::LEFT_CENTER,
         shown,
         title_font.clone(),
         colors.text,
     );
-    let mut y = if trigger {
-        fire.bottom() + line * 0.25
-    } else {
-        title_bottom
-    };
-    // The wires take the last line when there is room for anything below the name.
+    let mut y = if trigger { fire.bottom() } else { title_bottom };
+    // A hairline under the name, when there is anything to put under it.
     let bottom = rect.bottom() - pad;
+    if bottom - y >= line {
+        painter.hline(
+            left..=rect.right() - pad,
+            y + line * 0.15,
+            Stroke::new(1.0, mix(colors.card, colors.weak, 0.35)),
+        );
+        y += line * 0.3;
+    }
+    // The wires take the last line when there is room for anything below the name.
     let wires_line = (bottom - y >= line).then_some(bottom - line);
     let facts_bottom = wires_line.unwrap_or(bottom);
-    let mut facts: Vec<(String, String, bool)> = Vec::new();
-    if let Some(formula) = text.formula {
-        facts.push((String::new(), formula.to_owned(), false));
-    }
-    for row in &layout.rows {
-        let Some(card::Left::Field { editor, .. }) = row.left else {
-            continue;
-        };
-        match editor {
-            card::FieldOf::AddPort(_)
-            | card::FieldOf::AddSignalReceiver
-            | card::FieldOf::MapPairs => {}
-            card::FieldOf::Connection => facts.push((
-                t("connection").to_owned(),
-                text.connection.unwrap_or(t("choose-connection")).to_owned(),
-                text.connection.is_none(),
-            )),
-            _ => {
-                let (value, default) = fields::shown(node, editor);
-                facts.push((fields::name(node, editor, text.connection), value, default));
-            }
-        }
-    }
-    if facts.is_empty() {
-        facts.push((String::new(), text.kind.to_owned(), true));
-    }
+    let rows = ((facts_bottom - y) / line).floor().max(0.0) as usize;
+    let facts = overview_facts(node, layout, &text, rows);
+    // Names in one column, values in the next, both cut short to their column.
+    let names = facts
+        .iter()
+        .map(|(name, _, _)| {
+            painter
+                .layout_no_wrap(name.clone(), fact_font.clone(), colors.weak)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+    let column = if names > 0.0 {
+        names.min(width * 0.55) + fact_font.size * 0.6
+    } else {
+        0.0
+    };
     for (name, value, default) in facts {
-        if y + line > facts_bottom + 0.5 {
-            break;
-        }
-        let mut job = egui::text::LayoutJob::default();
-        job.wrap.max_width = width;
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        job.wrap.overflow_character = Some('…');
+        let middle = y + line / 2.0;
         if !name.is_empty() {
-            job.append(
-                &name,
-                0.0,
-                egui::TextFormat::simple(fact_font.clone(), colors.weak),
+            let (shown, _) = elide(painter, &name, &fact_font, column - fact_font.size * 0.6);
+            let _ = painter.text(
+                Pos2::new(left, middle),
+                Align2::LEFT_CENTER,
+                shown,
+                fact_font.clone(),
+                colors.weak,
             );
         }
-        job.append(
-            &value,
-            if name.is_empty() {
-                0.0
-            } else {
-                fact_font.size * 0.5
-            },
-            egui::TextFormat::simple(
-                fact_font.clone(),
-                if default { colors.weak } else { colors.text },
-            ),
-        );
-        let galley = painter.layout_job(job);
-        painter.galley(
-            Pos2::new(rect.left() + pad, y + (line - galley.size().y) / 2.0),
-            galley,
-            colors.text,
+        let at = if name.is_empty() { left } else { left + column };
+        let (shown, _) = elide(painter, &value, &fact_font, (left + width - at).max(0.0));
+        let _ = painter.text(
+            Pos2::new(at, middle),
+            Align2::LEFT_CENTER,
+            shown,
+            fact_font.clone(),
+            if default { colors.weak } else { colors.text },
         );
         y += line;
     }
     if let Some(at) = wires_line {
         let (shown, _) = elide(painter, text.wires, &fact_font, width);
         let _ = painter.text(
-            Pos2::new(rect.left() + pad, at + line / 2.0),
+            Pos2::new(left, at + line / 2.0),
             Align2::LEFT_CENTER,
             shown,
             fact_font,
             colors.weak,
         );
     }
+}
+
+/// An overview card's inset from its edges: clear of the port dots on either side.
+fn overview_pad(zoom: f32) -> f32 {
+    (CARD_PADDING * zoom).max(6.0)
+}
+
+/// The lines an overview card has room for, most useful first: what a variable write
+/// does, then the values someone set, then defaults that say something. Hints, blank
+/// values and empty collections are left out, and so are a field's own placeholders.
+fn overview_facts(
+    node: &NodeView,
+    layout: &card::Card<'_>,
+    text: &OverviewText<'_>,
+    room: usize,
+) -> Vec<(String, String, bool)> {
+    let blank = |value: &str| matches!(value.trim(), "" | "-" | "—" | "{}" | "[]" | "\"\"");
+    let mut set = Vec::new();
+    let mut defaults = Vec::new();
+    if let Some(formula) = text.formula {
+        set.push((String::new(), formula.to_owned(), false));
+    }
+    for row in &layout.rows {
+        let Some(card::Left::Field { editor, .. }) = row.left else {
+            continue;
+        };
+        let fact = match editor {
+            card::FieldOf::AddPort(_)
+            | card::FieldOf::AddSignalReceiver
+            | card::FieldOf::MapPairs => continue,
+            card::FieldOf::Connection => match text.connection {
+                Some(connection) => (t("connection").to_owned(), connection.to_owned(), false),
+                None => continue,
+            },
+            // An empty text area shows its hint, which says nothing about the node.
+            card::FieldOf::TextArea(port, ..) if port.value.is_none() => continue,
+            _ => {
+                let (value, default) = fields::shown(node, editor);
+                (fields::name(node, editor, text.connection), value, default)
+            }
+        };
+        if blank(&fact.1) {
+            continue;
+        }
+        if fact.2 {
+            defaults.push(fact)
+        } else {
+            set.push(fact)
+        }
+    }
+    set.extend(defaults);
+    if set.is_empty() {
+        set.push((String::new(), text.kind.to_owned(), true));
+    }
+    set.truncate(room);
+    set
 }
 
 #[expect(clippy::too_many_arguments, reason = "one card's drawing state")]
@@ -5393,6 +5439,19 @@ mod tests {
         let pair = [card(0.0, 0.0), card(1000.0, 0.0)];
         let origin = Canvas::densest_window(&pair, Some(pair[0]), Vec2::new(300.0, 200.0), 10.0);
         assert!(Rect::from_min_size(origin, Vec2::new(300.0, 200.0)).contains_rect(pair[0]));
+    }
+
+    #[test]
+    fn zoomed_out_summaries_can_be_turned_off() {
+        let graph = graph();
+        let mut canvas = Canvas::new();
+        canvas.zoom = 0.3;
+        assert!(canvas.card(&graph.nodes[0]).overview);
+        canvas.zoomed_out_summaries = false;
+        assert!(!canvas.card(&graph.nodes[0]).overview);
+        canvas.zoom = 1.0;
+        canvas.zoomed_out_summaries = true;
+        assert!(!canvas.card(&graph.nodes[0]).overview);
     }
 
     #[test]

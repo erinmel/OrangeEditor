@@ -182,6 +182,7 @@ impl Section {
                 "grid-hidden",
                 "grid-spacing",
                 "wireless-opacity",
+                "zoomed-out-summaries",
             ],
             Self::Plugins => &[
                 "settings-extensions",
@@ -688,6 +689,15 @@ impl Editor {
                     ui,
                     &mut self.canvas.scroll_pans,
                     t("wheel-pans"),
+                );
+                orange_ui_controls::settings::switch_row(
+                    ui,
+                    &mut self.canvas.zoomed_out_summaries,
+                    t("zoomed-out-summaries"),
+                );
+                ui.add(
+                    egui::Label::new(egui::RichText::new(t("zoomed-out-summaries-help")).weak())
+                        .wrap(),
                 );
             });
         }

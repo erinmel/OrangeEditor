@@ -5021,6 +5021,17 @@ mod palette_keyboard_tests {
     }
 
     #[test]
+    fn the_zoomed_out_summary_setting_is_saved_and_defaults_on() {
+        let mut editor = Editor::new();
+        editor.restore_preferences(&serde_json::json!({"version": 1}));
+        assert!(editor.canvas.zoomed_out_summaries);
+        editor
+            .restore_preferences(&serde_json::json!({"version": 1, "zoomed_out_summaries": false}));
+        assert!(!editor.canvas.zoomed_out_summaries);
+        assert_eq!(editor.preferences()["zoomed_out_summaries"], false);
+    }
+
+    #[test]
     fn sidebar_search_adds_the_highlighted_result_by_keyboard() {
         let (mut host, _events) = Host::new(orange_host::HostOptions::default()).unwrap();
         for (saved_tab, search) in [("nodes", "trigger"), ("conversions", "text")] {
