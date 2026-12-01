@@ -1118,7 +1118,13 @@ impl Editor {
                 });
                 // Its type and where it starts, on one line.
                 ui.horizontal(|ui| {
-                    let color = canvas::type_color(Some(&variable.ty));
+                    // The type's hue, darkened or lightened enough to read on the
+                    // picker's fill in either theme.
+                    let color = orange_ui_controls::theme::ensure_contrast(
+                        canvas::type_color(Some(&variable.ty)),
+                        orange_ui_controls::ControlColors::of(ui).inset,
+                        orange_ui_controls::theme::TEXT_CONTRAST,
+                    );
                     let mut ty = variable.ty.clone();
                     let _ = egui::ComboBox::from_id_salt(("orange-variable-type", id.as_str()))
                         .width(84.0)

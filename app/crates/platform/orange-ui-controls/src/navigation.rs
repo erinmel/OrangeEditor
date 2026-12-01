@@ -3438,9 +3438,16 @@ fn sidebar_rows_share_width_and_keep_icons_in_one_column() {
 }
 
 /// A narrow scrollbar with the same cross-axis position on hover and drag.
+///
+/// egui only applies the handle opacities to a floating bar; a non-floating one is
+/// drawn in the full text color, a solid dark bar on light themes. So the bar floats,
+/// keeps its width on hover, and still reserves its own lane beside the content.
 pub fn inset_scrollbar() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle {
-        floating: false,
+        floating: true,
+        floating_width: 4.0,
+        floating_allocated_width: 4.0 + 1.0 + 3.0,
+        foreground_color: true,
         bar_width: 4.0,
         bar_inner_margin: 1.0,
         bar_outer_margin: 3.0,
@@ -3646,4 +3653,13 @@ fn range_bands_cover_only_valid_cells_and_meet_at_week_boundaries() {
     assert_eq!(bands[0].right(), bands[1].right());
     assert_eq!(bands[1].left(), bands[2].left());
     output.drop_without_applying_deltas();
+}
+
+#[test]
+fn inset_scrollbar_thumbs_are_translucent_so_light_themes_get_no_solid_bar() {
+    // egui applies handle opacities only to floating bars.
+    let scroll = inset_scrollbar();
+    assert!(scroll.floating);
+    assert!(scroll.dormant_handle_opacity < 1.0);
+    assert!(scroll.floating_allocated_width >= scroll.bar_width);
 }

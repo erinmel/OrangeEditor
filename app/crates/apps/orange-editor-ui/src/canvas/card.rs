@@ -23,6 +23,8 @@ const DIAL_CONTROL: f32 = 66.0;
 const GAP: f32 = 8.0;
 /// The space under a card's last row.
 pub(super) const END: f32 = 8.0;
+/// A row of a card drawn in overview, when the canvas is zoomed too far out to read it.
+const OVERVIEW_LINE: f32 = 14.0;
 
 /// What changes a value in a field block.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -135,7 +137,8 @@ impl<'a> Row<'a> {
         match self.left {
             Some(Left::Field { named: true, .. }) => self.top + NAME / 2.0,
             Some(Left::Field { named: false, .. }) => self.top + CONTROL / 2.0,
-            _ => self.top + LINE / 2.0,
+            // An overview row is shorter than a line.
+            _ => self.top + LINE.min(self.height) / 2.0,
         }
     }
 
@@ -647,6 +650,38 @@ impl<'a> Card<'a> {
             rows,
             sole_primary_exit: None,
             empty: false,
+        }
+    }
+
+    /// The card as it is drawn when zoomed too far out to read its rows: only the
+    /// rows that carry a port remain, one short line each, so the card keeps every
+    /// connection but takes little more room than its header (22 §2, Zoom).
+    pub fn overview(self) -> Self {
+        let mut top = BODY_TOP;
+        let rows: Vec<_> = self
+            .rows
+            .into_iter()
+            .filter(|row| row.input().is_some() || row.right.is_some())
+            .map(|row| {
+                let left = row.input().map(Left::Port);
+                let row = Row {
+                    top,
+                    height: OVERVIEW_LINE,
+                    left,
+                    right: row.right,
+                    field_inset: row.field_inset,
+                    field_end: None,
+                    paired_input_anchor: Some(top + OVERVIEW_LINE / 2.0),
+                };
+                top += OVERVIEW_LINE;
+                row
+            })
+            .collect();
+        Self {
+            size: Vec2::new(self.size.x, top.max(BODY_TOP) + END),
+            rows,
+            sole_primary_exit: self.sole_primary_exit,
+            empty: self.empty,
         }
     }
 

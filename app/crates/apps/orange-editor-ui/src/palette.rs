@@ -801,6 +801,10 @@ impl NodeFamily {
 /// A node kind's badge: its family's glyph, color and explaining message.
 pub(crate) fn badge(definition: &str) -> (char, egui::Color32, &'static str) {
     let family = NodeFamily::of(definition);
+    // A canvas comment is an editor annotation, not a package node.
+    if definition == crate::comments::DEFINITION {
+        return (crate::icons::COMMENT, family.color(), "canvas-comment-help");
+    }
     (family.glyph(), family.color(), family.help_key())
 }
 

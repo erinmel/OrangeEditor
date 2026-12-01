@@ -72,6 +72,12 @@ const PORT_RADIUS: f32 = 5.0;
 const FIELD_RADIUS: f32 = 5.0;
 /// Below this zoom, cards show their values without controls.
 const CONTROLS_ZOOM: f32 = 0.60;
+/// An opening view that would fit the whole graph below this zoom starts here instead,
+/// on the graph's entry, so card text and controls are readable (22 §2, Zoom).
+const READABLE_OPEN_ZOOM: f32 = CONTROLS_ZOOM;
+/// Below this zoom card text is too small to read, and cards are drawn in overview:
+/// header and port dots only.
+const OVERVIEW_ZOOM: f32 = 0.45;
 /// Space between a card's edge and what is inside it.
 const CARD_PADDING: f32 = 10.0;
 #[expect(
@@ -461,6 +467,9 @@ pub struct Canvas {
     /// a resize (the window settling, a dock opening) fits again instead of keeping
     /// the center, so an untouched graph stays whole.
     fitted: Option<(f32, Pos2)>,
+    /// Set when a graph is loaded and cleared by an explicit Fit: an opening view that
+    /// would be too small to read starts at a readable zoom on the graph's entry.
+    opening: bool,
     wiring: Option<Wiring>,
     keyboard_wiring: Option<Wiring>,
     inbound_givers: Option<HashMap<NodeId, Vec<String>>>,
@@ -550,6 +559,7 @@ impl Default for Canvas {
             moving: false,
             fit: true,
             fitted: None,
+            opening: false,
             wiring: None,
             keyboard_wiring: None,
             inbound_givers: None,
@@ -816,6 +826,7 @@ impl Canvas {
         self.places = self.auto_layout(graph);
         self.forget_missing();
         self.fit = true;
+        self.opening = true;
     }
 
     /// Follows an edit of the graph: nodes that are new take the place the document
@@ -1280,6 +1291,7 @@ impl Canvas {
     /// Shows the whole graph at the next frame.
     pub fn fit(&mut self) {
         self.fit = true;
+        self.opening = false;
     }
 
     /// Returns to actual size, keeping the top left corner where it is.
@@ -1304,6 +1316,49 @@ impl Canvas {
         }
     }
 
+    /// Where a graph begins: the first trigger the flow reports, or else the leftmost
+    /// card (graphs read left to right), with the upper one breaking a tie.
+    fn entry_rect(&self, graph: &GraphView, triggers: &[NodeId]) -> Option<Rect> {
+        let rect = |node: &NodeView| {
+            Some(Rect::from_min_size(
+                *self.places.get(&node.id)?,
+                self.card_at(node, false).size,
+            ))
+        };
+        let visible = || graph.nodes.iter().filter(|node| !self.is_hidden(node.id));
+        triggers
+            .iter()
+            .find_map(|id| {
+                visible()
+                    .find(|node| node.id == *id)
+                    .and_then(|node| rect(node))
+            })
+            .or_else(|| {
+                visible().filter_map(|node| rect(node)).min_by(|a, b| {
+                    (a.min.x, a.min.y)
+                        .partial_cmp(&(b.min.x, b.min.y))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            })
+    }
+
+    /// The zoom and origin that show a graph too large to fit readably at `zoom`,
+    /// starting from its `entry` card: that card sits a margin from the left edge,
+    /// and the view begins at the graph's top unless that would leave the entry
+    /// below the fold, in which case the entry is centered vertically.
+    fn frame_entry(bounds: Rect, entry: Rect, size: Vec2, zoom: f32) -> (f32, Pos2) {
+        let margin = 40.0 / zoom;
+        let visible = size / zoom;
+        let x = entry.min.x - margin;
+        let top = bounds.min.y - margin;
+        let y = if entry.max.y + margin <= top + visible.y {
+            top
+        } else {
+            entry.center().y - visible.y / 2.0
+        };
+        (zoom, Pos2::new(x, y))
+    }
+
     /// The zoom and origin that show `bounds` (graph units) inside a canvas of `size`
     /// points, with a margin.
     fn frame(bounds: Rect, size: Vec2) -> (f32, Pos2) {
@@ -1319,6 +1374,11 @@ impl Canvas {
     }
 
     fn card<'a>(&self, node: &'a NodeView) -> card::Card<'a> {
+        self.card_at(node, self.zoom < OVERVIEW_ZOOM)
+    }
+
+    /// A node's card, in its overview form when `overview`.
+    fn card_at<'a>(&self, node: &'a NodeView, overview: bool) -> card::Card<'a> {
         let failure = self
             .failure_routes
             .get(&node.id)
@@ -1336,16 +1396,18 @@ impl Canvas {
                     .filter(|(id, _)| *id == node.id)
                     .map(|(_, port)| port.as_str()),
             });
-        card::Card::with_controls(
+        let card = card::Card::with_controls(
             node,
             !self.collapsed_spectra.contains(&node.id),
             failure,
             self.port_details.get(&node.id).map_or(&[], AsRef::as_ref),
             |port| self.text_heights.get(&node.id)?.get(&port.id).copied(),
-        )
+        );
+        if overview { card.overview() } else { card }
     }
 
-    fn bounds(&self, graph: &GraphView) -> Option<Rect> {
+    /// The graph's extent with every card in its overview form, or in full.
+    fn bounds_at(&self, graph: &GraphView, overview: bool) -> Option<Rect> {
         graph
             .nodes
             .iter()
@@ -1353,7 +1415,7 @@ impl Canvas {
             .filter_map(|node| {
                 Some(Rect::from_min_size(
                     *self.places.get(&node.id)?,
-                    self.card(node).size,
+                    self.card_at(node, overview).size,
                 ))
             })
             .chain(
@@ -1806,17 +1868,45 @@ impl Canvas {
         let previous_size = std::mem::replace(&mut self.size, area.size());
         let colors = Palette::of(ui);
         let untouched = self.fitted == Some((self.zoom, self.origin));
+        // Once the person moves the view, a later fit shows the whole graph.
+        if !untouched && !self.fit {
+            self.opening = false;
+        }
         if self.fit || (untouched && previous_size != self.size) {
             self.fit = false;
-            let bounds = self
-                .bounds(graph)
-                .into_iter()
-                .chain(self.comments.iter().map(|comment| {
-                    Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
-                }))
-                .reduce(Rect::union);
-            if let Some(bounds) = bounds {
-                (self.zoom, self.origin) = Self::frame(bounds, area.size());
+            let extent = |overview| {
+                self.bounds_at(graph, overview)
+                    .into_iter()
+                    .chain(self.comments.iter().map(|comment| {
+                        Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
+                    }))
+                    .reduce(Rect::union)
+            };
+            let (full, overview) = (extent(false), extent(true));
+            let entry = self
+                .opening
+                .then(|| self.entry_rect(graph, triggers))
+                .flatten();
+            if let Some(full) = full {
+                (self.zoom, self.origin) = Self::frame(full, area.size());
+                // Too far out to read: cards take their overview form, which is
+                // shorter, so fit that, staying in the overview range.
+                if self.zoom < OVERVIEW_ZOOM
+                    && let Some(overview) = overview
+                {
+                    // Overview cards may fit at a zoom where cards are drawn in
+                    // full again, so stay just under that point.
+                    let (zoom, _) = Self::frame(overview, area.size());
+                    let zoom = zoom.min(OVERVIEW_ZOOM - 0.01);
+                    let spare = area.size() / zoom - overview.size();
+                    (self.zoom, self.origin) = (zoom, overview.min - spare / 2.0);
+                }
+                if let Some(entry) = entry
+                    && self.zoom < READABLE_OPEN_ZOOM
+                {
+                    (self.zoom, self.origin) =
+                        Self::frame_entry(full, entry, area.size(), READABLE_OPEN_ZOOM);
+                }
                 self.fitted = Some((self.zoom, self.origin));
             }
         } else {
@@ -4879,12 +4969,62 @@ mod tests {
     }
 
     #[test]
+    fn a_graph_too_big_to_read_opens_on_its_entry_and_fit_shows_it_whole() {
+        let graph = graph();
+        let mut canvas = Canvas::new();
+        canvas.load(&graph);
+        let context = egui::Context::default();
+        let draw = |canvas: &mut Canvas| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(260.0, 200.0))),
+                ..Default::default()
+            };
+            context
+                .run_ui(input, |ui| {
+                    let _ = canvas.show(ui, &graph, &[]);
+                })
+                .drop_without_applying_deltas();
+        };
+        draw(&mut canvas);
+        assert_eq!(canvas.zoom, READABLE_OPEN_ZOOM);
+        // The leftmost card, where the graph begins, is in view at the left edge.
+        let entry = canvas.places[&id(1)];
+        assert!(entry.x > canvas.origin.x && entry.x - canvas.origin.x < 100.0);
+        canvas.fit();
+        draw(&mut canvas);
+        assert!(canvas.zoom < READABLE_OPEN_ZOOM);
+    }
+
+    #[test]
+    fn an_overview_card_keeps_every_port_and_is_no_taller_than_the_full_card() {
+        let graph = graph();
+        let canvas = Canvas::new();
+        for node in &graph.nodes {
+            let full = canvas.card_at(node, false);
+            let overview = canvas.card_at(node, true);
+            assert!(overview.size.y <= full.size.y);
+            assert_eq!(overview.size.x, full.size.x);
+            for port in &node.ports {
+                assert_eq!(
+                    full.offset(port).is_some(),
+                    overview.offset(port).is_some(),
+                    "{}",
+                    port.id
+                );
+                if let Some(at) = overview.offset(port) {
+                    assert!(at.y > HEADER_HEIGHT && at.y < overview.size.y);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_graph_is_framed_whole_and_a_moved_node_reports_its_place() {
         let graph = graph();
         let mut canvas = Canvas::new();
         canvas.load(&graph);
         // A graph wider than the canvas is zoomed out until it fits, never in.
-        let bounds = canvas.bounds(&graph).unwrap();
+        let bounds = canvas.bounds_at(&graph, false).unwrap();
         let (zoom, origin) = Canvas::frame(bounds, Vec2::new(500.0, 400.0));
         assert!(zoom < 1.0 && zoom >= *ZOOM_RANGE.start());
         assert!(origin.x <= bounds.min.x && origin.y <= bounds.min.y);

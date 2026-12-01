@@ -2729,10 +2729,22 @@ fn text_field(
     .inner
 }
 
-/// A small heading over a group of rows.
+/// A small heading over a group of rows: a hairline, then the title as a small
+/// spaced capital label, so headings stand apart from the values under them.
 fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(title).strong());
+    ui.add_space(6.0);
+    let line = ui.available_rect_before_wrap();
+    let border = orange_ui_controls::ControlColors::of(ui).border;
+    ui.painter()
+        .hline(line.x_range(), line.top(), egui::Stroke::new(1.0, border));
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(title.to_uppercase())
+            .small()
+            .strong()
+            .extra_letter_spacing(0.6),
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
 }
 
 /// One row of the panel, as a card's field is laid out (22 §3.1): its name on one

@@ -194,7 +194,11 @@ impl Spacing {
             egui::Sense::hover()
         };
         let (rect, response) = ui.allocate_exact_size(size, sense);
-        self.paint(ui, rect, edge);
+        // Outside rearranging, fixed and flexible spacing is plain room: its grip
+        // marks would read as stray glyphs. A divider is always drawn.
+        if draggable || self == Self::Divider {
+            self.paint(ui, rect, edge);
+        }
         let response = response.on_hover_text(label);
         if draggable {
             response
