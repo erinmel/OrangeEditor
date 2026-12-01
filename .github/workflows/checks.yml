@@ -227,7 +227,9 @@ jobs:
           if command -v sha256sum >/dev/null; then hash=sha256sum; else hash='shasum -a 256'; fi
           (cd "$dir" && echo "$sum  $archive" | $hash --check -)
           # Beside cargo's own proxies, which every runner already has on PATH.
-          tar -xzf "$dir/$archive" -C "$(dirname "$(command -v cargo)")"
+          # Relative archive path: Git Bash's tar reads "D:\..." as a remote host.
+          bin=$(dirname "$(command -v cargo)")
+          (cd "$dir" && tar -xzf "$archive" -C "$bin")
           cargo nextest --version | grep -F "cargo-nextest $NEXTEST_VERSION"
       - name: Run workspace tests
         shell: bash
