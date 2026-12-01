@@ -2729,22 +2729,32 @@ fn text_field(
     .inner
 }
 
-/// A small heading over a group of rows: a hairline, then the title as a small
-/// spaced capital label, so headings stand apart from the values under them.
+/// A small heading over a group of rows, as most inspectors draw one: a divider
+/// between sections, then the title as small, spaced, muted capitals, so headings
+/// organise the panel without competing with the values under them.
 fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(6.0);
+    let colors = orange_ui_controls::ControlColors::of(ui);
+    ui.add_space(8.0);
     let line = ui.available_rect_before_wrap();
-    let border = orange_ui_controls::ControlColors::of(ui).border;
-    ui.painter()
-        .hline(line.x_range(), line.top(), egui::Stroke::new(1.0, border));
-    ui.add_space(6.0);
+    ui.painter().hline(
+        line.x_range(),
+        line.top(),
+        egui::Stroke::new(1.0, colors.border),
+    );
+    ui.add_space(8.0);
+    let ink = orange_ui_controls::theme::ensure_contrast(
+        colors.muted_text,
+        colors.background(orange_ui_controls::Surface::Panel),
+        orange_ui_controls::theme::TEXT_CONTRAST,
+    );
     ui.label(
         egui::RichText::new(title.to_uppercase())
             .small()
-            .strong()
-            .extra_letter_spacing(0.6),
+            .color(ink)
+            .extra_letter_spacing(0.8),
     )
     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+    ui.add_space(2.0);
 }
 
 /// One row of the panel, as a card's field is laid out (22 §3.1): its name on one

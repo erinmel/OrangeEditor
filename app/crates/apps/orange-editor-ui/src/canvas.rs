@@ -72,12 +72,17 @@ const PORT_RADIUS: f32 = 5.0;
 const FIELD_RADIUS: f32 = 5.0;
 /// Below this zoom, cards show their values without controls.
 const CONTROLS_ZOOM: f32 = 0.60;
-/// An opening view that would fit the whole graph below this zoom starts here instead,
-/// on the graph's entry, so card text and controls are readable (22 §2, Zoom).
-const READABLE_OPEN_ZOOM: f32 = CONTROLS_ZOOM;
+/// Fit never goes below this zoom while a graph is too big to show whole and readable:
+/// it frames as many cards as it can here instead (22 §2, Fit).
+const READABLE_FIT_ZOOM: f32 = CONTROLS_ZOOM;
 /// Below this zoom card text is too small to read, and cards are drawn in overview:
 /// header and port dots only.
 const OVERVIEW_ZOOM: f32 = 0.45;
+
+/// A float's bits, for collecting distinct candidate positions in a set.
+fn ordered(value: f32) -> u32 {
+    value.to_bits()
+}
 /// Space between a card's edge and what is inside it.
 const CARD_PADDING: f32 = 10.0;
 #[expect(
@@ -467,9 +472,11 @@ pub struct Canvas {
     /// a resize (the window settling, a dock opening) fits again instead of keeping
     /// the center, so an untouched graph stays whole.
     fitted: Option<(f32, Pos2)>,
-    /// Set when a graph is loaded and cleared by an explicit Fit: an opening view that
-    /// would be too small to read starts at a readable zoom on the graph's entry.
-    opening: bool,
+    /// Whether the last fit framed part of the graph at the readable zoom. Fit pressed
+    /// again on that untouched view shows the whole graph.
+    fitted_readable: bool,
+    /// The next fit shows the whole graph, however small.
+    fit_whole: bool,
     wiring: Option<Wiring>,
     keyboard_wiring: Option<Wiring>,
     inbound_givers: Option<HashMap<NodeId, Vec<String>>>,
@@ -559,7 +566,8 @@ impl Default for Canvas {
             moving: false,
             fit: true,
             fitted: None,
-            opening: false,
+            fitted_readable: false,
+            fit_whole: false,
             wiring: None,
             keyboard_wiring: None,
             inbound_givers: None,
@@ -826,7 +834,7 @@ impl Canvas {
         self.places = self.auto_layout(graph);
         self.forget_missing();
         self.fit = true;
-        self.opening = true;
+        self.fit_whole = false;
     }
 
     /// Follows an edit of the graph: nodes that are new take the place the document
@@ -1288,10 +1296,11 @@ impl Canvas {
         mesh
     }
 
-    /// Shows the whole graph at the next frame.
+    /// Fits the graph at the next frame: whole when it is readable that way, else the
+    /// most cards a readable view can hold. Fit again on that view shows it whole.
     pub fn fit(&mut self) {
+        self.fit_whole = self.fitted_readable && self.fitted == Some((self.zoom, self.origin));
         self.fit = true;
-        self.opening = false;
     }
 
     /// Returns to actual size, keeping the top left corner where it is.
@@ -1342,21 +1351,35 @@ impl Canvas {
             })
     }
 
-    /// The zoom and origin that show a graph too large to fit readably at `zoom`,
-    /// starting from its `entry` card: that card sits a margin from the left edge,
-    /// and the view begins at the graph's top unless that would leave the entry
-    /// below the fold, in which case the entry is centered vertically.
-    fn frame_entry(bounds: Rect, entry: Rect, size: Vec2, zoom: f32) -> (f32, Pos2) {
-        let margin = 40.0 / zoom;
-        let visible = size / zoom;
-        let x = entry.min.x - margin;
-        let top = bounds.min.y - margin;
-        let y = if entry.max.y + margin <= top + visible.y {
-            top
-        } else {
-            entry.center().y - visible.y / 2.0
-        };
-        (zoom, Pos2::new(x, y))
+    /// Where a view of `size` graph units holds the most of `cards` whole, each
+    /// with a margin. Ties go to the window nearest the graph's `entry`, so a graph
+    /// that reads left to right shows where it starts.
+    fn densest_window(cards: &[Rect], entry: Option<Rect>, size: Vec2, margin: f32) -> Pos2 {
+        let xs: BTreeSet<_> = cards
+            .iter()
+            .map(|card| ordered(card.min.x - margin))
+            .collect();
+        let ys: BTreeSet<_> = cards
+            .iter()
+            .map(|card| ordered(card.min.y - margin))
+            .collect();
+        let anchor = entry.map_or(Pos2::ZERO, |entry| entry.min - Vec2::splat(margin));
+        let mut best = (0, f32::INFINITY, anchor);
+        for &x in &xs {
+            for &y in &ys {
+                let origin = Pos2::new(f32::from_bits(x), f32::from_bits(y));
+                let window = Rect::from_min_size(origin, size);
+                let held = cards
+                    .iter()
+                    .filter(|card| window.contains_rect(**card))
+                    .count();
+                let distance = origin.distance(anchor);
+                if held > best.0 || (held == best.0 && distance < best.1) {
+                    best = (held, distance, origin);
+                }
+            }
+        }
+        best.2
     }
 
     /// The zoom and origin that show `bounds` (graph units) inside a canvas of `size`
@@ -1868,44 +1891,53 @@ impl Canvas {
         let previous_size = std::mem::replace(&mut self.size, area.size());
         let colors = Palette::of(ui);
         let untouched = self.fitted == Some((self.zoom, self.origin));
-        // Once the person moves the view, a later fit shows the whole graph.
-        if !untouched && !self.fit {
-            self.opening = false;
-        }
         if self.fit || (untouched && previous_size != self.size) {
             self.fit = false;
+            let comments = || {
+                self.comments.iter().map(|comment| {
+                    Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
+                })
+            };
             let extent = |overview| {
                 self.bounds_at(graph, overview)
                     .into_iter()
-                    .chain(self.comments.iter().map(|comment| {
-                        Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
-                    }))
+                    .chain(comments())
                     .reduce(Rect::union)
             };
             let (full, overview) = (extent(false), extent(true));
-            let entry = self
-                .opening
-                .then(|| self.entry_rect(graph, triggers))
-                .flatten();
+            let cards: Vec<Rect> = graph
+                .nodes
+                .iter()
+                .filter(|node| !self.is_hidden(node.id))
+                .filter_map(|node| {
+                    Some(Rect::from_min_size(
+                        *self.places.get(&node.id)?,
+                        self.card_at(node, false).size,
+                    ))
+                })
+                .chain(comments())
+                .collect();
+            let entry = self.entry_rect(graph, triggers);
+            let size = area.size();
             if let Some(full) = full {
-                (self.zoom, self.origin) = Self::frame(full, area.size());
-                // Too far out to read: cards take their overview form, which is
-                // shorter, so fit that, staying in the overview range.
-                if self.zoom < OVERVIEW_ZOOM
+                (self.zoom, self.origin) = Self::frame(full, size);
+                self.fitted_readable = false;
+                if self.zoom < READABLE_FIT_ZOOM && !self.fit_whole {
+                    // Too big to show whole and readable: show as much as a readable
+                    // view can hold.
+                    let zoom = READABLE_FIT_ZOOM;
+                    let origin = Self::densest_window(&cards, entry, size / zoom, 40.0 / zoom);
+                    (self.zoom, self.origin, self.fitted_readable) = (zoom, origin, true);
+                } else if self.zoom < OVERVIEW_ZOOM
                     && let Some(overview) = overview
                 {
-                    // Overview cards may fit at a zoom where cards are drawn in
-                    // full again, so stay just under that point.
-                    let (zoom, _) = Self::frame(overview, area.size());
+                    // The whole graph, too far out to read: cards take their overview
+                    // form, which is shorter, so fit that, staying in the overview
+                    // range where cards are drawn that way.
+                    let (zoom, _) = Self::frame(overview, size);
                     let zoom = zoom.min(OVERVIEW_ZOOM - 0.01);
-                    let spare = area.size() / zoom - overview.size();
+                    let spare = size / zoom - overview.size();
                     (self.zoom, self.origin) = (zoom, overview.min - spare / 2.0);
-                }
-                if let Some(entry) = entry
-                    && self.zoom < READABLE_OPEN_ZOOM
-                {
-                    (self.zoom, self.origin) =
-                        Self::frame_entry(full, entry, area.size(), READABLE_OPEN_ZOOM);
                 }
                 self.fitted = Some((self.zoom, self.origin));
             }
@@ -2963,6 +2995,36 @@ impl Canvas {
                 self.descriptions.get(&node.definition).map(String::as_str),
                 (connection, self.connection_selection(node)),
             );
+            if layout.overview {
+                let wired = |incoming: bool| {
+                    graph
+                        .wires
+                        .iter()
+                        .filter(|wire| (if incoming { wire.to.0 } else { wire.from.0 }) == node.id)
+                        .count()
+                };
+                let what = node.detail.as_deref().map_or_else(
+                    || self.kind_name(node).to_owned(),
+                    |detail| format!("{} · {detail}", self.kind_name(node)),
+                );
+                draw_overview_summary(
+                    &painter,
+                    rect,
+                    zoom,
+                    &colors,
+                    [
+                        title,
+                        &what,
+                        &tf(
+                            "card-overview-wires",
+                            &[
+                                ("inputs", wired(true).into()),
+                                ("outputs", wired(false).into()),
+                            ],
+                        ),
+                    ],
+                );
+            }
             let focused = ui.memory(|memory| memory.focused());
             if focused == Some(response.id.with(node.id)) {
                 painter.rect_stroke(
@@ -3884,6 +3946,55 @@ pub fn documentation_card_view(host: &orange_host::Host, definition: &str) -> Op
 /// Draws one card. Returns whether its trigger or failure routes button was pressed.
 /// `flags` are whether the card is selected, has a trigger button and shows controls
 /// for its values. Also returns where each input's control goes.
+/// The body of a card drawn in overview: the node's name, its wires and what it
+/// does, one tall line each, as many as the card has room for, cut short to its
+/// width. A card too short for even one line names the node in its header.
+fn draw_overview_summary(
+    painter: &egui::Painter,
+    rect: Rect,
+    zoom: f32,
+    colors: &Palette,
+    [name, what, wires]: [&str; 3],
+) {
+    let pad = CARD_PADDING * zoom;
+    let width = (rect.width() - 2.0 * pad).max(0.0);
+    let line = card::OVERVIEW_TEXT_LINE * zoom;
+    let top = rect.top() + BODY_TOP * zoom;
+    let room = ((rect.bottom() - card::END * zoom - top) / line)
+        .floor()
+        .max(0.0) as usize;
+    // Wires come before the kind: how a card connects matters most when reading a
+    // graph from far out.
+    let lines = [
+        (name, 30.0, colors.text),
+        (wires, 24.0, colors.weak),
+        (what, 24.0, colors.weak),
+    ];
+    if room == 0 {
+        let font = FontId::proportional((30.0 * zoom).max(8.0));
+        let (shown, _) = elide(painter, name, &font, width);
+        let _ = painter.text(
+            Pos2::new(rect.left() + pad, rect.top() + HEADER_HEIGHT * zoom / 2.0),
+            Align2::LEFT_CENTER,
+            shown,
+            font,
+            colors.text,
+        );
+        return;
+    }
+    for (index, (text, size, ink)) in lines.into_iter().take(room).enumerate() {
+        let font = FontId::proportional((size * zoom).max(8.0));
+        let (shown, _) = elide(painter, text, &font, width);
+        let _ = painter.text(
+            Pos2::new(rect.left() + pad, top + line * (index as f32 + 0.5)),
+            Align2::LEFT_CENTER,
+            shown,
+            font,
+            ink,
+        );
+    }
+}
+
 #[expect(clippy::too_many_arguments, reason = "one card's drawing state")]
 fn draw_node<'a>(
     ui: &egui::Ui,
@@ -3938,7 +4049,8 @@ fn draw_node<'a>(
     let mut pressed = false;
     let mut toggle_failure_routes = false;
     let mut slots = Vec::new();
-    if zoom >= TITLE_ZOOM {
+    // An overview card names the node in its body, where there is room.
+    if zoom >= TITLE_ZOOM && !layout.overview {
         let title = FontId::proportional((14.0 * zoom).max(9.0));
         let clip = header.shrink2(Vec2::new(pad, 0.0));
         let header_painter = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
@@ -4986,13 +5098,38 @@ mod tests {
                 .drop_without_applying_deltas();
         };
         draw(&mut canvas);
-        assert_eq!(canvas.zoom, READABLE_OPEN_ZOOM);
+        assert_eq!(canvas.zoom, READABLE_FIT_ZOOM);
         // The leftmost card, where the graph begins, is in view at the left edge.
         let entry = canvas.places[&id(1)];
         assert!(entry.x > canvas.origin.x && entry.x - canvas.origin.x < 100.0);
         canvas.fit();
         draw(&mut canvas);
-        assert!(canvas.zoom < READABLE_OPEN_ZOOM);
+        assert!(canvas.zoom < READABLE_FIT_ZOOM);
+    }
+
+    #[test]
+    fn a_readable_fit_frames_the_window_that_holds_the_most_cards() {
+        let card = |x: f32, y: f32| Rect::from_min_size(Pos2::new(x, y), Vec2::new(100.0, 60.0));
+        // One card alone on the left, three together on the right.
+        let cards = [
+            card(0.0, 0.0),
+            card(1000.0, 0.0),
+            card(1120.0, 0.0),
+            card(1000.0, 80.0),
+        ];
+        let origin = Canvas::densest_window(&cards, Some(cards[0]), Vec2::new(300.0, 200.0), 10.0);
+        let window = Rect::from_min_size(origin, Vec2::new(300.0, 200.0));
+        assert_eq!(
+            cards
+                .iter()
+                .filter(|card| window.contains_rect(**card))
+                .count(),
+            3
+        );
+        // With a tie, the window nearest the entry wins.
+        let pair = [card(0.0, 0.0), card(1000.0, 0.0)];
+        let origin = Canvas::densest_window(&pair, Some(pair[0]), Vec2::new(300.0, 200.0), 10.0);
+        assert!(Rect::from_min_size(origin, Vec2::new(300.0, 200.0)).contains_rect(pair[0]));
     }
 
     #[test]

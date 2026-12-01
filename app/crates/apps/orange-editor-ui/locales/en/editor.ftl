@@ -476,6 +476,14 @@ zoom-controls = Zoom controls
 canvas-zoom = Canvas zoom
 canvas-empty-title = This graph is empty
 canvas-empty-hint = Press { $key } or right-click to add a node, or drag one in from Nodes.
+card-overview-wires =
+    { $inputs ->
+        [one] 1 wire in
+       *[other] { $inputs } wires in
+    } · { $outputs ->
+        [one] 1 out
+       *[other] { $outputs } out
+    }
 snap-grid-hint = Hold Alt while dragging to move freely.
 unlink-wire = Unlink
 grid-type = Grid type

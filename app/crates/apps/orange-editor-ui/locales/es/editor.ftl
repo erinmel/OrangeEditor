@@ -475,6 +475,14 @@ zoom-controls = Controles de zoom
 canvas-zoom = Zoom del lienzo
 canvas-empty-title = Este grafo está vacío
 canvas-empty-hint = Pulsa { $key } o haz clic derecho para añadir un nodo, o arrastra uno desde Nodos.
+card-overview-wires =
+    { $inputs ->
+        [one] 1 cable de entrada
+       *[other] { $inputs } cables de entrada
+    } · { $outputs ->
+        [one] 1 de salida
+       *[other] { $outputs } de salida
+    }
 snap-grid-hint = Mantén Alt al arrastrar para mover libremente.
 unlink-wire = Desconectar
 grid-type = Tipo de cuadrícula

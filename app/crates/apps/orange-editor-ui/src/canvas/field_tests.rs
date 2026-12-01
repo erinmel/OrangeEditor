@@ -546,7 +546,8 @@ fn a_fitted_card_keeps_its_title_at_overview_zoom() {
         _ => None,
     });
     output.drop_without_applying_deltas();
-    assert_eq!(title, Some(9.0));
+    // Zoomed out, the card is drawn in overview and names the node in its body.
+    assert_eq!(title, Some(30.0 * 0.39));
 }
 
 #[test]
