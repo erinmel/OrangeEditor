@@ -226,7 +226,8 @@ jobs:
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$archive"
           if command -v sha256sum >/dev/null; then hash=sha256sum; else hash='shasum -a 256'; fi
           (cd "$dir" && echo "$sum  $archive" | $hash --check -)
-          tar -xzf "$dir/$archive" -C "$HOME/.cargo/bin"
+          # Beside cargo's own proxies, which every runner already has on PATH.
+          tar -xzf "$dir/$archive" -C "$(dirname "$(command -v cargo)")"
           cargo nextest --version | grep -F "cargo-nextest $NEXTEST_VERSION"
       - name: Run workspace tests
         shell: bash
