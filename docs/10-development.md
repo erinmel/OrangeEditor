@@ -35,7 +35,7 @@ ARM64 and Windows ARM64 on pushes, the weekly run and release validation; optimi
 behavior and embedding examples; and the Wasm guest probe built from `sdk/`. The
 required check is `rust`. Checks have no path filters. A crate with several integration
 test files builds them as modules of one `tests/main.rs` binary, which keeps linking
-time down.
+time down. Windows CI links with `rust-lld` from the Rust toolchain.
 
 Static analysis runs with Qodana (`qodana.yaml`). Run it from a clean copy of the
 repository, not the working checkout: its container rewrites the IDE settings in
