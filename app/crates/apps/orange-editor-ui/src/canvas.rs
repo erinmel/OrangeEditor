@@ -643,7 +643,7 @@ impl Palette {
             warning: theme.warning,
             background: theme.layer(orange_ui_controls::SurfaceLayer::Canvas),
             card: theme.layer(orange_ui_controls::SurfaceLayer::Panel),
-            header: theme.nested_surface(1),
+            header: theme.nested_surface(2),
             outline: theme.border_strong.color,
             selected: orange_ui_controls::theme::ensure_contrast(
                 theme.primary,
@@ -651,7 +651,11 @@ impl Palette {
                 orange_ui_controls::theme::UI_CONTRAST,
             ),
             text: theme.text,
-            weak: theme.text_muted,
+            weak: orange_ui_controls::theme::ensure_contrast(
+                theme.text_muted,
+                theme.layer(orange_ui_controls::SurfaceLayer::Canvas),
+                4.5,
+            ),
             exec: theme.tip,
         }
     }
@@ -3783,7 +3787,7 @@ fn draw_node<'a>(
     // The header carries the node family's color: a tint, and a line along its foot,
     // so nodes of one package are told apart at a glance, even zoomed out.
     let family = family_color(&node.definition);
-    let header_color = mix(colors.card, family, 0.25);
+    let header_color = mix(colors.card, family, 0.32);
     painter.rect_filled(
         header,
         egui::CornerRadius {
@@ -3799,12 +3803,12 @@ fn draw_node<'a>(
             header.left_bottom() + Vec2::new(1.0, 0.0),
             header.right_bottom() - Vec2::new(1.0, 0.0),
         ],
-        Stroke::new(2.0 * zoom, family),
+        Stroke::new(1.5 * zoom.max(0.7), family),
     );
     let outline = if selected {
-        Stroke::new(2.0, colors.selected)
+        Stroke::new(2.25, colors.selected)
     } else {
-        Stroke::new(1.0, colors.outline)
+        Stroke::new(1.25, mix(colors.outline, family, 0.28))
     };
     painter.rect_stroke(rect, radius, outline, StrokeKind::Inside);
 
