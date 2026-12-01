@@ -179,6 +179,10 @@ jobs:
       # Suites that pin their own case count are unchanged.
       PROPTEST_CASES: ${{ needs.policy.outputs.extended == 'true' && '1024' || '256' }}
       NEXTEST_VERSION: 0.9.152
+      # Windows links with the LLVM linker shipped in the Rust toolchain instead of
+      # MSVC link.exe: much faster across the many test binaries. Other hosts ignore it.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
