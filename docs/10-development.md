@@ -29,9 +29,13 @@ node tools/check-automation.mjs --offline    # acceptance suite; --network adds 
 
 CI (`.github/workflows/checks.yml`) runs, in order: formatting, Clippy and rustdoc;
 repository and workflow rules; `cargo-deny` for advisories, licenses and sources; the
-workspace tests on each native platform; optimized behavior and embedding examples;
-and the Wasm guest probe built from `sdk/`. The required check is `rust`. Checks have no
-path filters.
+workspace tests (with `cargo nextest` and the `ci` profile in `.config/nextest.toml`,
+plus doctests) on Linux x64, Windows x64 and macOS ARM64 for pull requests, adding Linux
+ARM64 and Windows ARM64 on pushes, the weekly run and release validation; optimized
+behavior and embedding examples; and the Wasm guest probe built from `sdk/`. The
+required check is `rust`. Checks have no path filters. A crate with several integration
+test files builds them as modules of one `tests/main.rs` binary, which keeps linking
+time down. Windows CI links with `rust-lld` from the Rust toolchain.
 
 Static analysis runs with Qodana (`qodana.yaml`). Run it from a clean copy of the
 repository, not the working checkout: its container rewrites the IDE settings in
