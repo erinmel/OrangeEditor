@@ -253,7 +253,20 @@ pub trait ConnectionAuthorizer: std::fmt::Debug + Send + Sync + 'static {
 }
 
 /// Sizes and limits of a host. Defaults suit an interactive session.
+///
+/// Start from [`HostOptions::default`] and change what the application needs with
+/// the `with_*` methods, or assign a field. New options can be added in a minor
+/// release without breaking a host, so the struct cannot be built with a literal
+/// outside this crate.
+///
+/// ```
+/// let options = orange_host::HostOptions::default()
+///     .with_package_dir(Some("packages".into()))
+///     .with_base_nodes(true);
+/// assert_eq!(options.effect_workers, 4);
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HostOptions {
     /// Threads that execute work runs hand to the host, kept while idle.
     pub effect_workers: usize,
@@ -338,6 +351,44 @@ impl Default for HostOptions {
             state_dir: None,
         }
     }
+}
+
+/// One `with_<field>` method per option: it replaces that field and returns the options.
+macro_rules! host_option_setters {
+    ($($setter:ident => $field:ident: $type:ty),+ $(,)?) => {
+        impl HostOptions {
+            $(
+                #[doc = concat!("These options with [`", stringify!($field), "`](Self::", stringify!($field), ") replaced.")]
+                #[must_use]
+                pub fn $setter(mut self, $field: $type) -> Self {
+                    self.$field = $field;
+                    self
+                }
+            )+
+        }
+    };
+}
+
+host_option_setters! {
+    with_effect_workers => effect_workers: usize,
+    with_max_effect_workers => max_effect_workers: usize,
+    with_inbox_capacity => inbox_capacity: usize,
+    with_event_capacity => event_capacity: usize,
+    with_max_queued_effects => max_queued_effects: usize,
+    with_turn_inputs => turn_inputs: usize,
+    with_turn_budget => turn_budget: usize,
+    with_run => run: RunOptions,
+    with_guest => guest: GuestLimits,
+    with_package_dir => package_dir: Option<PathBuf>,
+    with_base_nodes => base_nodes: bool,
+    with_disabled_packages => disabled_packages: BTreeSet<String>,
+    with_plugin_data_dir => plugin_data_dir: Option<PathBuf>,
+    with_plugin_http => plugin_http: Option<Arc<dyn HttpClient>>,
+    with_plugin_data_quota => plugin_data_quota: Option<u64>,
+    with_plugin_http_hosts => plugin_http_hosts: Option<Vec<String>>,
+    with_secrets => secrets: Option<Arc<dyn SecretStore>>,
+    with_connection_authorizer => connection_authorizer: Option<Arc<dyn ConnectionAuthorizer>>,
+    with_state_dir => state_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -49,10 +49,7 @@ impl SecretStore for LabSecrets {
 
 fn host() -> Host {
     Host::with_services(
-        HostOptions {
-            secrets: Some(Arc::new(LabSecrets)),
-            ..HostOptions::default()
-        },
+        HostOptions::default().with_secrets(Some(Arc::new(LabSecrets))),
         vec![orange_net::package()],
     )
     .unwrap()

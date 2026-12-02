@@ -238,11 +238,8 @@ mod tests {
     #[test]
     fn a_shared_graph_brings_its_package_and_opens_with_its_wires() {
         let sender_store = store("sender");
-        let (mut sender, _) = Host::new(HostOptions {
-            package_dir: Some(sender_store.clone()),
-            ..HostOptions::default()
-        })
-        .unwrap();
+        let (mut sender, _) =
+            Host::new(HostOptions::default().with_package_dir(Some(sender_store.clone()))).unwrap();
         let _ = sender
             .install(&remember_archive(), Grants::default())
             .unwrap();
@@ -322,11 +319,8 @@ mod tests {
     #[test]
     fn the_shared_graph_dialog_installs_and_opens() {
         let sender_store = store("dialog");
-        let (mut sender, _) = Host::new(HostOptions {
-            package_dir: Some(sender_store.clone()),
-            ..HostOptions::default()
-        })
-        .unwrap();
+        let (mut sender, _) =
+            Host::new(HostOptions::default().with_package_dir(Some(sender_store.clone()))).unwrap();
         let _ = sender
             .install(&remember_archive(), Grants::default())
             .unwrap();

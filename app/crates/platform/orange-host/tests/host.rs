@@ -658,10 +658,7 @@ fn installed_packages_are_there_again_after_a_restart() {
         std::thread::current().id()
     ));
     let _ = std::fs::remove_dir_all(&directory);
-    let options = || HostOptions {
-        package_dir: Some(directory.clone()),
-        ..HostOptions::default()
-    };
+    let options = || HostOptions::default().with_package_dir(Some(directory.clone()));
     let listed = |host: &Host| {
         host.nodes()
             .any(|node| node.definition.definition.id.as_str() == REMEMBER)
@@ -697,10 +694,7 @@ fn installed_packages_are_there_again_after_a_restart() {
 #[test]
 fn the_base_nodes_can_be_left_out() {
     let packages = |base_nodes| {
-        let options = HostOptions {
-            base_nodes,
-            ..HostOptions::default()
-        };
+        let options = HostOptions::default().with_base_nodes(base_nodes);
         let (host, _events) = Host::new(options).unwrap();
         host.nodes()
             .filter(|node| !node.definition.definition.id.is_core())
@@ -709,10 +703,7 @@ fn the_base_nodes_can_be_left_out() {
     assert!(packages(true) > 0);
     assert_eq!(packages(false), 0);
     // The core language alone still runs a graph.
-    let options = HostOptions {
-        base_nodes: false,
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_base_nodes(false);
     let (mut host, _events) = Host::new(options).unwrap();
     let flow = host.open(&manual_graph(1)).unwrap();
     host.trigger(flow, node(1), None).unwrap();
@@ -742,10 +733,7 @@ fn state_of(host: &Host, id: &str) -> (bool, bool, bool) {
 fn an_installed_package_can_be_switched_off_once_no_active_graph_uses_it() {
     let directory = package_dir("switch-installed");
     let start = || {
-        let options = HostOptions {
-            package_dir: Some(directory.clone()),
-            ..HostOptions::default()
-        };
+        let options = HostOptions::default().with_package_dir(Some(directory.clone()));
         Host::new(options).unwrap().0
     };
     const TOOLS: &str = "org.example.tools";
@@ -834,10 +822,7 @@ fn a_native_package_turns_off_and_on_in_the_running_host() {
         .build();
     let directory = package_dir("switch-native");
     let start = || {
-        let options = HostOptions {
-            package_dir: Some(directory.clone()),
-            ..HostOptions::default()
-        };
+        let options = HostOptions::default().with_package_dir(Some(directory.clone()));
         let native = orange_host::ServicePackage::new(NATIVE, "2.0.0")
             .node(&definition, Stamp)
             .unwrap();
@@ -892,10 +877,8 @@ fn a_native_package_turns_off_and_on_in_the_running_host() {
 
 #[test]
 fn core_packages_and_packages_the_application_leaves_out_cannot_be_switched() {
-    let options = HostOptions {
-        disabled_packages: ["org.example.native".to_owned()].into(),
-        ..HostOptions::default()
-    };
+    let options =
+        HostOptions::default().with_disabled_packages(["org.example.native".to_owned()].into());
     let native = orange_host::ServicePackage::new("org.example.native", "1.0.0");
     let (mut host, _events) = Host::with_services(options, vec![native]).unwrap();
     for id in [BASE_PACKAGE, "org.orange.clock"] {
@@ -923,10 +906,8 @@ fn core_packages_and_packages_the_application_leaves_out_cannot_be_switched() {
     });
 
     // An application can still leave the base nodes out.
-    let options = HostOptions {
-        disabled_packages: [BASE_PACKAGE.to_owned(), "org.orange.clock".to_owned()].into(),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default()
+        .with_disabled_packages([BASE_PACKAGE.to_owned(), "org.orange.clock".to_owned()].into());
     let (host, _events) = Host::new(options).unwrap();
     assert_eq!(
         host.nodes()
@@ -1188,10 +1169,7 @@ fn packages_are_listed_and_a_removed_one_stays_removed() {
         std::thread::current().id()
     ));
     let _ = std::fs::remove_dir_all(&directory);
-    let options = || HostOptions {
-        package_dir: Some(directory.clone()),
-        ..HostOptions::default()
-    };
+    let options = || HostOptions::default().with_package_dir(Some(directory.clone()));
     let placeable = |host: &Host| {
         host.nodes().any(|node| {
             node.definition.definition.id.as_str() == REMEMBER && node.provider.is_some()
@@ -1350,11 +1328,8 @@ fn replacement_persists_new_variable_ids_even_when_the_values_are_equal() {
         std::thread::current().id()
     ));
     let _ = std::fs::remove_dir_all(&directory);
-    let (mut host, _) = Host::new(HostOptions {
-        state_dir: Some(directory.clone()),
-        ..HostOptions::default()
-    })
-    .unwrap();
+    let (mut host, _) =
+        Host::new(HostOptions::default().with_state_dir(Some(directory.clone()))).unwrap();
     let original = persistent_graph(1);
     let replacement = TOTAL + 2;
     let edit = original.replace(&id(TOTAL), &id(replacement));
@@ -1387,10 +1362,7 @@ fn persistent_variables_survive_a_restart_and_can_be_edited() {
     ));
     let _ = std::fs::remove_dir_all(&directory);
     let start = || {
-        let options = HostOptions {
-            state_dir: Some(directory.clone()),
-            ..HostOptions::default()
-        };
+        let options = HostOptions::default().with_state_dir(Some(directory.clone()));
         Host::new(options).unwrap().0
     };
     let text = persistent_graph(1);
@@ -1502,10 +1474,7 @@ fn persistent_shared_variables_are_stored_and_edited_through_the_host() {
         to_json(&from_json(&saved.to_string()).unwrap()).unwrap()
     };
     let start = || {
-        let options = HostOptions {
-            state_dir: Some(directory.clone()),
-            ..HostOptions::default()
-        };
+        let options = HostOptions::default().with_state_dir(Some(directory.clone()));
         let mut host = Host::new(options).unwrap().0;
         host.share_variables(&declaration(true)).unwrap();
         host
@@ -1513,11 +1482,8 @@ fn persistent_shared_variables_are_stored_and_edited_through_the_host() {
     {
         let mut host = start();
         assert_eq!(host.shared_variable(counter), Some(Value::I64(0)));
-        let (mut other, _) = Host::new(HostOptions {
-            state_dir: Some(directory.clone()),
-            ..HostOptions::default()
-        })
-        .unwrap();
+        let (mut other, _) =
+            Host::new(HostOptions::default().with_state_dir(Some(directory.clone()))).unwrap();
         assert!(matches!(
             other.share_variables(&declaration(true)),
             Err(HostError::State(_))
@@ -1612,10 +1578,7 @@ fn a_bundle_carries_a_document_with_its_packages_and_an_import_previews_what_is_
         std::thread::current().id()
     ));
     let _ = std::fs::remove_dir_all(&directory);
-    let options = HostOptions {
-        package_dir: Some(directory.clone()),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_package_dir(Some(directory.clone()));
     let (mut author, _events) = Host::new(options).unwrap();
     let key = author
         .install(&graph_package(I64, true).unwrap(), Grants::default())
@@ -1909,10 +1872,10 @@ fn package_access_is_kept_per_package_and_can_be_revoked() {
         std::thread::current().id()
     ));
     let _ = std::fs::remove_dir_all(&directory);
-    let options = || HostOptions {
-        package_dir: Some(directory.clone()),
-        plugin_http_hosts: Some(vec!["app-wide.example".into()]),
-        ..HostOptions::default()
+    let options = || {
+        HostOptions::default()
+            .with_package_dir(Some(directory.clone()))
+            .with_plugin_http_hosts(Some(vec!["app-wide.example".into()]))
     };
     let logging = Grants {
         log: true,

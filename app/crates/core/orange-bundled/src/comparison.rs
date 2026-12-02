@@ -22,43 +22,20 @@ use serde_json::json;
 
 use crate::{BindingError, CatalogError, KernelError, MathPackage};
 
-/// A comparison of two `$T` values producing `result: core/bool@1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Comparison {
-    Equal,
-    NotEqual,
-    Less,
-    LessOrEqual,
-    Greater,
-    GreaterOrEqual,
+operation_catalog! {
+    /// A comparison of two `$T` values producing `result: core/bool@1`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Comparison {
+        Equal => "org.orange.math/equal",
+        NotEqual => "org.orange.math/not-equal",
+        Less => "org.orange.math/less",
+        LessOrEqual => "org.orange.math/less-or-equal",
+        Greater => "org.orange.math/greater",
+        GreaterOrEqual => "org.orange.math/greater-or-equal",
+    }
 }
 
 impl Comparison {
-    pub const ALL: [Self; 6] = [
-        Self::Equal,
-        Self::NotEqual,
-        Self::Less,
-        Self::LessOrEqual,
-        Self::Greater,
-        Self::GreaterOrEqual,
-    ];
-
-    pub const fn definition_id(self) -> &'static str {
-        match self {
-            Self::Equal => "org.orange.math/equal",
-            Self::NotEqual => "org.orange.math/not-equal",
-            Self::Less => "org.orange.math/less",
-            Self::LessOrEqual => "org.orange.math/less-or-equal",
-            Self::Greater => "org.orange.math/greater",
-            Self::GreaterOrEqual => "org.orange.math/greater-or-equal",
-        }
-    }
-
-    /// The operation whose definition ID is exactly `id`.
-    pub fn from_definition_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.definition_id() == id)
-    }
-
     /// The language constraint `$T` declares: `eq` for (in)equality, otherwise
     /// `compare`, so one Greater than serves whole numbers, decimals, text and times.
     pub const fn constraint(self) -> Constraint {

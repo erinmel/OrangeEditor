@@ -19,6 +19,8 @@ const releaseTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(
 export function inspectConfig(config, metadata) {
   if (!config || typeof config.qualified !== 'boolean') throw new Error('Release configuration must declare qualified as a boolean.');
   if (config.unsigned_preview !== undefined && typeof config.unsigned_preview !== 'boolean') throw new Error('unsigned_preview must be a boolean when present.');
+  if (config.unsigned_stable !== undefined && typeof config.unsigned_stable !== 'boolean') throw new Error('unsigned_stable must be a boolean when present.');
+  if (config.unsigned_stable === true && config.unsigned_preview !== true) throw new Error('unsigned_stable needs unsigned_preview: it only widens which tags an unsigned release may use.');
   if (config.package === null && config.binary === null && !config.qualified) return null;
   if (!identifier.test(config.package ?? '') || !identifier.test(config.binary ?? '')) throw new Error('Configure an explicit release package and binary.');
   const member = metadata.packages.find(pkg => metadata.workspace_members.includes(pkg.id) && pkg.name === config.package);
@@ -33,14 +35,15 @@ function requireAdapters(exists) {
   }
 }
 
-/// A release from an annotated tag. An unsigned preview may only be a prerelease.
+/// A release from an annotated tag. An unsigned release may only be a prerelease unless
+/// the configuration also declares `unsigned_stable`.
 export function releasePlan(config, metadata, tag, exists) {
   const member = inspectConfig(config, metadata);
   if (!member || !config.qualified) throw new Error('Desktop release is not configured/qualified: add the real executable and complete packaging/signing/runtime qualification before releasing.');
   if (!member.license && !member.license_file) throw new Error('The release package needs a reviewed license declaration.');
   if (!releaseTag.test(tag) || tag.slice(1) !== member.version) throw new Error('Annotated v<version> release tag must match the executable package version.');
   const unsigned = config.unsigned_preview === true;
-  if (unsigned && !tag.includes('-')) throw new Error('An unsigned preview needs a prerelease tag such as v0.1.0-preview.1.');
+  if (unsigned && !tag.includes('-') && config.unsigned_stable !== true) throw new Error('An unsigned preview needs a prerelease tag such as v0.1.0-preview.1, or unsigned_stable in the release configuration.');
   requireAdapters(exists);
   return {package: config.package, binary: config.binary, version: member.version, unsigned};
 }

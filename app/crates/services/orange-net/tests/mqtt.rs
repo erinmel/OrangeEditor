@@ -312,10 +312,7 @@ fn text_pair(host: &Host, flow: FlowId) -> Option<Vec<String>> {
     }
 }
 fn host() -> Host {
-    let options = HostOptions {
-        secrets: Some(Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(Arc::new(Secrets)));
     Host::with_services(options, vec![orange_net::package()])
         .unwrap()
         .0

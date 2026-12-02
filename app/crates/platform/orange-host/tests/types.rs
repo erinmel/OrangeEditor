@@ -127,10 +127,7 @@ fn a_type_declaration_that_is_not_valid_stops_the_host_from_starting() {
         assert!(matches!(start(bad), Err(HostError::Start(_))));
     }
     // A disabled package's types are not registered and do not stop the host.
-    let options = HostOptions {
-        disabled_packages: [PACKAGE.to_owned()].into(),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_disabled_packages([PACKAGE.to_owned()].into());
     assert!(Host::with_services(options, vec![new().record("point", &[("x", "nope")])]).is_ok());
 }
 
@@ -210,10 +207,7 @@ fn point_known(host: &Host) -> bool {
 fn an_installed_package_brings_its_types_and_a_refused_one_leaves_none() {
     let store = std::env::temp_dir().join(format!("orange-host-types-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&store);
-    let options = || HostOptions {
-        package_dir: Some(store.clone()),
-        ..HostOptions::default()
-    };
+    let options = || HostOptions::default().with_package_dir(Some(store.clone()));
     let (mut host, _events) = Host::new(options()).unwrap();
     // A package whose graph does not keep its contract is refused; its type goes too.
     assert!(

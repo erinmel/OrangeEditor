@@ -11,6 +11,17 @@
 
 // Keep each operation and its stable definition ID in a single table. Its order
 // is also the public ALL order used when registering the catalogue.
+//
+// Every operation family (float, integer, text, JSON, collections, comparison,
+// nominal) declares its enum with this macro. To add a bundled node:
+// 1. add a `Variant => "org.orange.<family>/<slug>"` row to the family's table;
+// 2. give it ports where the family's `*_definitions` function builds them
+//    (usually an `input_ports` match), and its arm in the family's
+//    `Resolved*::evaluate`;
+// 3. add its Spanish and Japanese names (`name-org-orange-<family>-<slug>`) to
+//    `orange-host/locales/{es,ja}/nodes.ftl`. English is made from the ID unless
+//    `locales/en/nodes.ftl` overrides it. `orange-desktop`'s label test lists any
+//    node that still lacks a translation.
 macro_rules! operation_catalog {
     ($(#[$attr:meta])* pub enum $name:ident { $($variant:ident => $id:literal),+ $(,)? }) => {
         $(#[$attr])*
