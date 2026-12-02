@@ -59,11 +59,36 @@ impl Names {
         Self::of_body(host, document, document.root())
     }
 
+    /// [`Names::of_document`] followed by [`Names::without_ids`], without first
+    /// working out the ID endings it would drop: what a canvas uses on every edit.
+    pub fn of_document_without_ids(host: &Host, document: &orange_model::GraphDocument) -> Self {
+        let (nodes, variables) = Self::parts_of_body(document, document.root());
+        let called: BTreeMap<String, String> = Self::own_names(host, nodes).collect();
+        Self {
+            nodes: called.clone(),
+            called,
+            variables,
+        }
+    }
+
     pub(crate) fn of_body(
         host: &Host,
         document: &orange_model::GraphDocument,
         body: &orange_model::document::GraphBody,
     ) -> Self {
+        let (nodes, variables) = Self::parts_of_body(document, body);
+        Self::from_parts(host, nodes, variables)
+    }
+
+    /// Each node's ID, kind and own name, and each variable's ID, name and type.
+    #[expect(clippy::type_complexity, reason = "the two inputs of from_parts")]
+    fn parts_of_body<'a>(
+        document: &orange_model::GraphDocument,
+        body: &'a orange_model::document::GraphBody,
+    ) -> (
+        impl Iterator<Item = (String, String, Option<String>)> + 'a,
+        BTreeMap<String, (String, String)>,
+    ) {
         let nodes = body.nodes.values().map(|node| {
             (
                 node.id.to_string(),
@@ -84,16 +109,14 @@ impl Names {
                 )
             })
             .collect();
-        Self::from_parts(host, nodes, variables)
+        (nodes, variables)
     }
 
-    /// Names from each node's ID, kind and own name, and each variable's ID, name and
-    /// declared type.
-    fn from_parts(
+    /// Each node's ID with its own name, or else what its kind is called.
+    fn own_names(
         host: &Host,
         nodes: impl Iterator<Item = (String, String, Option<String>)>,
-        variables: BTreeMap<String, (String, String)>,
-    ) -> Self {
+    ) -> impl Iterator<Item = (String, String)> {
         let labels: BTreeMap<String, String> = host
             .nodes()
             .map(|info| {
@@ -103,12 +126,20 @@ impl Names {
                 )
             })
             .collect();
-        let mut nodes: Vec<(String, String)> = nodes
-            .map(|(id, kind, name)| {
-                let name = name.or_else(|| labels.get(&kind).cloned()).unwrap_or(kind);
-                (id, name)
-            })
-            .collect();
+        nodes.map(move |(id, kind, name)| {
+            let name = name.or_else(|| labels.get(&kind).cloned()).unwrap_or(kind);
+            (id, name)
+        })
+    }
+
+    /// Names from each node's ID, kind and own name, and each variable's ID, name and
+    /// declared type.
+    fn from_parts(
+        host: &Host,
+        nodes: impl Iterator<Item = (String, String, Option<String>)>,
+        variables: BTreeMap<String, (String, String)>,
+    ) -> Self {
+        let mut nodes: Vec<(String, String)> = Self::own_names(host, nodes).collect();
         let called: BTreeMap<String, String> = nodes.iter().cloned().collect();
         // In text, nodes that would be called the same are told apart by the end of
         // their ID.
@@ -615,6 +646,27 @@ mod tests {
         // A node the graph does not have is shown by its ID.
         let unknown: NodeId = "10000000-0000-4000-8000-0000000000ff".parse().unwrap();
         assert_eq!(names.node(&unknown), unknown.to_string());
+    }
+
+    /// The canvas shortcut names every node exactly as the full names without IDs do.
+    #[test]
+    fn names_without_ids_are_the_same_by_either_route() {
+        let (host, _events) = Host::new(HostOptions::default()).unwrap();
+        let mut draft = host.draft(&crate::new_document().unwrap()).unwrap();
+        for at in [0.0, 100.0, 200.0] {
+            let _ = host
+                .add_node(&mut draft, intrinsic::NUMBER, [at, 0.0])
+                .unwrap();
+        }
+        let _ = host
+            .add_node(&mut draft, "org.orange.math/add", [300.0, 0.0])
+            .unwrap();
+        let full = Names::of_document(&host, draft.document()).without_ids();
+        let quick = Names::of_document_without_ids(&host, draft.document());
+        assert_eq!(full.nodes, quick.nodes);
+        assert_eq!(full.called, quick.called);
+        assert_eq!(full.variables, quick.variables);
+        assert_eq!(quick.nodes.len(), 4);
     }
 
     #[test]

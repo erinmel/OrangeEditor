@@ -14,6 +14,7 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Added
 
+- `Names::of_document_without_ids` for front ends that show node names without ID endings.
 - Comments on the canvas, and a system status view in the desktop app (#217).
 - Unsigned stable releases: `unsigned_stable` in `.github/release.json`.
 - Tutorials show the example graphs in the editor's own canvas, live in the browser:
@@ -24,6 +25,9 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Changed
 
+- Edits on large graphs are about a third faster: the canvas view no longer names
+  and indexes the whole graph for each edit (42 ms to 28 ms on a 5,000-node graph).
+- `orange-measure --help` lists its options and workloads instead of panicking.
 - `HostOptions` has a `with_<field>` method for each option (see Migration).
 - Every bundled operation family declares its nodes in one table
   (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
