@@ -7,6 +7,8 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 build = "../../../build/locales.rs"
+# Every file in tests/ is a module of tests/main.rs, built as one test binary.
+autotests = false
 
 [dependencies]
 orange-bundled = { path = "../../core/orange-bundled", version = "=0.1.1-preview" }
@@ -32,3 +34,7 @@ orange-testkit = { path = "../../dev/orange-testkit", version = "=0.1.1-preview"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"

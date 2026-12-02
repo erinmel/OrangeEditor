@@ -4,16 +4,18 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {platforms} from './ci-platforms.mjs';
 
-test('ordinary coverage retains the three product platforms and both ARM64 hosts', () => {
+test('pull request coverage tests the three product platforms', () => {
   assert.deepEqual(platforms(false).include.map(p => p.host), [
     'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc', 'aarch64-apple-darwin',
-    'aarch64-unknown-linux-gnu', 'aarch64-pc-windows-msvc',
   ]);
 });
 
-test('extended coverage tests the same hosts, without Intel Macs', () => {
+test('full coverage adds both ARM64 hosts, without Intel Macs', () => {
   const extended = platforms(true).include;
-  assert.deepEqual(extended, platforms(false).include);
+  assert.deepEqual(extended.map(p => p.host), [
+    ...platforms(false).include.map(p => p.host),
+    'aarch64-unknown-linux-gnu', 'aarch64-pc-windows-msvc',
+  ]);
   assert.ok(!extended.some(p => p.host === 'x86_64-apple-darwin'));
   assert.equal(new Set(extended.map(p => p.os)).size, extended.length);
 });
