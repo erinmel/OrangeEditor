@@ -12,13 +12,13 @@ name = "orange"
 path = "src/main.rs"
 
 [dependencies]
-orange-audio = { path = "../../services/orange-audio", version = "=0.1.1-preview" }
-orange-host = { path = "../../platform/orange-host", version = "=0.1.1-preview" }
+orange-audio = { path = "../../services/orange-audio", version = "=0.2.0-preview" }
+orange-host = { path = "../../platform/orange-host", version = "=0.2.0-preview" }
 serde_json.workspace = true
-orange-files = { path = "../../services/orange-files", version = "=0.1.1-preview" }
-orange-vault = { path = "../../platform/orange-vault", version = "=0.1.1-preview" }
-orange-native = { path = "../../platform/orange-native", version = "=0.1.1-preview" }
-orange-net = { path = "../../services/orange-net", version = "=0.1.1-preview" }
+orange-files = { path = "../../services/orange-files", version = "=0.2.0-preview" }
+orange-vault = { path = "../../platform/orange-vault", version = "=0.2.0-preview" }
+orange-native = { path = "../../platform/orange-native", version = "=0.2.0-preview" }
+orange-net = { path = "../../services/orange-net", version = "=0.2.0-preview" }
 
 [lints]
 workspace = true
