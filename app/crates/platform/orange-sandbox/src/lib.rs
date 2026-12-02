@@ -14,9 +14,17 @@
 //! directory, is flushed and renamed over the target, so a reader or a crash sees the
 //! old file or the new one. [`replace_file`] does the same for a file the host owns
 //! outside any folder, such as a saved document.
+//!
+//! On a target with neither Unix nor Windows directory handles, such as a browser,
+//! every operation is refused with [`FsError::Unsupported`].
 // Product code reports failures as typed errors; each remaining panic is a documented
 // internal invariant (10, "Panic policy").
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+// The drops that release held handles early are no-ops where no handle exists.
+#![cfg_attr(
+    not(any(unix, windows)),
+    allow(clippy::drop_non_drop, reason = "no directory handles on this target")
+)]
 
 use std::io::{Read as _, Write};
 use std::path::{Path, PathBuf};

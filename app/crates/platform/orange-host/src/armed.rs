@@ -1,5 +1,6 @@
 //! Sources a flow's run arms with arguments, and the live values their providers
 //! publish (11 §10.5). Everything here runs on the flow's own thread.
+use crate::clock::Instant;
 use crate::{
     DefinitionRef, FlowEvent, FlowId, ServiceOperation,
     flow::Sink,
@@ -14,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What a source's provider delivers: firings of an entry, or values of a live node.
 pub(crate) enum Provider {

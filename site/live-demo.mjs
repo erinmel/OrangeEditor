@@ -10,7 +10,7 @@ export async function compileDemo(root, target, bindgen) {
   if (release !== 'wasm-bindgen 0.2.129') throw new Error('Expected wasm-bindgen 0.2.129, got ' + release);
 
   const messages = execFileSync('cargo', [
-    'build', '--release', '--locked', '--target', 'wasm32-unknown-unknown',
+    'build', '--profile', 'docs-web', '--locked', '--target', 'wasm32-unknown-unknown',
     '-p', crate, '--message-format=json-render-diagnostics',
   ], {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 16 * 1024 * 1024});
   const wasm = messages.trim().split('\n').map(line => JSON.parse(line))

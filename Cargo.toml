@@ -45,6 +45,8 @@ web-sys = "=0.3.106"
 # Operating-system credential stores (orange-vault only).
 # The editor interface. Fonts are built in so the library draws without a system font;
 # the window uses wgpu, with AccessKit for screen readers.
+# Instant and SystemTime in a browser, where std has no clock. Already in the tree through egui.
+web-time = "=1.1.0"
 egui = { version = "=0.37.0", default-features = false, features = ["default_fonts"] }
 egui-lucide = "=0.2.0"
 egui-phosphor = "=0.14.0"
@@ -128,3 +130,10 @@ codegen-units = 1
 inherits = "release"
 lto = false
 codegen-units = 16
+
+# The documentation's browser examples, built for size: every reader downloads them.
+[profile.docs-web]
+inherits = "release"
+opt-level = "z"
+lto = true
+strip = true

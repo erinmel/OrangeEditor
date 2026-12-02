@@ -41,9 +41,12 @@ picker response directly. The desktop gallery's `eframe`, WAV and output-device
 dependencies are example-only; its camera and video demos use `orange-media`. Meters consume host measurements and the
 frequency utilities take caller-owned filter state and caller-provided buffers.
 The documentation's browser examples use `orange-docs-web`, a development crate
-that draws the shared controls with eframe/WebGL on `wasm32-unknown-unknown`.
-Their input values are local to the demo. The editor's `orange-host`
-integration still requires the native host and its OS services.
+that draws the shared controls and the editor's own canvas with eframe/WebGL on
+`wasm32-unknown-unknown`. It opens checked-in example graphs in an `orange-host`
+built without its default `wasmtime` feature: there the host has no Wasm engine,
+worker threads or files, so it opens, previews and draws graphs but runs no flow
+and loads no package component. `orange-sandbox` refuses every operation on such
+a target. Nothing a reader changes in a browser example is saved.
 
 ## Layers
 
@@ -72,7 +75,7 @@ own; the Wasm guest interface (WIT) and its toolchain are in `sdk/`.
 | `orange-kernel` | The traits a node implementation provides: pure, entropy, effect |
 | `orange-bundled` | The shipped native nodes: math, logic, text, lists, JSON, comparisons, conversions |
 | `orange-packages` | Package archives, manifests, the install store, provider slots and the registry |
-| `orange-guest` | Wasm components on Wasmtime with fuel, epochs and memory limits |
+| `orange-guest` | Wasm components on Wasmtime with fuel, epochs and memory limits; without its default `wasmtime` feature, the same types with no engine |
 | `orange-native` | Loads native plugin libraries that export a `ServicePackage` |
 | `orange-sdk` | What a Rust plugin implements: nodes, triggers, live values, connection adapters |
 | `orange-sandbox` | File access confined to one directory |

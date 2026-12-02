@@ -1,5 +1,9 @@
-//! Browser-only controls example embedded in the OrangeEditor documentation.
+//! Browser-only examples embedded in the OrangeEditor documentation: the shared
+//! controls, and real graphs drawn by the editor's own canvas.
 #![cfg(target_arch = "wasm32")]
+
+mod graph;
+pub use graph::GraphView;
 
 use eframe::egui::{self, Ui};
 use eframe_web as eframe;
