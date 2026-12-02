@@ -28,6 +28,17 @@ static ALLOCATOR: counter::CountingAllocator = counter::CountingAllocator;
 
 type Workload = (&'static str, fn(Config) -> Row);
 
+const USAGE: &str = "\
+usage: orange-measure [--budget N] [--warmup N] [--warmup-seconds N] [--runs N] [--execution] [FILTER]
+
+Runs every workload whose name contains FILTER, in release builds for representative
+numbers. Besides the workloads below, FILTER selects the reports index-update,
+import-profile and ownership-memory (exact name), and authoring-compare,
+oversized-map-zone, oversized-json-literal, string-list-eq, disposed-run, w9,
+session-edit and analysis-worker (any part of the name).
+
+workloads:";
+
 const WORKLOADS: &[Workload] = &[
     ("scalar-chain", workloads::scalar_chain),
     ("host-inputs-384", workloads::host_inputs_384),
@@ -70,6 +81,13 @@ fn main() {
             "--warmup-seconds" => config.warmup_seconds = number("--warmup-seconds") as u64,
             "--runs" => config.runs = number("--runs"),
             "--execution" => execution = true,
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                for (name, _) in WORKLOADS {
+                    println!("  {name}");
+                }
+                return;
+            }
             _ if arg.starts_with('-') => panic!("unknown option: {arg}"),
             _ => filter = arg,
         }

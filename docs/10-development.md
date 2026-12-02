@@ -101,6 +101,12 @@ Current figures (Windows 11, release build, 5,000-node graph):
 | Graph view rebuild (only changed cards) | 9–11 ms |
 | Previews of what the edit touched | 0.6–9 ms |
 
+On a 4-core Linux cloud VM (2026-12-02) the same edit takes 28–31 ms, of which the
+graph view rebuild is 9–12 ms and the host edit 1–2 ms. A rewire next to an
+incomplete node in one 10,000-node generic chain still takes about 660 ms: the
+chain is one inference component, so the scoped check falls back to a full
+analysis. Ordinary graphs, such as 1,000 chains of 10 nodes, stay under 1 ms.
+
 Host bounds: at most 4,096 effects wait for a worker (`HostOptions::max_queued_effects`;
 past it a node fails with `host/Busy`); an observer that reads slowly loses telemetry,
 counted, but never a flow's lifecycle events.
