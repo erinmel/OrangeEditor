@@ -14,7 +14,9 @@ use orange_model::{GraphDocument, Value};
 /// the allocation only while an error, plan or result still needs it.
 #[derive(Debug, Clone, Eq)]
 pub enum FaultText {
+    /// Text compiled into the program.
     Static(&'static str),
+    /// Text a package supplied, shared rather than copied.
     Shared(Arc<str>),
 }
 impl PartialEq for FaultText {
@@ -23,6 +25,7 @@ impl PartialEq for FaultText {
     }
 }
 impl FaultText {
+    /// The text itself.
     pub fn as_str(&self) -> &str {
         match self {
             Self::Static(text) => text,
@@ -73,8 +76,11 @@ impl std::fmt::Display for FaultText {
 /// checks bounded identifiers and retains the original producer's node as provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelFault {
+    /// The stable fault code a graph can match, such as `core/OutOfRange`.
     pub code: FaultText,
+    /// The translated message's catalogue key, such as `core/count-out-of-range`.
     pub message_key: FaultText,
+    /// The English message, used when no catalogue has the key.
     pub message: &'static str,
 }
 impl KernelFault {
@@ -119,6 +125,7 @@ impl KernelFault {
 /// `fold` must fill every output with its declared type. Cancellation cannot interrupt
 /// a callback; untrusted/heavy implementations require a separately isolated backend.
 pub trait PureKernel: Debug + Send + Sync {
+    /// Computes the outputs from the inputs, both in the binding's port order.
     fn fold(&self, inputs: &[Value], outputs: &mut [Value]) -> Result<(), KernelFault>;
 }
 
@@ -128,8 +135,11 @@ pub trait PureKernel: Debug + Send + Sync {
 /// Debug reports port counts and never invokes the downstream kernel formatter.
 #[derive(Clone)]
 pub struct KernelBinding {
+    /// The data inputs, in the order the kernel receives their values.
     pub inputs: Box<[PortKey]>,
+    /// The data outputs, in the order the kernel fills them.
     pub outputs: Box<[PortKey]>,
+    /// The bound computation.
     pub kernel: Arc<dyn PureKernel>,
 }
 impl Debug for KernelBinding {
@@ -141,10 +151,13 @@ impl Debug for KernelBinding {
     }
 }
 
+/// Why a resolver could not bind a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ResolveError {
+    /// No kernel is registered for the node's exact provider.
     #[error("no kernel is available for the node")]
     Unavailable,
+    /// The node's ports, configuration or signature do not match what the kernel needs.
     #[error("the node violates the kernel's contract")]
     Contract,
     /// The provider is available but has no executable kernel for the node's resolved
@@ -185,9 +198,11 @@ impl<'a> BindingRequest<'a> {
             snapshot,
         })
     }
+    /// The node being bound.
     pub fn node(&self) -> NodeId {
         self.node.id
     }
+    /// The node's definition and its version.
     pub fn definition(&self) -> &'a DefinitionRef {
         &self.node.definition
     }
@@ -196,12 +211,15 @@ impl<'a> BindingRequest<'a> {
     pub fn provider(&self) -> Option<&ProviderKey> {
         self.provider.as_ref()
     }
+    /// The version of the node's configuration format.
     pub fn config_version(&self) -> u32 {
         self.node.config_version
     }
+    /// The node's configuration.
     pub fn config(&self) -> &'a ConfigValue {
         &self.node.config
     }
+    /// The node's fresh signature: its ports with their resolved types.
     pub fn signature(&self) -> &'a SignatureSnapshot {
         self.signature
     }
@@ -220,6 +238,7 @@ impl<'a> BindingRequest<'a> {
             .collect()
     }
 
+    /// The registry the node was validated against, for the binding to keep.
     pub fn snapshot(&self) -> &Arc<RegistrySnapshot> {
         &self.snapshot
     }
@@ -242,6 +261,7 @@ impl Debug for BindingRequest<'_> {
 /// A resolver sees only the [`BindingRequest`]: the facts of the one node it binds, never
 /// the rest of the document. Callers holding a whole document use [`ResolveInDocument`].
 pub trait PureKernelResolver {
+    /// Binds the pure node in `request`, or says why it cannot.
     fn resolve_binding(&self, request: &BindingRequest<'_>) -> Result<KernelBinding, ResolveError>;
 }
 
@@ -249,6 +269,7 @@ pub trait PureKernelResolver {
 /// implemented for every resolver and cannot be overridden, so the document never reaches
 /// a resolver.
 pub trait ResolveInDocument {
+    /// Builds `node`'s [`BindingRequest`] from `document` and resolves it.
     fn resolve(
         &self,
         document: &GraphDocument,
@@ -273,12 +294,14 @@ impl<T: PureKernelResolver + ?Sized> ResolveInDocument for T {
 /// Trusted host-owned deterministic stream for one resolved node invocation. This
 /// interface exposes no document, scheduler, OS source or other node stream.
 pub trait EntropySource {
+    /// The next 64 random bits of this invocation's stream.
     fn next_u64(&mut self) -> Result<u64, KernelFault>;
 }
 
 /// Trusted effect-free entropy operation. Unlike PureKernel it is never constant-folded;
 /// the caller supplies the correct seed/node/activation/invocation scope.
 pub trait EntropyKernel: Debug + Send + Sync {
+    /// Computes the outputs from the inputs, drawing randomness only from `entropy`.
     fn evaluate(
         &self,
         inputs: &[Value],
@@ -291,8 +314,11 @@ pub trait EntropyKernel: Debug + Send + Sync {
 /// not invoke the downstream kernel formatter.
 #[derive(Clone)]
 pub struct EntropyBinding {
+    /// The data inputs, in the order the kernel receives their values.
     pub inputs: Box<[PortKey]>,
+    /// The data outputs, in the order the kernel fills them.
     pub outputs: Box<[PortKey]>,
+    /// The bound computation.
     pub kernel: Arc<dyn EntropyKernel>,
 }
 impl Debug for EntropyBinding {
@@ -308,6 +334,7 @@ impl Debug for EntropyBinding {
 /// and seeded-entropy metadata before accepting this separate executable ABI. Like
 /// [`PureKernelResolver`], it sees only the [`BindingRequest`].
 pub trait EntropyKernelResolver: PureKernelResolver {
+    /// Binds the entropy node in `request`, or says why it cannot.
     fn resolve_entropy_binding(
         &self,
         request: &BindingRequest<'_>,
@@ -316,6 +343,7 @@ pub trait EntropyKernelResolver: PureKernelResolver {
 
 /// [`ResolveInDocument`] for entropy bindings.
 pub trait ResolveEntropyInDocument {
+    /// Builds `node`'s [`BindingRequest`] from `document` and resolves its entropy binding.
     fn resolve_entropy(
         &self,
         document: &GraphDocument,

@@ -1,4 +1,5 @@
 //! Shared control roles. Colors follow the host theme and the surrounding surface.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 use egui::{Button, ComboBox, InnerResponse, Response, Stroke, Ui};
 
 mod animation;

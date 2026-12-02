@@ -17,6 +17,8 @@
 // Product code reports failures as typed errors; each remaining panic is a documented
 // internal invariant (10, "Panic policy").
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+// Plugin authors build on this crate: every public item says what it is for.
+#![warn(missing_docs)]
 
 mod controls;
 mod lifecycle;
@@ -103,6 +105,8 @@ impl Renew {
     pub fn none() -> Self {
         Self(None)
     }
+    /// A renewal that hands each new secret to `keep(setting, current, secret)`: the
+    /// setting's pointer, the reference it held and the value to store.
     pub fn new(
         keep: impl Fn(&str, &str, &str) -> Result<(), SecretError> + Send + Sync + 'static,
     ) -> Self {
@@ -131,6 +135,7 @@ pub const SERVICE_PROVIDER: &str = "native";
 /// A live connection. The adapter that opened it defines what it holds; its nodes get
 /// it back through [`Session::as_any`]. Dropping the last reference closes it.
 pub trait Session: std::fmt::Debug + Send + Sync + 'static {
+    /// The session as [`Any`], so the adapter's nodes can downcast it to its own type.
     fn as_any(&self) -> &dyn Any;
     /// Called each time a flow that uses the session has started all of its triggers,
     /// so more than once for a session several flows share. A session that receives
@@ -160,7 +165,9 @@ pub trait Session: std::fmt::Debug + Send + Sync + 'static {
 /// One outbound message for [`Session::send_message`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
+    /// A UTF-8 text message.
     Text(Arc<str>),
+    /// A binary message.
     Binary(Arc<[u8]>),
 }
 
@@ -191,6 +198,7 @@ impl std::error::Error for MessageError {}
 /// `open` runs on the thread that opens a document and must not block on the network:
 /// an adapter that needs a handshake performs it on first use, from a worker.
 pub trait ConnectionAdapter: std::fmt::Debug + Send + Sync + 'static {
+    /// Opens a session from a connection's settings, or says why they cannot open one.
     fn open(&self, settings: &Map<String, Json>) -> Result<Arc<dyn Session>, String>;
     /// What the adapter is called and what it is for, for a person choosing one. The
     /// default is empty: an editor then names it from its kind.
@@ -268,7 +276,9 @@ pub struct SettingField {
     pub help: String,
     /// The unit typed in, such as `dBFS` or `ms`.
     pub unit: String,
+    /// The lowest value the setting accepts.
     pub min: f64,
+    /// The highest value the setting accepts.
     pub max: f64,
     /// What leaving it out means; `None` when that depends on other settings.
     pub default: Option<f64>,
@@ -310,7 +320,9 @@ pub struct SettingText {
 pub struct SettingToggle {
     /// The setting's name in the connection's settings object.
     pub setting: String,
+    /// What it is called, such as "Retain".
     pub label: String,
+    /// One sentence on what it does.
     pub help: String,
     /// What leaving it out means.
     pub default: bool,
@@ -325,6 +337,7 @@ pub struct SettingChoices {
     pub setting: String,
     /// What leaving the setting out means.
     pub unset: String,
+    /// The values the setting can take, such as device IDs.
     pub values: Vec<String>,
     /// What each of `values` is called, in the same order, when the value is an ID a
     /// person cannot read; empty shows the values themselves.
@@ -354,6 +367,7 @@ impl std::fmt::Debug for Call<'_> {
 /// The implementation of one asynchronous service node. It returns the node's data
 /// outputs in declared order, or a fault that takes the node's `failed` route.
 pub trait ServiceNode: Send + Sync + 'static {
+    /// Runs the node on a worker thread with its inputs, settings and session in `call`.
     fn run(&self, call: &Call<'_>) -> Result<Vec<Value>, KernelFault>;
     /// For a node made with [`ServicePackage::stream`]: opens its stream. An ordinary
     /// node has none.
@@ -471,6 +485,7 @@ impl<T> std::fmt::Debug for Listeners<T> {
     }
 }
 impl<T: Send + 'static> Listeners<T> {
+    /// No listeners yet.
     pub fn new() -> Self {
         Self::default()
     }
@@ -532,6 +547,7 @@ impl<T: Send + 'static> Listeners<T> {
 /// ends the stream; an error ends it with that fault. The value is dropped when the
 /// graph closes the stream or stops. Any iterator of item results is one.
 pub trait Items: Send + 'static {
+    /// The next item, `None` at the end, or the fault that ends the stream.
     fn next(&mut self) -> Option<Result<Value, KernelFault>>;
 }
 impl<I> Items for I
@@ -547,6 +563,7 @@ where
 /// (`core/stream@1<T>`). `open` runs on a worker thread like [`ServiceNode::run`] and
 /// returns the items; the node continues as soon as the stream is open.
 pub trait ServiceStream: std::fmt::Debug + Send + Sync + 'static {
+    /// Opens the stream for one run of the node.
     fn open(&self, call: &Call<'_>) -> Result<Box<dyn Items>, KernelFault>;
 }
 
@@ -590,9 +607,11 @@ impl Arguments {
             .iter()
             .find_map(|(input, value)| (input == name).then_some(value))
     }
+    /// Whether there are no inputs.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+    /// Each input's name and value, in declared order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.0.iter().map(|(name, value)| (name.as_str(), value))
     }
@@ -628,6 +647,7 @@ impl Publisher {
 /// data inputs, and started again (the previous guard dropped first) whenever those
 /// change. It must not block. Dropping the guard stops it.
 pub trait LiveSource: Send + Sync + 'static {
+    /// Starts publishing values through `publisher`; returns the guard that stops it.
     fn start(
         &self,
         session: Option<Arc<dyn Session>>,
@@ -644,6 +664,8 @@ pub trait LiveSource: Send + Sync + 'static {
 /// [`start`](Self::start), or [`start_with`](Self::start_with) for an entry whose own
 /// settings (its definition's `config_schema`) say how it fires.
 pub trait ServiceSource: Send + Sync + 'static {
+    /// Starts firing the entry through `emitter`; returns the guard that stops it. By
+    /// default it fails, for a source that implements only [`start_with`](Self::start_with).
     fn start(
         &self,
         session: Option<Arc<dyn Session>>,
@@ -1058,12 +1080,16 @@ pub struct ServicePackage {
 /// [`Value::Record`] with the fields in declared order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeDecl {
+    /// A record: a value with named fields.
     Record {
+        /// The type's name inside the package, such as `reading`.
         name: String,
         /// Each field's ID, its type and whether it may be absent.
         fields: Vec<(String, String, bool)>,
     },
+    /// An enum: one of several variants, each with an optional payload.
     Enum {
+        /// The type's name inside the package, such as `status`.
         name: String,
         /// Each variant's ID and the type of its payload, if it carries one.
         variants: Vec<(String, Option<String>)>,
@@ -1133,9 +1159,11 @@ impl ServicePackage {
     pub fn types(&self) -> &[TypeDecl] {
         &self.types
     }
+    /// The package ID, such as `org.example.shout`.
     pub fn id(&self) -> &str {
         &self.id
     }
+    /// The package version.
     pub fn version(&self) -> &str {
         &self.version
     }

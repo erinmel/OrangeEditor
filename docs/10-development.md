@@ -70,9 +70,11 @@ each regression found. There is no upfront fixture suite and no coverage target.
 
 ## Panic policy
 
-`orange-model`, `orange-compiler`, `orange-runtime` and `orange-bundled` warn on
-`clippy::unwrap_used` and `clippy::expect_used` in library code, and CI denies warnings.
-Tests, examples and `orange-measure` are exempt. Input, lifecycle and every other path
+Every library and application crate warns on `clippy::unwrap_used` and
+`clippy::expect_used` outside tests, and CI denies warnings. Tests, examples and the
+`dev` crates (`orange-measure`, `orange-docs-web`, `orange-plugin-example`, `orange-testkit`)
+are exempt. `orange-kernel` and `orange-sdk`, which plugin authors build on, also warn on
+`missing_docs`. Input, lifecycle and every other path
 that can fail returns a typed error. A panic remains only for an internal invariant,
 written as `#[expect(clippy::expect_used, reason = "...")]` that says why it cannot fail.
 Replacing such an invariant with a default would hide bugs.

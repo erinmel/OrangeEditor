@@ -547,6 +547,10 @@ fn append_band(
     let mut quad = |left, a: [f32; 4], right, b: [f32; 4], ink: Color32| {
         // Clamp the inner RMS layer to the signed extrema at both endpoints.
         for (index, opacity) in [(0, 0.55), (2, 1.0)] {
+            #[expect(
+                clippy::expect_used,
+                reason = "a waveform draws a bounded number of columns, far below u32::MAX vertices"
+            )]
             let base = u32::try_from(mesh.vertices.len()).expect("bounded waveform");
             for pos in [
                 pos2(left, a[index]),
