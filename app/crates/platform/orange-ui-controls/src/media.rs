@@ -9,11 +9,22 @@ pub trait CameraFrameSource {
     fn latest_frame(&mut self) -> Option<ColorImage>;
 }
 
-#[derive(Default)]
 pub struct CameraPreview {
     frame: Option<Arc<ColorImage>>,
     texture: Option<TextureHandle>,
+    /// Flips the preview and snapshots left to right, so the camera moves like a
+    /// mirror. On by default.
     pub mirrored: bool,
+}
+
+impl Default for CameraPreview {
+    fn default() -> Self {
+        Self {
+            frame: None,
+            texture: None,
+            mirrored: true,
+        }
+    }
 }
 
 impl std::fmt::Debug for CameraPreview {
@@ -563,6 +574,12 @@ fn snapshots_follow_the_display_mirror() {
         ..Default::default()
     };
     assert_eq!(preview.snapshot().unwrap().pixels, [white, black]);
+}
+
+#[cfg(test)]
+#[test]
+fn camera_previews_start_mirrored() {
+    assert!(CameraPreview::default().mirrored);
 }
 
 #[cfg(test)]

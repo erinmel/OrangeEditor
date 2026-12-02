@@ -49,6 +49,23 @@ notes explain the first-launch warnings on Windows and macOS.
 - Every bundled operation family declares its nodes in one table
   (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
 - Release qualification of the desktop package on Linux, Windows and macOS (#210–#213).
+- A camera opened at full resolution (`orange_media::CameraOptions::NATIVE`) now opens
+  `orange_media::default_camera_mode`: the highest resolution at the highest frame
+  rate. Among modes of about 30 fps or more (29.97 counts) it takes the largest size
+  at its highest rate, else the same among modes of 24 fps or more, else the largest
+  mode. A Logitech C920 opens 1920×1080 at 30 fps instead of its 2560×1472
+  still-photo mode at about 2 fps.
+- `orange_media::camera_modes` lists the sizes and frame rates a camera supports, and
+  `CameraOptions::with_mode` opens exactly one of them, without scaling frames. A mode
+  the camera does not offer fails with `MediaError::UnsupportedMode`. For pickers,
+  `CameraMode::resolution`, `camera_resolutions` (largest first), `camera_rates_at`
+  (fastest first) and `closest_camera_mode` (keeps the rate when the size changes)
+  group the list, and `Camera::mode` reports the mode a camera opened in. The
+  gallery's camera card has Resolution and Frame rate pickers filled from the selected
+  camera, shows the active mode and the frame rate the preview really shows, and
+  replaces the "Full camera resolution" checkbox.
+- Camera previews (`orange_ui_controls::media::CameraPreview`) start mirrored, so the
+  picture moves like a mirror; set `mirrored` to `false` for the camera's own view.
 - Native plugins: the `orange-native` and `export_plugin!` docs state that a plugin
   must not declare its own `#[global_allocator]`, since the application and the plugin
   free each other's memory. `orange-native` now denies unsafe operations without an
@@ -71,6 +88,10 @@ notes explain the first-launch warnings on Windows and macOS.
   `HostOptions { package_dir: Some(dir), ..HostOptions::default() }` with
   `HostOptions::default().with_package_dir(Some(dir))`; every field has a
   `with_<field>` method, and fields can still be assigned.
+- `orange_media::CameraOptions` is `#[non_exhaustive]` and has a new `mode` field.
+  Replace a struct literal with `CameraOptions::default()` or `CameraOptions::NATIVE`,
+  then `.with_mode(...)` to choose a mode; the size fields can still be assigned.
+  `MediaError` has a new `UnsupportedMode` variant, so exhaustive matches need an arm.
 
 ## 0.1.1-preview
 
