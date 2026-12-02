@@ -42,7 +42,9 @@ notes explain the first-launch warnings on Windows and macOS.
   must not declare its own `#[global_allocator]`, since the application and the plugin
   free each other's memory. `orange-native` now denies unsafe operations without an
   `unsafe` block and unsafe blocks without a SAFETY note, like the other crates with
-  unsafe code.
+  unsafe code. So does `orange-audio`.
+- CI also runs clippy on the Windows test leg, so Windows-only code (WASAPI capture,
+  Media Foundation, WIC, the screen color picker) is linted like the rest.
 
 ### Migration
 

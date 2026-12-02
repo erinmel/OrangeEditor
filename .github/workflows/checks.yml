@@ -242,6 +242,14 @@ jobs:
       - name: Run doctests
         shell: bash
         run: cargo test --workspace --doc --locked 2>&1 | tee "$RUNNER_TEMP/doctest.log"
+      # The quality job lints on Linux only. Windows-only code (WASAPI capture, Media
+      # Foundation, WIC, the screen color picker, the Windows file sandbox) holds most of
+      # the workspace's unsafe blocks, so its lints, such as undocumented_unsafe_blocks,
+      # run here too.
+      - name: Clippy on Windows-only code
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Refuse ignored tests
         shell: bash
         run: |
