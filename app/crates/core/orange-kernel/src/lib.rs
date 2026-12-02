@@ -6,6 +6,9 @@
 //!
 //! This crate depends only on the graph model, so a provider or a package loader
 //! needs neither the compiler nor the runtime.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+// Plugin authors build on this crate: every public item says what it is for.
+#![warn(missing_docs)]
 
 mod effects;
 mod kernel;

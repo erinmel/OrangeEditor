@@ -19,6 +19,7 @@ struct State {
 }
 
 impl Lifecycle {
+    /// Neither started nor stopped.
     pub fn new() -> Self {
         Self::default()
     }
@@ -33,10 +34,12 @@ impl Lifecycle {
         self.update(|state| state.stopped = true);
     }
 
+    /// Whether a flow has started the work.
     pub fn started(&self) -> bool {
         self.state().started
     }
 
+    /// Whether the work has been stopped for good.
     pub fn stopped(&self) -> bool {
         self.state().stopped
     }

@@ -540,6 +540,10 @@ fn cached_curve(
         .points
         .iter()
         .map(|&(sin, cos)| Biquad::cascade_db(&filters, sin, cos));
+    #[expect(
+        clippy::expect_used,
+        reason = "the grid is built with its origin point, so it is never empty"
+    )]
     let mut previous = samples.next().expect("frequency grid includes its origin");
     let mut anchor_db = previous;
     let mut values = vec![(0, previous)];

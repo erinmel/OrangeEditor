@@ -25,6 +25,8 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Changed
 
+- Every public item of `orange-kernel` and `orange-sdk` is documented, and both
+  crates now warn on missing docs. Every product crate follows the panic policy.
 - Edits on large graphs are about a third faster: the canvas view no longer names
   and indexes the whole graph for each edit (42 ms to 28 ms on a 5,000-node graph).
 - `orange-measure --help` lists its options and workloads instead of panicking.

@@ -2,6 +2,7 @@
 //!
 //! This is the smallest front end of `orange-host`. It exists so a graph can be run and
 //! controlled without an editor, and as the reference for how any front end attaches.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 mod commands;
 mod console;
 mod credentials;
