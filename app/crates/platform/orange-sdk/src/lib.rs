@@ -1343,6 +1343,11 @@ pub const PACKAGE_SYMBOL: &str = "orange_plugin_package";
 ///
 /// A native plugin runs inside the application with all of its rights; nothing limits
 /// what it does, and a panic in it ends the application. Use once per library.
+///
+/// The application frees the package this returns, and the two sides free each
+/// other's strings and vectors, so the library must not declare a
+/// `#[global_allocator]`: memory from one allocator freed by another is undefined
+/// behavior.
 #[macro_export]
 macro_rules! export_plugin {
     ($package:path) => {

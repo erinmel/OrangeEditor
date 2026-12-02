@@ -255,10 +255,11 @@ fn display_layout(reader: &IMFSourceReader, mut layout: Layout) -> Layout {
             if unsafe { media_type.GetBlob(key, &mut area, None) }.is_err() {
                 continue;
             }
-            let x = i16::from_le_bytes([area[2], area[3]]);
-            let y = i16::from_le_bytes([area[6], area[7]]);
-            let width = i32::from_le_bytes(area[8..12].try_into().unwrap());
-            let height = i32::from_le_bytes(area[12..16].try_into().unwrap());
+            let [_, _, x0, x1, _, _, y0, y1, w0, w1, w2, w3, h0, h1, h2, h3] = area;
+            let x = i16::from_le_bytes([x0, x1]);
+            let y = i16::from_le_bytes([y0, y1]);
+            let width = i32::from_le_bytes([w0, w1, w2, w3]);
+            let height = i32::from_le_bytes([h0, h1, h2, h3]);
             if x >= 0
                 && y >= 0
                 && width > 0

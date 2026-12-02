@@ -18,6 +18,13 @@
 //! That check cannot see dependency versions or features: a plugin must be built
 //! against the application's lockfile, or behavior is undefined. A panic inside a
 //! plugin ends the application. A loaded library stays loaded until the process ends.
+//!
+//! Both sides free memory the other allocated: the application frees the
+//! [`ServicePackage`] box a plugin returns, and strings, vectors and values cross in
+//! both directions. A plugin must therefore use the application's allocator, which is
+//! the system allocator Rust uses by default. A plugin that declares its own
+//! `#[global_allocator]` makes every such free undefined behavior, and the ABI check
+//! cannot detect it.
 // Product code reports failures as typed errors; each remaining panic is a documented
 // internal invariant (10, "Panic policy").
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]

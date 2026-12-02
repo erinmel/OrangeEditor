@@ -296,7 +296,11 @@ fn activate(pid: u32) -> windows::core::Result<IAudioClient> {
     }
     let (done, finished) = mpsc::sync_channel(1);
     let handler: IActivateAudioInterfaceCompletionHandler = Activated(done).into();
-    // SAFETY: every pointer passed lives until the completion is received below.
+    // SAFETY: the variant and handler are valid for the call. Windows reads the
+    // variant during the call and keeps only its blob, which is CoTaskMemAlloc memory
+    // it frees itself (Microsoft's application loopback sample also passes a variant
+    // that goes out of scope before completion). The handler is reference counted. So
+    // returning early on a timeout below leaves Windows nothing on this stack.
     unsafe {
         let operation = ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
