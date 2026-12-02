@@ -25,6 +25,8 @@ fn server(requests: usize) -> String {
 }
 
 /// The same server answering with another status code.
+// The fixture serves plain HTTP from a loopback listener.
+//noinspection HttpUrlsUsage
 fn server_with(requests: usize, status: u16) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -288,6 +290,8 @@ fn connections_that_cannot_work_are_refused_before_anything_runs() {
     assert_eq!(host.flows().count(), 0);
 }
 
+// The test uses a loopback fixture to exercise a failed TLS handshake.
+//noinspection HttpUrlsUsage
 #[test]
 fn an_https_connection_opens_and_a_failed_handshake_takes_the_failed_route() {
     let mut host = host();
@@ -548,6 +552,8 @@ impl orange_host::SecretStore for Secrets {
 
 /// Accepts one request, hands its head and body to the test and answers with bytes
 /// that are not text.
+// The fixture sends binary data over loopback HTTP.
+//noinspection HttpUrlsUsage
 fn binary_server() -> (String, std::sync::mpsc::Receiver<(String, Vec<u8>)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -583,10 +589,7 @@ fn binary_server() -> (String, std::sync::mpsc::Receiver<(String, Vec<u8>)>) {
 #[test]
 fn a_binary_request_carries_the_connections_credential_and_returns_bytes() {
     let (base_url, requests) = binary_server();
-    let options = HostOptions {
-        secrets: Some(std::sync::Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets)));
     let (mut host, _events) = Host::with_services(options, vec![orange_net::package()]).unwrap();
     let connection = |token: &str| {
         json!({"id": CONNECTION, "name": "api", "adapter": orange_net::HTTP_ADAPTER,
@@ -754,6 +757,8 @@ fn respond(mut stream: std::net::TcpStream, status: &str, body: &str) {
 /// A token endpoint and an API on one port. Each token request issues `token-<n>` with
 /// `expires_in`; the API accepts only the newest token and, while `reject` is set,
 /// answers 401 once even to that. Every request line and token form is recorded.
+// The fixture serves token and resource responses over loopback HTTP.
+//noinspection HttpUrlsUsage
 fn oauth_server(
     expires_in: u64,
 ) -> (
@@ -799,10 +804,7 @@ fn oauth_server(
 #[test]
 fn an_oauth_connection_gets_keeps_and_replaces_its_access_token() {
     let (url, log, reject) = oauth_server(3600);
-    let options = HostOptions {
-        secrets: Some(std::sync::Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets)));
     let (mut host, _events) = Host::with_services(options, vec![orange_net::package()]).unwrap();
     let mut connection = graph_connection(&url);
     connection["settings"]["oauth"] = json!({"token_url": format!("{url}/token"),
@@ -845,12 +847,9 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     // Tokens that expire at once make every request ask for a new one.
     let (url, log, _reject) = oauth_server(0);
     let mut host = Host::with_services(
-        HostOptions {
-            secrets: Some(std::sync::Arc::new(Kept(std::sync::Mutex::new(
-                "first-refresh".into(),
-            )))),
-            ..HostOptions::default()
-        },
+        HostOptions::default().with_secrets(Some(std::sync::Arc::new(Kept(
+            std::sync::Mutex::new("first-refresh".into()),
+        )))),
         vec![orange_net::package()],
     )
     .unwrap()
@@ -881,10 +880,7 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     // the sign-in survives a restart; the document still holds only the reference.
     let (url, log, _reject) = oauth_server(0);
     let kept = std::sync::Arc::new(Kept(std::sync::Mutex::new("stored-refresh".to_owned())));
-    let options = HostOptions {
-        secrets: Some(kept.clone()),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(kept.clone()));
     let mut host = Host::with_services(options, vec![orange_net::package()])
         .unwrap()
         .0;
@@ -905,10 +901,7 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     );
     assert_eq!(*kept.0.lock().unwrap(), "refresh-1");
     let mut host = Host::with_services(
-        HostOptions {
-            secrets: Some(std::sync::Arc::new(Secrets)),
-            ..HostOptions::default()
-        },
+        HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets))),
         vec![orange_net::package()],
     )
     .unwrap()
@@ -928,6 +921,8 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     });
 }
 
+// The test streams a response from its own loopback server.
+//noinspection HttpUrlsUsage
 #[test]
 fn a_streamed_response_reaches_the_graph_line_by_line_as_it_arrives() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

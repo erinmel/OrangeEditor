@@ -1,5 +1,6 @@
 //! Edits the shared body behind a local function call.
-use crate::canvas::{Canvas, CanvasResponse};
+use crate::canvas::{Canvas, CanvasCommentState, CanvasResponse};
+use crate::controls::{self, Action, Surface};
 use crate::i18n::{t, tf};
 use crate::{Editor, properties};
 use orange_host::intrinsic;
@@ -116,22 +117,62 @@ impl Editor {
         let (can_undo, can_redo) = document.draft.can_undo();
         let (mut back, mut undo, mut redo, mut save) = (false, false, false, false);
         ui.horizontal_wrapped(|ui| {
-            back = ui.button(t("back-to-graph")).clicked();
+            back = orange_ui_controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                true,
+                egui::Button::new(t("back-to-graph")),
+            )
+            .clicked();
             ui.heading(&body.name);
-            if ui.button(t("add-node-ellipsis")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                true,
+                egui::Button::new(t("add-node-ellipsis")),
+            )
+            .clicked()
+            {
                 body.search = body.search.is_none().then(NodeSearch::default);
                 body.insertion = None;
             }
-            if ui.button(t("fit-to-view")).clicked() {
+            if orange_ui_controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                true,
+                egui::Button::new(t("fit-to-view")),
+            )
+            .clicked()
+            {
                 body.canvas.fit();
             }
-            undo = ui
-                .add_enabled(can_undo, egui::Button::new(t("undo")))
-                .clicked();
-            redo = ui
-                .add_enabled(can_redo, egui::Button::new(t("redo")))
-                .clicked();
-            save = ui.button(t("save")).clicked();
+            undo = controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                can_undo,
+                egui::Button::new(t("undo")),
+            )
+            .clicked();
+            redo = controls::button(
+                ui,
+                Surface::Panel,
+                Action::Secondary,
+                can_redo,
+                egui::Button::new(t("redo")),
+            )
+            .clicked();
+            save = orange_ui_controls::button(
+                ui,
+                Surface::Panel,
+                Action::Primary,
+                true,
+                egui::Button::new(t("save")),
+            )
+            .clicked();
         });
         if back {
             ui.ctx().request_repaint();
@@ -164,11 +205,11 @@ impl Editor {
             let enter = ui.memory(|memory| memory.has_focus(id))
                 && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
             let new_search = search.choices.is_none();
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut search.query)
-                    .id(id)
-                    .char_limit(orange_ui_controls::MAX_SEARCH_CHARS)
-                    .hint_text(t("add-node-ellipsis")),
+            let field = controls::search(
+                ui,
+                "function-node-search",
+                &mut search.query,
+                t("add-node-ellipsis"),
             );
             if new_search {
                 field.request_focus();
@@ -183,20 +224,35 @@ impl Editor {
                 ));
                 search.revision = Some(revision);
             }
-            egui::ScrollArea::vertical()
-                .max_height(140.0)
-                .show(ui, |ui| {
-                    for (index, choice) in search.choices.iter().flatten().enumerate() {
-                        if ui
-                            .button(choice.label.as_str())
-                            .on_hover_text(choice.purpose.as_str())
-                            .clicked()
-                            || (index == 0 && enter)
-                        {
+            let choices = search.choices.as_deref().unwrap_or_default();
+            if enter {
+                add = choices.first().map(|choice| choice.definition.clone());
+            }
+            egui::ScrollArea::vertical().max_height(140.0).show_rows(
+                ui,
+                crate::palette::RESULT_ROW_HEIGHT,
+                choices.len(),
+                |ui, visible| {
+                    for choice in &choices[visible] {
+                        let row = ui
+                            .push_id(&choice.definition, |ui| {
+                                crate::palette::result_row(
+                                    ui,
+                                    &choice.label,
+                                    &choice.purpose,
+                                    None,
+                                    false,
+                                    crate::palette::ResultPreview::None,
+                                    Some(&choice.definition),
+                                )
+                            })
+                            .inner;
+                        if row.clicked() {
                             add = Some(choice.definition.clone());
                         }
                     }
-                });
+                },
+            );
         }
         if let Some(error) = &body.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -205,8 +261,18 @@ impl Editor {
             |node, port: &str| properties::stored_input_text(host, &document.draft, node, port);
         let response = ui
             .push_id(("function-body", &body.id), |ui| {
-                body.canvas
-                    .show_with_path_controls(ui, &body.view.graph, &[], false, Some(&stored))
+                body.canvas.show_with_path_controls(
+                    ui,
+                    &body.view.graph,
+                    &[],
+                    false,
+                    Some(&stored),
+                    CanvasCommentState {
+                        editing: None,
+                        focus: false,
+                        recent_colors: &[],
+                    },
+                )
             })
             .inner;
         if let Some((at, _)) = response.quick_add {

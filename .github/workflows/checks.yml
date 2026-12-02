@@ -89,9 +89,12 @@ jobs:
         name: Select explicit native architecture coverage
         env:
           EXTENDED: ${{ github.event_name == 'schedule' || inputs.extended == true }}
+          # Pull requests test three hosts; pushes, the schedule, release validation and
+          # extended manual runs add both ARM64 hosts (tools/ci-platforms.mjs).
+          ALL_HOSTS: ${{ github.event_name != 'pull_request' || inputs.extended == true }}
         shell: bash
         run: |
-          matrix=$(node tools/ci-platforms.mjs)
+          matrix=$(EXTENDED="$ALL_HOSTS" node tools/ci-platforms.mjs)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "extended=$EXTENDED" >> "$GITHUB_OUTPUT"
       - name: Core crates stay free of UI and engine frameworks
@@ -166,13 +169,20 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.policy.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Slower runners take nearly 20 minutes for the suite, and saving the dependency
+    # cache afterwards can take two more.
+    timeout-minutes: 30
     env:
       # Keep file/line backtraces and debug assertions; avoid full local-variable symbols.
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # Weekly/extended runs search four times deeper; PRs keep proptest's default 256.
       # Suites that pin their own case count are unchanged.
       PROPTEST_CASES: ${{ needs.policy.outputs.extended == 'true' && '1024' || '256' }}
+      NEXTEST_VERSION: 0.9.152
+      # Windows links with the LLVM linker shipped in the Rust toolchain instead of
+      # MSVC link.exe: much faster across the many test binaries. Other hosts ignore it.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,36 +207,84 @@ jobs:
           key: native-${{ matrix.os }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/dev' }}
-      - name: Run workspace tests, including doctests
+      # nextest runs every test binary in parallel and stops a hung test by name
+      # (.config/nextest.toml) instead of letting it use up the job's time. The
+      # prebuilt release takes seconds; building it with cargo install took 4-6 min.
+      - name: Install pinned cargo-nextest
         shell: bash
-        run: cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/test.log"
+        env:
+          HOST: ${{ matrix.host }}
+        run: |
+          case "$HOST" in
+            x86_64-unknown-linux-gnu)  asset=x86_64-unknown-linux-gnu  sum=d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a ;;
+            aarch64-unknown-linux-gnu) asset=aarch64-unknown-linux-gnu sum=ca1f81a5b86533eb45ab97e0064aa88e925e53aab9a698ca6331a7cad1f85f07 ;;
+            aarch64-apple-darwin)      asset=universal-apple-darwin    sum=2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76 ;;
+            x86_64-pc-windows-msvc)    asset=x86_64-pc-windows-msvc    sum=0384fc89a5a547d4fd5e183fcc101d31dba2837feafd8e64d5ea003a0ddb1941 ;;
+            aarch64-pc-windows-msvc)   asset=aarch64-pc-windows-msvc   sum=dfdfc60a235866dbd5330102194e8f9f4fe06a2c34f6810b79c3c7e768c718e3 ;;
+            *) echo "::error::No pinned cargo-nextest build for $HOST"; exit 1 ;;
+          esac
+          archive="cargo-nextest-$NEXTEST_VERSION-$asset.tar.gz"
+          dir="$RUNNER_TEMP/cargo-nextest"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --retry 3 --output "$dir/$archive" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$archive"
+          if command -v sha256sum >/dev/null; then hash=sha256sum; else hash='shasum -a 256'; fi
+          (cd "$dir" && echo "$sum  $archive" | $hash --check -)
+          # Beside cargo's own proxies, which every runner already has on PATH.
+          # Relative archive path: Git Bash's tar reads "D:\..." as a remote host.
+          bin=$(dirname "$(command -v cargo)")
+          (cd "$dir" && tar -xzf "$archive" -C "$bin")
+          cargo nextest --version | grep -F "cargo-nextest $NEXTEST_VERSION"
+      - name: Run workspace tests
+        shell: bash
+        run: cargo nextest run --workspace --locked --profile ci 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # nextest does not run doctests.
+      - name: Run doctests
+        shell: bash
+        run: cargo test --workspace --doc --locked 2>&1 | tee "$RUNNER_TEMP/doctest.log"
+      # The quality job lints on Linux only. Windows-only code (WASAPI capture, Media
+      # Foundation, WIC, the screen color picker, the Windows file sandbox) holds most of
+      # the workspace's unsafe blocks, so its lints, such as undocumented_unsafe_blocks,
+      # run here too.
+      - name: Clippy on Windows-only code
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Refuse ignored tests
+        shell: bash
+        run: |
+          ignored=$(cargo nextest list --workspace --locked --run-ignored only --message-format oneline --color never)
+          if [[ -n "$ignored" ]]; then
+            printf '%s\n' "$ignored"
+            echo "::error::Workspace tests include ignored tests."
+            exit 1
+          fi
+          if grep -Eq '^test result: .*; [1-9][0-9]* ignored;' "$RUNNER_TEMP/doctest.log"; then
+            echo "::error::Doctests reported ignored tests."
+            exit 1
+          fi
       - name: Summarize test results
         if: ${{ !cancelled() }}
         shell: bash
         env:
           OS: ${{ matrix.label }}
         run: |
-          grep -E '^test result:' "$RUNNER_TEMP/test.log" | awk -v os="$OS" '
-            { passed += $4; failed += $6; ignored += $8 }
-            END { printf "| %s | %d | %d | %d |\n", os, passed, failed, ignored }' > "$RUNNER_TEMP/row.md" || true
+          plain() { sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null || true; }
+          summary=$(plain "$RUNNER_TEMP/test.log" | grep -E '^ *Summary \[' | tail -n 1 | sed 's/^ *//')
           {
             echo "### Debug workspace tests on $OS"
-            echo "| OS | Passed | Failed | Ignored |"
-            echo "|---|---|---|---|"
-            cat "$RUNNER_TEMP/row.md"
-            grep -E '^test .* FAILED$' "$RUNNER_TEMP/test.log" | sed 's/^/- /' || true
+            echo "${summary:-No nextest summary; see the test step log.}"
+            plain "$RUNNER_TEMP/test.log" | grep -E '^ *(FAIL|TIMEOUT|SIGSEGV|SIGABRT|ABORT|LEAK-FAIL) ' | sed 's/^ */- /' | sort -u || true
           } >> "$GITHUB_STEP_SUMMARY"
-          if grep -Eq '^test result: .*; [1-9][0-9]* ignored;' "$RUNNER_TEMP/test.log"; then
-            echo "::error::Workspace tests reported ignored tests."
-            exit 1
-          fi
 
   optimized:
     name: 2 · behavior / release + examples
     needs: policy
     runs-on: ubuntu-24.04
-    # Extended runs (weekly and release validation) also run the whole optimized
-    # workspace suite, which takes about 15 minutes on its own.
+    # Uses the qualify profile (release optimisation without cross-crate LTO and with
+    # parallel codegen): the same behaviour, built much faster than thin LTO with one
+    # codegen unit. Extended runs (weekly and release validation) also run the whole optimized
+    # workspace suite in it.
     timeout-minutes: ${{ needs.policy.outputs.extended == 'true' && 60 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -245,20 +303,21 @@ jobs:
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/dev' }}
       - name: Optimized runtime and measurement regressions
-        run: cargo test -p orange-runtime -p orange-measure --release --locked
+        run: cargo test -p orange-runtime -p orange-measure --profile qualify --locked
       - name: Measurement regressions without the default feature
-        run: cargo test -p orange-measure --no-default-features --release --locked
+        run: cargo test -p orange-measure --no-default-features --profile qualify --locked
       - name: Embedding example behavior
-        run: cargo test --workspace --examples --release --locked
+        run: cargo test --workspace --examples --profile qualify --locked
       - name: Headless embedding smoke runs
         shell: bash
         run: |
           for example in headless_control headless_fork headless_authoring; do
-            cargo run -p orange-bundled --example "$example" --release --locked
+            cargo run -p orange-bundled --example "$example" --profile qualify --locked
           done
       - name: Full optimized workspace qualification on extended runs
         if: needs.policy.outputs.extended == 'true'
-        run: cargo test --workspace --release --locked
+        # Every crate runs, so one failure does not hide another.
+        run: cargo test --workspace --profile qualify --locked --no-fail-fast
 
   guest:
     name: 2 · guest / probe component from source
@@ -320,10 +379,56 @@ jobs:
           cargo check --workspace --all-targets --all-features --locked
           cargo check -p orange-measure --no-default-features --locked
 
+  api:
+    name: 2 · contract / public API
+    needs: policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PUBLIC_API_VERSION: 0.53.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.18.0
+      # cpal's ALSA backend (orange-audio) links the system library.
+      - name: Install ALSA development headers
+        # Only Ubuntu's own repositories are needed; the runner's Microsoft repository can
+        # refuse requests and fail the whole update.
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install --yes --no-install-recommends libasound2-dev
+      - name: Restore pinned cargo-public-api installation
+        id: public_api_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-public-api
+          key: cargo-public-api-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ env.PUBLIC_API_VERSION }}
+      - name: Install pinned cargo-public-api on cache miss
+        if: steps.public_api_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo install --locked --root "$RUNNER_TEMP/cargo-public-api" cargo-public-api --version "$PUBLIC_API_VERSION"
+      - name: Add pinned cargo-public-api to PATH
+        shell: bash
+        run: |
+          echo "$RUNNER_TEMP/cargo-public-api/bin" >> "$GITHUB_PATH"
+          test "$("$RUNNER_TEMP/cargo-public-api/bin/cargo-public-api" --version)" = "cargo-public-api $PUBLIC_API_VERSION"
+      - name: Cache rustdoc dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: public-api
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+      # The embedding crates' public API must match app/api; a change is recorded with
+      # `node tools/public-api.mjs --bless` in the same pull request.
+      - name: Public API of the embedding crates matches app/api
+        run: node tools/public-api.mjs
+
   rust:
     name: rust
     if: ${{ always() }}
-    needs: [quality, policy, supply_chain, test, optimized, guest, msrv]
+    needs: [quality, policy, supply_chain, test, optimized, guest, msrv, api]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -337,7 +442,7 @@ jobs:
             echo "| Stage | Job | Result |"
             echo "|---|---|---|"
             jq -r '
-              {quality: "1 quality", policy: "1 rules", supply_chain: "1 dependencies", test: "2 native behavior", optimized: "2 optimized behavior", guest: "2 guest component", msrv: "2 compatibility"} as $stage
+              {quality: "1 quality", policy: "1 rules", supply_chain: "1 dependencies", test: "2 native behavior", optimized: "2 optimized behavior", guest: "2 guest component", msrv: "2 compatibility", api: "2 contract"} as $stage
               | to_entries[]
               | "| \($stage[.key]) | \(.key) | \(if .value.result == "success" then "✅" else "❌" end) \(.value.result) |"' <<< "$NEEDS"
           } >> "$GITHUB_STEP_SUMMARY"

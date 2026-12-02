@@ -219,22 +219,8 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::remember_archive;
     use orange_host::{HostOptions, PackageKind};
-
-    fn remember_archive() -> Vec<u8> {
-        let manifest = include_bytes!("../../orange-cli/packages/remember/manifest.json");
-        let files = [
-            (
-                "nodes/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/nodes/remember.json").to_vec(),
-            ),
-            (
-                "graphs/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/graphs/remember.json").to_vec(),
-            ),
-        ];
-        orange_host::pack(manifest, &files).unwrap()
-    }
 
     fn store(name: &str) -> std::path::PathBuf {
         let directory = std::env::temp_dir().join(format!(
@@ -252,11 +238,8 @@ mod tests {
     #[test]
     fn a_shared_graph_brings_its_package_and_opens_with_its_wires() {
         let sender_store = store("sender");
-        let (mut sender, _) = Host::new(HostOptions {
-            package_dir: Some(sender_store.clone()),
-            ..HostOptions::default()
-        })
-        .unwrap();
+        let (mut sender, _) =
+            Host::new(HostOptions::default().with_package_dir(Some(sender_store.clone()))).unwrap();
         let _ = sender
             .install(&remember_archive(), Grants::default())
             .unwrap();
@@ -336,11 +319,8 @@ mod tests {
     #[test]
     fn the_shared_graph_dialog_installs_and_opens() {
         let sender_store = store("dialog");
-        let (mut sender, _) = Host::new(HostOptions {
-            package_dir: Some(sender_store.clone()),
-            ..HostOptions::default()
-        })
-        .unwrap();
+        let (mut sender, _) =
+            Host::new(HostOptions::default().with_package_dir(Some(sender_store.clone()))).unwrap();
         let _ = sender
             .install(&remember_archive(), Grants::default())
             .unwrap();

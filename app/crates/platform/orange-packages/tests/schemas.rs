@@ -350,6 +350,8 @@ fn install_refuses_a_dependency_with_another_digest() {
         .unwrap();
 }
 
+// The test checks rejection of an insecure update feed.
+//noinspection HttpUrlsUsage
 #[test]
 fn a_manifest_describes_itself_and_says_where_updates_are_announced() {
     let plain = parse(&manifest()).unwrap();

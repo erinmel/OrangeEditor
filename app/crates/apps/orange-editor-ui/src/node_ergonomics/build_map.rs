@@ -288,7 +288,15 @@ impl Editor {
                     edit.invalid = None;
                     edit.error = None;
                 }
-                if ui.button(t("build-map-add-pair")).clicked() {
+                if orange_ui_controls::button(
+                    ui,
+                    orange_ui_controls::Surface::Card,
+                    orange_ui_controls::Action::Secondary,
+                    true,
+                    egui::Button::new(t("build-map-add-pair")),
+                )
+                .clicked()
+                {
                     edit.rows.push([Some(String::new()), Some(String::new())]);
                     edit.invalid = None;
                     edit.error = None;

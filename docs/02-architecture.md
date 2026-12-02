@@ -3,7 +3,8 @@
 ## Embedding surface
 
 Use `orange-host` as the Rust application boundary. Create a `Host` with
-`HostOptions` and register application services with `Host::with_services`.
+`HostOptions` (start from `HostOptions::default()` and its `with_*` methods; the
+struct is `#[non_exhaustive]` so options can be added in a minor release) and register application services with `Host::with_services`.
 Use `Draft` and the host's authoring operations for edits, `GraphView` for
 rendering, and `Diagnostic` for validation. For running graphs, hold the returned
 `FlowId`, consume `Events`, and use the host for triggers, inspection and stop.
@@ -13,6 +14,8 @@ exercises this lifecycle. Use `orange-sdk` to provide node and connection servic
 These are the supported integration entry points. Pin the same OrangeEditor
 revision for all its Rust crates during the `0.x` series. Source compatibility
 is a goal for this surface, and planned breaking changes need a migration note.
+CI compares the public API of `orange-host`, `orange-sdk` and `orange-editor-ui` with
+the copy in `app/api`, so every change to it is reviewed.
 Internal compiler and runtime APIs, implementation crate re-exports, and Rust
 dynamic-library ABI are outside that promise. Versioned graph and package formats
 follow [12](12-graph-data-structures.md) and [04](04-expansion-plugins.md).
@@ -37,12 +40,18 @@ The default-enabled `icons` feature supplies the `UiIcon` adapter and its
 Material, Phosphor and Lucide assets. `native-dialogs` supplies an
 `rfd` adapter for file, multi-file and folder selection; a host may handle the
 picker response directly. The desktop gallery's `eframe`, WAV and output-device
-dependencies are example-only. Meters consume host measurements and the
+dependencies are example-only; its camera and video demos use `orange-media`. Meters consume host measurements and the
 frequency utilities take caller-owned filter state and caller-provided buffers.
 The documentation's browser examples use `orange-docs-web`, a development crate
-that draws the shared controls with eframe/WebGL on `wasm32-unknown-unknown`.
-Their input values are local to the demo. The editor's `orange-host`
-integration still requires the native host and its OS services.
+that draws the shared controls and the editor's own canvas with eframe/WebGL on
+`wasm32-unknown-unknown`. It opens checked-in example graphs in an `orange-host`
+built without its default `wasmtime` feature: there the host has no Wasm engine,
+threads or files. Each flow runs on the page's own thread instead: the viewer calls
+`Host::pump` every frame, which steps each flow until it has nothing ready, and
+effects run as they are issued. Readers run a graph and fire its manual entries;
+nodes that need a service package the browser host lacks, such as files, cannot
+run. No package component is loaded, and `orange-sandbox` refuses every operation
+on such a target. Nothing a reader changes in a browser example is saved.
 
 ## Layers
 
@@ -52,6 +61,7 @@ apps        orange-desktop   orange-editor-ui   orange-cli
 platform    orange-host ── orange-packages ── orange-guest (Wasm) ── orange-native (dll)
               │              orange-sdk   orange-vault   orange-sandbox
 services    orange-audio   orange-net   orange-files        (ServicePackages on orange-sdk)
+            orange-media                                     (cameras and video decoding)
               │
 core        orange-runtime ← orange-compiler ← orange-model    orange-kernel   orange-bundled
 dev         orange-testkit   orange-measure   orange-plugin-example
@@ -70,13 +80,14 @@ own; the Wasm guest interface (WIT) and its toolchain are in `sdk/`.
 | `orange-kernel` | The traits a node implementation provides: pure, entropy, effect |
 | `orange-bundled` | The shipped native nodes: math, logic, text, lists, JSON, comparisons, conversions |
 | `orange-packages` | Package archives, manifests, the install store, provider slots and the registry |
-| `orange-guest` | Wasm components on Wasmtime with fuel, epochs and memory limits |
+| `orange-guest` | Wasm components on Wasmtime with fuel, epochs and memory limits; without its default `wasmtime` feature, the same types with no engine |
 | `orange-native` | Loads native plugin libraries that export a `ServicePackage` |
 | `orange-sdk` | What a Rust plugin implements: nodes, triggers, live values, connection adapters |
 | `orange-sandbox` | File access confined to one directory |
 | `orange-vault` | Credentials in the operating system's store |
 | `orange-host` | The session every front end attaches to: drafts, flows, effects, services |
 | `orange-audio`, `orange-net`, `orange-files` | The base service packages |
+| `orange-media` | Cameras and video file decoding through the operating system's own media frameworks; no UI dependency |
 | `orange-editor-ui` | The egui editor as a library |
 | `orange-desktop`, `orange-cli` | The `orange-editor` window and the `orange` terminal runner |
 
@@ -102,7 +113,9 @@ own; the Wasm guest interface (WIT) and its toolchain are in `sdk/`.
    whole document and compiles it to data and control plans.
 5. **Run.** The document becomes a *flow*: one run on its own thread, driven against the
    host's clock. Flows share nothing mutable, so pausing or faulting one never holds
-   another.
+   another. A host made with `effect_workers` at 0, and every host in a browser,
+   starts no threads: its owner calls `Host::pump` from its own loop, once a frame,
+   and each flow takes its turns there, with effects run as they are issued.
 
 ## The host
 
@@ -132,7 +145,8 @@ own; the Wasm guest interface (WIT) and its toolchain are in `sdk/`.
   directory. A second host or an offline edit must acquire the same file lock before
   writing. A replacement with persistent variables writes the new declarations even
   when their current values equal the previous checkpoint's values.
-- **Packages** install, update and uninstall while the editor is open. A running flow
+- **Packages** install, update, turn off and on, and uninstall while the editor is
+  open; the base and clock nodes are core and always on. A running flow
   keeps the provider it was compiled with until it stops ([04](04-expansion-plugins.md)).
 
 ## Trust

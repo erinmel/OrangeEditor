@@ -1,3 +1,5 @@
+import process from 'node:process';
+import {Buffer} from 'node:buffer';
 import assert from 'node:assert/strict';
 import {readFile, stat} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
@@ -13,6 +15,7 @@ const catalogue = await readJson('nodes.json');
 const search = await readJson('search.json');
 const spanishSearch = await readJson('es/search.json');
 const sitemap = await read('sitemap.xml');
+assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
 const home = await read('index.html');
 const canonical = html => html.match(/rel="canonical" href="([^"]+)"/)?.[1];
 const base = new URL(canonical(home));
@@ -45,13 +48,14 @@ if (hasDemo) {
   assert.ok(source < controls.indexOf('id="load-controls-demo"'));
   assert.match(controls, /src="\.\.\/assets\/controls-demo\.mjs"/);
   const [glue, wasm] = demoAssets;
-  assert.match(await read('assets/controls/' + glue), /class ControlsDemo/);
-  const bytes = await readFile(new URL('assets/controls/' + wasm, root));
+  assert.match(await read('assets/live/' + glue), /class ControlsDemo/);
+  const bytes = await readFile(new URL('assets/live/' + wasm, root));
   assert.ok(WebAssembly.validate(bytes), 'Invalid browser Wasm');
 }
 for (const [file, slug] of references) {
   const html = await read('reference/' + slug + '/index.html');
   assert.ok(html.includes('/docs/' + file + '">View Markdown source'));
+  assert.doesNotMatch(html, /<(?:T|Cell|PlanType|Volatility|NodeId|VariableId)>/, file);
 }
 
 for (const path of paths) {
@@ -159,35 +163,57 @@ for (const page of [tutorial, spanishTutorial]) {
   assert.match(page, /nodes\/org\.orange\.json\/read-text\/1\//);
   assert.match(page, /<code>Studio mic<\/code>/);
 }
-if (requireNativePreviews) {
-  // Each guide shows the editor pictures it was written around, in both languages.
-  const pictures = {
-    'count-button-presses': ['editor-counter-properties', 'editor-counter-variables'],
-    'repeat-with-a-loop': ['power-loop-start'],
-    'run-a-graph-from-rust': ['counter-with-reset'],
-    'call-an-http-api': ['editor-http-connections', 'http-with-failure-handling', 'http-with-bounded-retry'],
-    'react-to-file-changes': ['editor-file-trigger', 'file-change-journal'],
-    'share-between-graphs': ['shared-score'],
-    'data-and-execution': ['json-extraction'],
-  };
+// Each guide shows the editor views it was written around, in both languages.
+const pictures = {
+  'count-button-presses': ['counter-variable', 'counter-trigger', 'counter-first-step', 'counter-decrement', 'editor-counter-properties', 'editor-counter-variables', 'counter-with-reset', 'json-extraction'],
+  'make-decisions': ['thermostat-buttons', 'thermostat-condition', 'thermostat-with-branch'],
+  'repeat-with-a-loop': ['power-loop-start', 'power-with-count'],
+  'read-json': ['weather-parse', 'weather-from-json'],
+  'time-and-events': ['watchdog-event', 'idle-watchdog'],
+  'automate-a-garden': ['garden-sensor', 'garden-timer', 'garden-decision', 'plant-watering'],
+  'mqtt': ['mqtt-garden'],
+  'run-a-graph-from-rust': ['counter-with-reset'],
+  'call-an-http-api': ['editor-http-connections', 'http-with-failure-handling', 'http-with-bounded-retry'],
+  'react-to-file-changes': ['editor-file-trigger', 'file-change-journal'],
+  'share-between-graphs': ['shared-score'],
+  'data-and-execution': ['json-extraction'],
+};
+if (hasDemo) {
+  // The editor's own canvas draws each one from a published example graph.
   for (const [slug, graphs] of Object.entries(pictures)) {
     for (const language of ['en', 'es']) {
-      const page = await read((language === 'es' ? 'es/' : '') + slug + '/index.html');
+      const folder = (language === 'es' ? 'es/' : '') + slug + '/';
+      const page = await read(folder + 'index.html');
+      assert.match(page, /src="[^"]*assets\/graph-view\.mjs"/, slug);
       for (const graph of graphs) {
-        assert.ok(page.includes('assets/tutorial-graphs/' + language + '/' + graph + '/light.png'), slug + ' ' + language + ' ' + graph);
+        const figure = page.match(new RegExp('<figure class="tutorial-graph graph-figure" data-view="' + graph +
+          '" data-graph="([^"]+)"[^>]*>[\\s\\S]*?</figure>'));
+        assert.ok(figure, slug + ' ' + language + ' ' + graph);
+        assert.match(figure[0], /<canvas tabindex="0" role="img" aria-label="[^"]+">/);
+        // Readers run the graph and fire its entries in the page.
+        assert.match(figure[0], /<button type="button" class="graph-view-run" aria-pressed="false" data-run="[^"]+" data-stop="[^"]+"/);
+        assert.match(figure[0], /<figcaption>[^<]+<a href="[^"]*examples\/#/);
+        const example = new URL(figure[1], new URL(folder, root));
+        assert.ok(Array.isArray(JSON.parse(await readFile(example, 'utf8')).nodes), example.href);
       }
     }
   }
-  for (const [language, page] of [['en', loopTutorial], ['es', spanishLoop]]) {
-    for (const theme of ['light', 'dark']) {
-      assert.ok(page.includes('assets/tutorial-graphs/' + language + '/power-with-count/' + theme + '.png'));
-    }
-  }
-  for (const [language, page] of [['en', tutorial], ['es', spanishTutorial]]) {
-    for (const graph of ['counter-first-step', 'counter-with-reset', 'json-extraction']) {
-      for (const theme of ['light', 'dark']) {
-        const file = 'assets/tutorial-graphs/' + language + '/' + graph + '/' + theme + '.png';
-        assert.ok(page.includes(file), file);
+  assert.match(await read('assets/graph-view.mjs'), /import\('\.\/live\/orange_docs_web\.js'\)/);
+  const glue = await read('assets/live/' + demoAssets[0]);
+  assert.match(glue, /class GraphView/);
+  assert.match(glue, /\bhalt\(\)/);
+} else if (requireNativePreviews) {
+  // Steps written for the live viewer, which the native exporter does not picture.
+  const stepsOnlyLive = ['counter-variable', 'counter-trigger', 'counter-decrement', 'thermostat-buttons',
+    'thermostat-condition', 'thermostat-with-branch', 'weather-parse', 'weather-from-json', 'watchdog-event',
+    'idle-watchdog', 'garden-sensor', 'garden-timer', 'garden-decision', 'plant-watering', 'mqtt-garden'];
+  for (const [slug, all] of Object.entries(pictures)) {
+    const graphs = all.filter(graph => !stepsOnlyLive.includes(graph));
+    for (const language of ['en', 'es']) {
+      const page = await read((language === 'es' ? 'es/' : '') + slug + '/index.html');
+      for (const graph of graphs) {
+        const file = 'assets/tutorial-graphs/' + language + '/' + graph + '/light.png';
+        assert.ok(page.includes(file), slug + ' ' + language + ' ' + graph);
         const bytes = await readFile(new URL(file, root));
         assert.ok(bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), file);
       }
@@ -195,7 +221,7 @@ if (requireNativePreviews) {
   }
 }
 assert.match(spanishTutorial, /rel="prev" href="\.\.\/getting-started\//);
-assert.match(spanishTutorial, /rel="next" href="\.\.\/repeat-with-a-loop\//);
+assert.match(spanishTutorial, /rel="next" href="\.\.\/make-decisions\//);
 for (const page of [loopTutorial, spanishLoop]) {
   assert.match(page, /nodes\/core\/count\/1\/#port-body/);
   assert.match(page, /<code>power = 81<\/code>/);
@@ -203,6 +229,12 @@ for (const page of [loopTutorial, spanishLoop]) {
 for (const page of [await read('run-a-graph-from-rust/index.html'), await read('es/run-a-graph-from-rust/index.html')]) {
   assert.match(page, /examples\/run_counter\.rs/);
   assert.match(page, /Counter = Some\(I64\(3\)\)/);
+}
+for (const page of [await read('game-loop/index.html'), await read('es/game-loop/index.html')]) {
+  // Guides quote compiled examples through snippet markers; none may survive the build.
+  assert.doesNotMatch(page, /snippet:/);
+  assert.match(page, />key_pressed\(/);
+  assert.match(page, /with_effect_workers\(/);
 }
 assert.match(branchPage, /Boolean that chooses the branch/);
 assert.match(branchPage, /<ul class="port-legend">/);

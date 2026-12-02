@@ -186,8 +186,17 @@ impl Draft {
     /// which the compiler never reads. Only places that changed are written, as one
     /// edit that can be undone. Returns whether anything moved.
     pub fn place(&mut self, places: &[(NodeId, [f32; 2])]) -> Result<bool, HostError> {
+        self.place_with_comments(places, &[])
+    }
+
+    /// Moves nodes and their grouped canvas comments in one undoable layout edit.
+    pub fn place_with_comments(
+        &mut self,
+        places: &[(NodeId, [f32; 2])],
+        comments: &[CanvasComment],
+    ) -> Result<bool, HostError> {
         let kept = self.document.editor().get("nodes");
-        let moved: Vec<DocCommand> = places
+        let mut moved: Vec<DocCommand> = places
             .iter()
             .filter(|(node, [x, y])| {
                 let here = kept.and_then(|places| places.get(node.to_string()));
@@ -196,9 +205,7 @@ impl Draft {
             })
             .map(|(node, at)| edit::place_command(*node, Some(*at)))
             .collect();
-        if moved.is_empty() {
-            return Ok(false);
-        }
+        self.append_comment_updates(comments, &mut moved)?;
         self.layout(moved)
     }
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Run the same locked acceptance checks from CI or a local checkout.
+import process from 'node:process';
 import {spawnSync} from 'node:child_process';
 import {createConnection, createServer} from 'node:net';
+import {clearTimeout, setTimeout} from 'node:timers';
 import {fileURLToPath} from 'node:url';
 
 const help = 'Usage: node tools/check-automation.mjs [--offline] [--network]';
@@ -39,12 +41,17 @@ async function checkLoopback() {
       listener.listen(0, '127.0.0.1', resolve);
     });
     await new Promise((resolve, reject) => {
-      const client = createConnection(listener.address().port, '127.0.0.1', () => {
+      const client = createConnection(listener.address().port, '127.0.0.1');
+      const timeout = setTimeout(() => client.destroy(new Error('loopback connection timed out')), 2000);
+      client.once('connect', () => {
+        clearTimeout(timeout);
         client.end();
         resolve();
       });
-      client.on('error', reject);
-      client.setTimeout(2000, () => client.destroy(new Error('loopback connection timed out')));
+      client.once('error', error => {
+        clearTimeout(timeout);
+        reject(error);
+      });
     });
   } finally {
     if (listener.listening) listener.close();

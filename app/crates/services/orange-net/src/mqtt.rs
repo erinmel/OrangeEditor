@@ -1194,6 +1194,8 @@ mod tests {
         }
     }
 
+    // The test supplies HTTP as an invalid MQTT scheme.
+    //noinspection HttpUrlsUsage
     #[test]
     fn settings_are_checked_when_a_document_opens() {
         let open = |json: Json| MqttAdapter.open(json.as_object().unwrap()).map(|_| ());

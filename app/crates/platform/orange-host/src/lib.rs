@@ -13,6 +13,13 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod armed;
+/// The standard clock, or the browser's where std has none.
+pub(crate) mod clock {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) use web_time::{Instant, SystemTime, UNIX_EPOCH};
+}
 mod authoring;
 mod clip;
 mod convert;
@@ -47,6 +54,7 @@ mod suggest;
 mod variables;
 mod view;
 
+use clock::{Instant, SystemTime, UNIX_EPOCH};
 use effects::Pool;
 use flow::{Context, Keep, Query, Shared, Sink};
 use graphs::{GraphNode, Graphs};
@@ -81,8 +89,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::thread;
 
 pub use convert::{Connected, Conversion};
 pub use declare::{AdapterInfo, Connection, Declarations, Variable, secret_name};
@@ -117,7 +124,7 @@ pub use orange_model::id::{ConnectionId, EdgeId, PortKey};
 pub use orange_model::id::{EventDeclId, GraphId, NodeId, TypeDeclId, TypeExpr, VariableId};
 pub use orange_model::validation::{Diagnostic, EditStats, SessionWork, Severity};
 pub use orange_packages::{
-    About, FeedError, PackageKey, PackageManifest, Release, UpdateFeed, UpdateSource,
+    About, FeedError, PackageId, PackageKey, PackageManifest, Release, UpdateFeed, UpdateSource,
 };
 pub use orange_runtime::EffectLease;
 pub use orange_runtime::{
@@ -129,7 +136,7 @@ pub use orange_sdk::{
     SettingField, SettingText, SettingToggle, TARGET, TypeDecl,
 };
 pub use orange_sdk::{Renew, SECRET_PREFIX, SecretError, SecretStore, is_secret_name};
-pub use organise::{Extraction, GROUP_COLORS, Group};
+pub use organise::{CanvasComment, Extraction, GROUP_COLORS, Group};
 pub use preview::Previewed;
 pub use search::{
     CONCEPTS, Found, Match, SEARCH_LANGUAGES, SearchQuery, SearchRank, UNLISTED, fold_search,
@@ -253,9 +260,27 @@ pub trait ConnectionAuthorizer: std::fmt::Debug + Send + Sync + 'static {
 }
 
 /// Sizes and limits of a host. Defaults suit an interactive session.
+///
+/// Start from [`HostOptions::default`] and change what the application needs with
+/// the `with_*` methods, or assign a field. New options can be added in a minor
+/// release without breaking a host, so the struct cannot be built with a literal
+/// outside this crate.
+///
+/// ```
+/// let options = orange_host::HostOptions::default()
+///     .with_package_dir(Some("packages".into()))
+///     .with_base_nodes(true);
+/// assert_eq!(options.effect_workers, 4);
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HostOptions {
     /// Threads that execute work runs hand to the host, kept while idle.
+    ///
+    /// `0` starts no threads at all: each flow and the work it hands the host run on
+    /// the thread that owns the [`Host`], which calls [`Host::pump`] to drive them, as
+    /// a game loop or a browser page does once a frame. A host built for the browser
+    /// (`wasm32`) always works this way.
     pub effect_workers: usize,
     /// Most such threads at once. While every thread is busy, as when sounds play to
     /// their end or a server is slow, the pool adds threads up to this many so other
@@ -283,9 +308,10 @@ pub struct HostOptions {
     /// operations) are registered. Without them a document can use only the core
     /// language and what the application and installed packages provide.
     pub base_nodes: bool,
-    /// IDs of packages this host leaves out when it starts, in addition to the ones
-    /// [`Host::set_enabled`] saved in [`package_dir`](Self::package_dir): the base
-    /// nodes ([`BASE_PACKAGE`]), service packages and installed packages alike.
+    /// IDs of packages the application leaves out of this host: the base nodes
+    /// ([`BASE_PACKAGE`]), service packages and installed packages alike. They are
+    /// listed by [`Host::packages`] but cannot be turned on; the user's own choices are
+    /// made with [`Host::set_enabled`].
     pub disabled_packages: BTreeSet<String>,
     /// Where packages holding the `files` grant keep their data: each gets the
     /// directory `<plugin_data_dir>/<package ID>` and can name nothing outside it.
@@ -339,6 +365,44 @@ impl Default for HostOptions {
     }
 }
 
+/// One `with_<field>` method per option: it replaces that field and returns the options.
+macro_rules! host_option_setters {
+    ($($setter:ident => $field:ident: $type:ty),+ $(,)?) => {
+        impl HostOptions {
+            $(
+                #[doc = concat!("These options with [`", stringify!($field), "`](Self::", stringify!($field), ") replaced.")]
+                #[must_use]
+                pub fn $setter(mut self, $field: $type) -> Self {
+                    self.$field = $field;
+                    self
+                }
+            )+
+        }
+    };
+}
+
+host_option_setters! {
+    with_effect_workers => effect_workers: usize,
+    with_max_effect_workers => max_effect_workers: usize,
+    with_inbox_capacity => inbox_capacity: usize,
+    with_event_capacity => event_capacity: usize,
+    with_max_queued_effects => max_queued_effects: usize,
+    with_turn_inputs => turn_inputs: usize,
+    with_turn_budget => turn_budget: usize,
+    with_run => run: RunOptions,
+    with_guest => guest: GuestLimits,
+    with_package_dir => package_dir: Option<PathBuf>,
+    with_base_nodes => base_nodes: bool,
+    with_disabled_packages => disabled_packages: BTreeSet<String>,
+    with_plugin_data_dir => plugin_data_dir: Option<PathBuf>,
+    with_plugin_http => plugin_http: Option<Arc<dyn HttpClient>>,
+    with_plugin_data_quota => plugin_data_quota: Option<u64>,
+    with_plugin_http_hosts => plugin_http_hosts: Option<Vec<String>>,
+    with_secrets => secrets: Option<Arc<dyn SecretStore>>,
+    with_connection_authorizer => connection_authorizer: Option<Arc<dyn ConnectionAuthorizer>>,
+    with_state_dir => state_dir: Option<PathBuf>,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum HostError {
@@ -368,6 +432,8 @@ pub enum HostError {
     Install(String),
     #[error("the package could not be removed: {0}")]
     Uninstall(String),
+    #[error("the package could not be turned off or on: {0}")]
+    Switch(String),
     #[error("the document could not be read: {0}")]
     Document(String),
     #[error("the document has {} blocking diagnostics", .0.len())]
@@ -464,6 +530,7 @@ fn semantic(json: &str) -> Result<String, HostError> {
 /// A document ready to run.
 struct Prepared {
     document: GraphDocument,
+    packages: graphs::PackageVersions,
     registry: Arc<RegistrySnapshot>,
     plan: Arc<orange_compiler::ControlPlan>,
     opened: Opened,
@@ -552,13 +619,14 @@ impl std::fmt::Debug for SharedConnection {
 
 struct Flow {
     info: FlowInfo,
+    packages: graphs::PackageVersions,
     manual_types: BTreeMap<NodeId, TypeExpr>,
     manual_registry: Arc<RegistrySnapshot>,
     manual_generation: Arc<()>,
     inbox: orange_runtime::RunInbox,
     sources: BTreeMap<EventDeclId, RunEventSource>,
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
+    worker: flow::Worker,
     /// Guards of the running service sources; dropping them stops the sources.
     feeds: Vec<flows::ActiveFeed>,
     /// The connections this flow holds, with the declarations they were opened from.
@@ -592,9 +660,21 @@ impl Flow {
     }
 
     fn wake(&self) {
-        if let Some(thread) = &self.thread {
-            thread.thread().unpark();
+        self.worker.wake();
+    }
+
+    /// Whether the host's owner steps this flow, instead of its own thread.
+    fn inline(&self) -> bool {
+        matches!(self.worker, flow::Worker::Inline(_))
+    }
+
+    /// The answer to a query this flow was given. An inline flow has answered by now
+    /// or will not.
+    fn answer<T>(&self, answer: &std::sync::mpsc::Receiver<T>) -> Result<T, ()> {
+        if self.inline() {
+            return answer.try_recv().map_err(drop);
         }
+        answer.recv().map_err(drop)
     }
 }
 
@@ -669,9 +749,17 @@ impl NodeInfo<'_> {
     }
 }
 /// ID under which [`Host::packages`] lists the bundled base nodes (arithmetic,
-/// comparison, text, collection and JSON operations) and [`Host::set_enabled`]
-/// switches them.
+/// comparison, text, collection and JSON operations). They are core: always on unless
+/// the application leaves them out.
 pub const BASE_PACKAGE: &str = "org.orange.base";
+
+/// The host's own clock nodes, registered with the base nodes and core like them.
+const CLOCK_PACKAGE: &str = "org.orange.clock";
+
+/// Whether package `id` is core: part of every host, never turned off by the user.
+fn is_core(id: &str) -> bool {
+    id == BASE_PACKAGE || id == CLOCK_PACKAGE
+}
 
 /// Where a package of a host comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -692,14 +780,18 @@ pub struct PackageInfo<'a> {
     pub id: &'a str,
     pub version: &'a str,
     pub kind: PackageKind,
-    /// Whether the package is in use now: its nodes are registered.
+    /// Whether the package is in use now: new documents can use its nodes.
     pub active: bool,
-    /// Whether a host started with the same options and directory uses the package.
-    /// It differs from `active` after [`Host::set_enabled`] until the next start.
+    /// Whether the package is turned on: neither turned off with [`Host::set_enabled`]
+    /// nor left out by the application ([`HostOptions::disabled_packages`]).
     pub enabled: bool,
-    /// The manifest of an active installed package: its `about` text, its `update`
-    /// source, its nodes and its digest. `None` for other kinds, and for an installed
-    /// package that is not active, whose archive this host did not read.
+    /// Whether [`Host::set_enabled`] can turn the package off and on. Core packages
+    /// ([`BASE_PACKAGE`] and the host's clock nodes) and packages the application
+    /// leaves out cannot be switched.
+    pub switchable: bool,
+    /// The manifest of an installed package: its `about` text, its `update` source,
+    /// its nodes and its digest. `None` for other kinds, and for an installed package
+    /// whose archive could not be read.
     pub manifest: Option<&'a PackageManifest>,
     name: Option<&'a str>,
     description: Option<&'a str>,
@@ -735,6 +827,22 @@ struct BuiltIn {
     name: Option<String>,
     description: Option<String>,
     update: Option<UpdateSource>,
+    /// A native package's provider, withdrawn from the registry while it is off; `None`
+    /// for the base nodes and for a package the application leaves out.
+    provider: Option<ProviderDescriptor>,
+    /// A native package's connection adapters, by kind.
+    adapters: Vec<(String, Arc<dyn ConnectionAdapter>)>,
+}
+
+/// An installed package that is turned off: its files and grants are kept, and its
+/// archive installs it again when it is turned on.
+#[derive(Debug)]
+struct Inactive {
+    id: String,
+    version: String,
+    manifest: Option<PackageManifest>,
+    /// The archive bytes, or why they could not be read.
+    archive: Result<Arc<[u8]>, String>,
 }
 
 /// `set-variable` as "Set variable".
@@ -772,10 +880,13 @@ pub struct Host {
     access: BTreeMap<(String, String), PackageAccess>,
     /// The base nodes and each service package the application was started with.
     built_in: Vec<BuiltIn>,
-    /// IDs of the packages a host started like this one leaves out.
+    /// IDs of the packages the user turned off, saved in the package directory.
     disabled: BTreeSet<String>,
-    /// Saved installed packages left out at start because they were disabled.
-    inactive: Vec<(String, String)>,
+    /// Installed packages that are turned off or left out by the application.
+    inactive: Vec<Inactive>,
+    /// The archive of each active installed package, by ID and version: what turning
+    /// it on again after it was turned off installs.
+    archives: BTreeMap<(String, String), Arc<[u8]>>,
     /// The shared variables, in declaration order.
     shared_variables: Vec<VariableId>,
     space: Arc<flow::Space>,
@@ -948,47 +1059,42 @@ impl Host {
                     .output("timestamp", "core/timestamp@1")
                     .build();
             packages.push(
-                ServicePackage::new(
-                    "org.orange.clock",
-                    orange_model::catalog::BUILT_IN_PACKAGE_VERSION,
-                )
-                .node(&definition, UtcTimestamp)
-                .map_err(|error| start(&error))?,
+                ServicePackage::new("org.orange.clock", BUILT_IN_PACKAGE_VERSION)
+                    .node(&definition, UtcTimestamp)
+                    .map_err(|error| start(&error))?,
             );
         }
-        let math = MathPackage::new(built_in_digest(
-            "orange-bundled",
-            orange_model::catalog::BUILT_IN_PACKAGE_VERSION,
-        ))
-        .map_err(|e| start(&e))?;
+        let math = MathPackage::new(built_in_digest("orange-bundled", BUILT_IN_PACKAGE_VERSION))
+            .map_err(|e| start(&e))?;
         let origin = HostOrigin::new(
             env!("CARGO_PKG_VERSION"),
-            built_in_digest(
-                "orange-host",
-                orange_model::catalog::BUILT_IN_PACKAGE_VERSION,
-            ),
+            built_in_digest("orange-host", BUILT_IN_PACKAGE_VERSION),
         )
         .map_err(|e| start(&e))?;
         let saved = match &options.package_dir {
             Some(directory) => persist::load(directory).map_err(HostError::Storage)?,
             None => Vec::new(),
         };
-        let mut disabled = options.disabled_packages.clone();
+        // What the user turned off. Core packages are always on, whatever an older
+        // list says.
+        let mut disabled = BTreeSet::new();
         if let Some(directory) = &options.package_dir {
             disabled.extend(persist::disabled(directory).map_err(HostError::Storage)?);
         }
+        disabled.retain(|id| !is_core(id));
+        let left_out = &options.disabled_packages;
         let mut builder = RegistryBuilder::core(origin);
-        if let Some(types) = package_types(&packages, &disabled).map_err(HostError::Start)? {
+        if let Some(types) = package_types(&packages, left_out).map_err(HostError::Start)? {
             builder = builder.types(Arc::new(types));
         }
-        let base_nodes = options.base_nodes && !disabled.contains(BASE_PACKAGE);
+        let base_nodes = options.base_nodes && !left_out.contains(BASE_PACKAGE);
         if base_nodes {
             builder = math.register(builder).map_err(|e| start(&e))?;
         }
         let mut services = Services::default();
         let mut built_in = vec![BuiltIn {
             id: BASE_PACKAGE.to_owned(),
-            version: orange_model::catalog::BUILT_IN_PACKAGE_VERSION.to_owned(),
+            version: BUILT_IN_PACKAGE_VERSION.to_owned(),
             kind: PackageKind::Base,
             active: base_nodes,
             name: Some("Base nodes".to_owned()),
@@ -997,28 +1103,40 @@ impl Host {
                     .to_owned(),
             ),
             update: None,
+            provider: None,
+            adapters: Vec::new(),
         }];
-        built_in.extend(packages.iter().map(|package| {
-            BuiltIn {
-                id: package.id().to_owned(),
-                version: package.version().to_owned(),
-                kind: PackageKind::Native,
-                active: !disabled.contains(package.id()),
-                name: package.name().map(str::to_owned),
-                description: package.description().map(str::to_owned),
-                // A source that breaks the manifest rules is not offered.
-                update: package
-                    .update_source()
-                    .and_then(|(feed, key)| UpdateSource::new(feed, None, key).ok()),
-            }
-        }));
         let mut adapters = BTreeMap::new();
         let mut presentations = BTreeMap::new();
         let mut replacements = Replacements::new();
         // Each package's own text in other languages, beside the host's.
         let mut catalogs = Catalogs::built_in().clone();
         for package in &packages {
-            if disabled.contains(package.id()) {
+            let left_out = left_out.contains(package.id());
+            // A package the user turned off is registered without its provider, so
+            // turning it on publishes the provider again.
+            let on = !left_out && !disabled.contains(package.id());
+            let mut native = BuiltIn {
+                id: package.id().to_owned(),
+                version: package.version().to_owned(),
+                kind: PackageKind::Native,
+                active: on,
+                name: package.name().map(str::to_owned),
+                description: package.description().map(str::to_owned),
+                // A source that breaks the manifest rules is not offered.
+                update: package
+                    .update_source()
+                    .and_then(|(feed, key)| UpdateSource::new(feed, None, key).ok()),
+                provider: None,
+                adapters: package
+                    .adapters()
+                    .iter()
+                    .map(|(kind, adapter)| (kind.clone(), Arc::clone(adapter)))
+                    .collect(),
+            };
+            if left_out {
+                native.adapters.clear();
+                built_in.push(native);
                 continue;
             }
             presentations.extend(package.presentations().iter().cloned());
@@ -1056,15 +1174,21 @@ impl Host {
                 let _ = provider
                     .specializations
                     .insert(definition.definition.clone(), vec![Default::default()]);
-                builder = builder
-                    .definition(definition.clone())
-                    .new_binding_default(definition.definition.clone(), key.clone());
+                builder = builder.definition(definition.clone());
+                if on {
+                    builder =
+                        builder.new_binding_default(definition.definition.clone(), key.clone());
+                }
             }
-            builder = builder.provider(provider);
+            if on {
+                builder = builder.provider(provider.clone());
+                for (kind, adapter) in &native.adapters {
+                    let _ = adapters.insert(kind.clone(), Arc::clone(adapter));
+                }
+            }
+            native.provider = Some(provider);
+            built_in.push(native);
             services.add(&key, package);
-            for (kind, adapter) in package.adapters() {
-                let _ = adapters.insert(kind.clone(), Arc::clone(adapter));
-            }
         }
         let base = builder.build().map_err(|e| start(&e))?;
         // A newly placed node needs a provider to bind to. Built-in nodes that have
@@ -1122,6 +1246,7 @@ impl Host {
             built_in,
             disabled,
             inactive: Vec::new(),
+            archives: BTreeMap::new(),
             shared_variables: Vec::new(),
             space: Arc::default(),
             pool,
@@ -1139,9 +1264,22 @@ impl Host {
         let mut host = host;
         for package in saved {
             if let Some((id, version)) = &package.key
-                && host.disabled.contains(id)
+                && (host.disabled.contains(id) || host.options.disabled_packages.contains(id))
             {
-                host.inactive.push((id.clone(), version.clone()));
+                let archive = package.archive.map(Arc::<[u8]>::from);
+                let manifest = archive
+                    .as_ref()
+                    .ok()
+                    .and_then(|archive| packages::read_manifest(archive).ok());
+                let _ = host
+                    .access
+                    .insert((id.clone(), version.clone()), package.access);
+                host.inactive.push(Inactive {
+                    id: id.clone(),
+                    version: version.clone(),
+                    manifest,
+                    archive,
+                });
                 continue;
             }
             let installed = package
@@ -1335,22 +1473,30 @@ impl Host {
     /// Decodes a saved document and links the graph-implemented package nodes it uses.
     fn linked(&self, json: &str) -> Result<GraphDocument, HostError> {
         self.link_document(Self::decode_document(json)?)
+            .map(|(document, _)| document)
     }
 
     fn decode_document(json: &str) -> Result<GraphDocument, HostError> {
         from_json(json).map_err(|error| HostError::Document(error.to_string()))
     }
 
-    fn link_document(&self, mut linked: GraphDocument) -> Result<GraphDocument, HostError> {
+    fn link_document(
+        &self,
+        mut linked: GraphDocument,
+    ) -> Result<(GraphDocument, graphs::PackageVersions), HostError> {
         let document = |error: &dyn std::fmt::Display| HostError::Document(error.to_string());
-        if !self.graphs.is_empty() {
+        let packages = if self.graphs.is_empty() {
+            graphs::PackageVersions::new()
+        } else {
             let admitted = to_json(&linked).map_err(|error| document(&error))?;
             let mut saved = serde_json::from_str(&admitted).map_err(|error| document(&error))?;
-            graphs::link(&mut saved, &self.graphs, admitted.len()).map_err(HostError::Document)?;
+            let packages = graphs::link(&mut saved, &self.graphs, admitted.len())
+                .map_err(HostError::Document)?;
             linked = Self::decode_document(&saved.to_string())?;
-        }
+            packages
+        };
         let _ = self.replace_definitions(&mut linked)?;
-        Ok(linked)
+        Ok((linked, packages))
     }
 
     /// Rebuilds the nodes of `document` whose definitions a package replaced and this
@@ -1446,9 +1592,7 @@ impl Drop for Host {
             flow.wake();
         }
         for flow in self.flows.values_mut() {
-            if let Some(thread) = flow.thread.take() {
-                let _ = thread.join();
-            }
+            flow.worker.join();
         }
     }
 }

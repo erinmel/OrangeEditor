@@ -468,8 +468,86 @@ impl Info {
     }
 }
 
+/// Targets without a directory-handle API, such as the browser: every operation is
+/// refused with [`FsError::Unsupported`], so a folder grant there reaches nothing.
 #[cfg(not(any(unix, windows)))]
-compile_error!("orange-sandbox supports Unix and Windows targets only");
+mod unsupported {
+    use super::{Access, Dir, FsError, Info};
+    use std::ffi::OsString;
+    use std::fs::File;
+    use std::path::Path;
+
+    pub(crate) type RootIdentity = Dir;
+
+    impl Dir {
+        pub(crate) fn root(_: &Path) -> Result<Self, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn child(&self, _: &str) -> Result<Self, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn duplicate(&self) -> Result<Self, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn create_dir(&self, _: &str) -> Result<(), FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn stat(&self, _: &str) -> Result<Info, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn info(&self) -> Result<Info, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn open(&self, _: &str, _: Access) -> Result<File, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn create_new(&self, _: &str) -> Result<File, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn rename(&self, _: &str, _: &Self, _: &str) -> Result<(), FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn remove_file(&self, _: &str) -> Result<(), FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn remove_dir(&self, _: &str) -> Result<(), FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn visit_names(
+            &self,
+            _: impl FnMut(OsString) -> Result<(), FsError>,
+        ) -> Result<(), FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn identify_root(_: &Path) -> Result<RootIdentity, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn matches_root(&self, _: &RootIdentity) -> Result<bool, FsError> {
+            Err(FsError::Unsupported)
+        }
+
+        pub(crate) fn sync(&self) {}
+
+        pub(crate) fn same(&self, _: &Self) -> Result<bool, FsError> {
+            Err(FsError::Unsupported)
+        }
+    }
+}
+#[cfg(not(any(unix, windows)))]
+pub(crate) use unsupported::RootIdentity;
 
 /// Whether `path` names a file or directory; used where a [`Dir`] cannot be had.
 pub(crate) fn exists(path: &Path) -> bool {

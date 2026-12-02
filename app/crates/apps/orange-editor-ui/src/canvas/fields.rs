@@ -5,7 +5,7 @@
 use super::card::FieldOf;
 use super::settings;
 use super::*;
-use crate::controls::{Dropdown as _, Surface};
+use crate::controls::Surface;
 use crate::properties::{
     choose_http_method, http_request_variant, input_caption, watch_field_label, watch_number_value,
 };
@@ -962,6 +962,7 @@ impl Canvas {
                                 id.with("steps"),
                                 Surface::Card,
                                 zoom,
+                                [t("step-decrease"), t("step-increase")],
                             ) {
                                 let next = crate::properties::stepper_value(
                                     stepper,
@@ -1411,46 +1412,33 @@ impl Canvas {
             }
             return None;
         }
-        let pixels = self
-            .number_drag
-            .as_ref()
-            .filter(|(at, name, _)| *at == node && name == key)
-            .map(|(_, _, pixels)| *pixels);
-        let shown = match pixels {
-            Some(pixels) => Some(stepped(value.or(default), pixels, whole, ty)),
-            None => value.map(str::to_owned),
-        };
-        let touched = number_field(ui, slot, id, shown.as_deref(), default, unit);
-        touched.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, touched.enabled(), label)
-        });
-        if touched.clicked() {
-            self.number_drag = None;
-            let typed = if ty == "core/duration@1" {
-                value.or(default)
-            } else {
-                value
-            };
-            let typed = typed.unwrap_or_default().to_owned();
-            self.typing = Some((node, key.to_owned(), typed, false));
-            return None;
+        use orange_ui_controls::fields::{DragNumberEvent, drag_number, drag_number_preview};
+        let pixels = drag_number_preview(ui, id);
+        let shown = pixels
+            .map(|pixels| stepped(value.or(default), pixels, whole, ty))
+            .or_else(|| value.map(str::to_owned));
+        let (touched, event) = drag_number(ui, slot, id, label, t("number-drag-hint"));
+        paint_number_field(ui, slot, &touched, shown.as_deref(), default, unit);
+        match event? {
+            DragNumberEvent::Type => {
+                let typed = if ty == "core/duration@1" {
+                    value.or(default)
+                } else {
+                    value
+                };
+                self.typing = Some((
+                    node,
+                    key.to_owned(),
+                    typed.unwrap_or_default().to_owned(),
+                    false,
+                ));
+                None
+            }
+            DragNumberEvent::Commit(pixels) => {
+                let text = stepped(value.or(default), pixels, whole, ty);
+                (Some(text.as_str()) != value).then_some(text)
+            }
         }
-        if touched.drag_started() {
-            self.number_drag = Some((node, key.to_owned(), 0.0));
-        }
-        if touched.dragged()
-            && let Some((_, _, pixels)) = self.number_drag.as_mut()
-        {
-            *pixels += touched.drag_delta().x;
-            return None;
-        }
-        if touched.drag_stopped() {
-            self.number_drag = None;
-            return pixels
-                .map(|pixels| stepped(value.or(default), pixels, whole, ty))
-                .filter(|text| Some(text.as_str()) != value);
-        }
-        None
     }
 
     pub(crate) fn duration_input(
@@ -1619,25 +1607,20 @@ fn dropdown(
     let colors = Palette::of(ui);
     let _ = ui.scope_builder(UiBuilder::new().max_rect(slot).id_salt(id), |ui| {
         styled(ui, zoom);
-        ui.spacing_mut().icon_width = 12.0 * zoom;
-        ui.spacing_mut().icon_spacing = 4.0 * zoom;
         let selection = if dim {
             egui::RichText::new(text).color(colors.weak)
         } else {
             egui::RichText::new(text).color(colors.text).strong()
         };
-        let response = egui::ComboBox::from_id_salt("dropdown")
-            .width(slot.width())
-            .height(320.0)
-            .wrap_mode(egui::TextWrapMode::Truncate)
-            .selected_text(selection)
-            .show_select(ui, Surface::Card, |ui| {
-                ui.style_mut().override_font_id = None;
-                ui.set_min_width(slot.width() / zoom.max(0.5));
-                list(ui);
-            })
-            .response;
-        response.on_hover_text(text).accessible_name(label);
+        orange_ui_controls::fields::positioned_dropdown(
+            ui,
+            slot.width(),
+            zoom,
+            selection,
+            label,
+            list,
+        )
+        .on_hover_text(text);
     });
 }
 
@@ -1656,12 +1639,13 @@ fn pick_channel<K: Clone + PartialEq>(
     }
     let id = ui.scope_id().with("channel-search");
     let mut search: String = ui.data_mut(|data| data.get_temp(id).unwrap_or_default());
-    let field = ui.add(
-        egui::TextEdit::singleline(&mut search)
-            .char_limit(orange_ui_controls::MAX_SEARCH_CHARS)
-            .hint_text(t("search-channels"))
-            .desired_width(f32::INFINITY),
-    );
+    let field = orange_ui_controls::fields::TextField {
+        placeholder: t("search-channels"),
+        surface: Some(Surface::Dialog),
+        char_limit: Some(orange_ui_controls::MAX_SEARCH_CHARS),
+        ..Default::default()
+    }
+    .show(ui, id.with("text"), &mut search);
     // Typing goes to the search as the list opens, without pulling focus back from
     // anything the person moved it to afterwards.
     if ui.memory(|memory| memory.focused().is_none()) {

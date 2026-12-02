@@ -27,7 +27,7 @@ pill_segmented(ui, tokens, &amp;caption, mode, &amp;[(0, "Off"), (1, "Peak"), (2
 <p>Give the field a stable ID and pass your mutable <code>String</code> as <code>graph_name</code>. The hint appears when the field is empty. Typing updates the string in your app state.</p>
 <pre><code>let id = ui.make_persistent_id("graph-name");
 orange_ui_controls::text_field(ui, Surface::Card, id, graph_name, "Graph name");</code></pre>
-<p><a href="../api/orange_ui_controls/fn.text_field.html">Text field API</a> · <a href="../api/orange_ui_controls/components/fn.password.html">Password API</a> · <a href="../api/orange_ui_controls/components/struct.PathPicker.html">PathPicker API</a></p>
+<p><a href="../api/orange_ui_controls/fn.text_field.html">Text field API</a> · <a href="../api/orange_ui_controls/fields/struct.TextField.html#structfield.secret">Password API</a> · <a href="../api/orange_ui_controls/components/struct.PathPicker.html">PathPicker API</a></p>
 <h2 id="menus-and-dialogs">Menus and dialogs</h2>
 <p>Use the shared menu and menu row controls for actions grouped under a command. Use a modal when the user needs to confirm or cancel before continuing. Keep the underlying operation and any file chooser in your application.</p>
 <p>Show the modal while your app is waiting for a decision. Apply the rename only when the user clicks <strong>Rename</strong>, and clear the modal’s open state when they dismiss it.</p>
@@ -46,7 +46,7 @@ if result.inner {
 if result.inner || result.should_close() {
     *rename_open = false;
 }</code></pre>
-<p><a href="../api/orange_ui_controls/components/fn.menu.html">Menu API</a> · <a href="../api/orange_ui_controls/fn.modal.html">Modal API</a></p>
+<p><a href="../api/orange_ui_controls/menu/fn.show.html">Menu API</a> · <a href="../api/orange_ui_controls/fn.modal.html">Modal API</a></p>
 <h2 id="meters-and-charts">Meters and charts</h2>
 <p>A meter visualizes a measurement supplied by your application. Show level and peak independently. Frequency charts visualize caller-supplied bands or samples. Keep device routing and audio processing outside these widgets.</p>
 <p>Supply normalized values between <code>0.0</code> and <code>1.0</code>. This meter fills 40% of its height and draws a separate peak marker at 70%.</p>

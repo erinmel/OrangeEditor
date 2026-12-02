@@ -127,6 +127,7 @@ A front end embeds the core through `orange-host` alone;
 and the editor's layout, theme, command icon and text hooks.
 A Rust plugin can be a dynamic library built on `orange-sdk`, as
 [orange-plugin-example](app/crates/dev/orange-plugin-example) shows.
+`orange new plugin org.example.tools my-tools` starts one, with an example node.
 
 ## Check it
 
@@ -159,5 +160,12 @@ measurement and the Git workflow.
 | [20 Value checkpoints](docs/20-value-checkpoints.md) | Persistent value format |
 | [22 Editor design](docs/22-editor-design.md) | Editor interaction and visual rules |
 
-[Contributing](CONTRIBUTING.md) and [agent instructions](AGENTS.md) describe how to work
+[Changelog](CHANGELOG.md) lists what each release changed. [Contributing](CONTRIBUTING.md) and [agent instructions](AGENTS.md) describe how to work
 in this repository.
+
+## License
+
+OrangeEditor is licensed under either of the [MIT license](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option. Unless you state
+otherwise, any contribution you submit for inclusion is licensed the same way, without
+additional terms.

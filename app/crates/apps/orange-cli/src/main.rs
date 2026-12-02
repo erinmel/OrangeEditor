@@ -2,10 +2,12 @@
 //!
 //! This is the smallest front end of `orange-host`. It exists so a graph can be run and
 //! controlled without an editor, and as the reference for how any front end attaches.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 mod commands;
 mod console;
 mod credentials;
 mod names;
+mod new;
 mod updates;
 
 use commands::*;
@@ -31,6 +33,7 @@ usage:
   orange bind  <graph.json>... [--package <file.orangeplug>]... [--store <dir>]
   orange preview <graph.json> [<node> <port>]... [--package <file.orangeplug>]... [--store <dir>]
   orange pack  <package-dir> <out.orangeplug>
+  orange new plugin <package-id> <dir>
   orange nodes [--json] [--package <file.orangeplug>]... [--store <dir>]
   orange packages [--store <dir>]
   orange enable <package-id> --store <dir>
@@ -82,14 +85,18 @@ package is built in: adapters `org.orange.net/http`, `org.orange.net/websocket` 
 without `--package`.
 
 `packages` lists the base, native and stored packages and whether each is in use.
-`disable <id>` leaves a package out from the next command on and `enable <id>` brings
-it back; both need `--store`, where the choice is kept. `remove` takes one out of the
-store. `updates` reads the update feed each package names and lists newer releases;
+`disable <id>` turns a package off from the next command on and `enable <id>` brings
+it back; the base and clock nodes are core and stay on. Both need `--store`, where the
+choice is kept. `remove` takes one out of the store.
+`updates` reads the update feed each package names and lists newer releases;
 with `--apply` it downloads each, checks its digest against the feed and installs it.
 A package that names a signing key is updated only from a feed that key signed; with
 `--signed-only` a package that names no key is not updated at all. A
 newer native plugin library built for this program replaces the loaded one in its
 `--plugins` directory and loads at the next start. Packages are installed at your own risk: their code is not reviewed.
+
+`new plugin` makes a native plugin crate with one example node in an empty or new
+directory, ready for `cargo build --release` and `--plugins`.
 
 `nodes` lists every node a graph can use: its ID and version, its name, its category
 and the package that implements it. `devices` lists the audio devices an audio
@@ -284,6 +291,7 @@ fn command(words: &[String]) -> Result<ExitCode, Stop> {
     match name {
         "oauth" => return oauth(rest).map(|()| ExitCode::SUCCESS),
         "pack" => return pack(rest).map(|()| ExitCode::SUCCESS),
+        "new" => return new::new(rest).map(|()| ExitCode::SUCCESS),
         "devices" => return devices().map(|()| ExitCode::SUCCESS),
         "feed" => return Ok(feed_command(rest)),
         "secret" => return Ok(secret(rest)),
@@ -314,6 +322,10 @@ fn command(words: &[String]) -> Result<ExitCode, Stop> {
 
 fn main() -> ExitCode {
     let words: Vec<String> = std::env::args().skip(1).collect();
+    if words.as_slice() == ["--help"] {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
     match command(&words) {
         Ok(code) => code,
         Err(Stop::Usage(message)) => {

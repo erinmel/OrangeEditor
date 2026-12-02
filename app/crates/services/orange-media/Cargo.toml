@@ -1,0 +1,29 @@
+[package]
+name = "orange-media"
+description = "Camera capture and video file decoding through the operating system's own media frameworks"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+video-smoke = []
+
+# Media Foundation on Windows: device enumeration, capture and decoding ship with the
+# system, so neither a camera library nor FFmpeg is needed.
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-core.workspace = true
+
+# The workspace forbids unsafe code. Media Foundation is COM, so this crate denies it and
+# allows the reviewed uses in `src/media_foundation.rs`.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"

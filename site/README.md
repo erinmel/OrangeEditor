@@ -39,10 +39,19 @@ including `CARGO_TARGET_DIR` overrides. For cross-target Rustdoc, point
 `--rustdoc` at that target's `doc/` directory. Serve `site/dist/` over HTTP to
 try search.
 
-## Build the live controls demo
+## Build the live controls and tutorial graphs
 
 The controls reference loads `orange-docs-web` when the visitor selects **Try it**. It runs shared Rust controls through eframe and WebGL, using sample
 values. The page and its reference links work without loading the demo.
+
+With the same build, each `<!-- tutorial-graph: <name> [<example>] -->` marker
+becomes the editor's own canvas showing a published example graph. It loads when
+it scrolls near, follows the page's light, dark or high-contrast theme, and takes
+the pointer only after the reader selects **Explore**, so the page still scrolls.
+`site/tutorial-graphs.mjs` says which nodes a marker keeps, which card it selects
+and which editor tab it shows. Nothing runs in the browser and nothing is saved;
+**Reset** reopens the graph. Without the Wasm build, the caption and the link to
+the example stay.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -51,10 +60,15 @@ node site/build.mjs --wasm-bindgen wasm-bindgen
 node site/check.mjs --require-demo
 ```
 
-The CLI version must match the workspace's `wasm-bindgen` dependency. The Pages
+The CLI version must match the workspace's `wasm-bindgen` dependency. The build
+uses the size-optimised `docs-web` profile. The Pages
 workflow runs this build and publishes only `site/dist/`. The checkout's ignore
 rules cover that directory and Cargo's default `target/`. Keep generated
 Rustdoc, JavaScript bindings, and Wasm out of Git.
+
+Exclude `site/dist/` from IDE inspection scopes. The JavaScript and CSS to
+inspect live in `site/assets/` and the site generator modules. Run
+`node site/check.mjs` to validate the generated pages.
 
 ## Render editor node previews
 
@@ -63,6 +77,10 @@ fonts, icons, and colors in light and dark. The site also takes its light and
 dark colors from the installed editor style. Render once per source revision.
 This needs a wgpu adapter, but it runs without creating a window. Pages uses a
 software Vulkan adapter on its Linux runner.
+
+In RustRover, enable `orange-desktop/documentation` in the Cargo feature
+selector when editing the renderer. This exposes the feature-gated editor
+helpers to the IDE's code analysis.
 
 ```sh
 cargo run --locked -p orange-desktop --features documentation --example docs_node_cards -- .artifacts/native-docs-cards

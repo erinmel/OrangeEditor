@@ -4,6 +4,7 @@
 //! `orange-editor-ui` in it. Everything the editor does goes through the host; this
 //! file adds only what a desktop program has: a window, files named on the command
 //! line or chosen in the system's file dialogs, and the built-in service packages.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 #[cfg(test)]
 mod automation;
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod keyboard;
 mod logbook;
 mod native;
 mod picture;
+mod system_status;
 
 include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
@@ -85,6 +87,7 @@ struct Desktop {
     host: Host,
     events: orange_host::Events,
     editor: Editor,
+    system_status: Option<system_status::Sampler>,
     /// With `--canvas-only`: the graph and its canvas, shown without the editor.
     bare: Option<(GraphView, Canvas)>,
     capture_canvas_only: bool,
@@ -180,6 +183,26 @@ impl eframe::App for Desktop {
                     .send_viewport_cmd(eframe::egui::ViewportCommand::Title(self.title.clone()));
             }
         }
+        if self.bare.is_none()
+            && !self.capture_canvas_only
+            && self.editor.process_cpu_status_requested()
+        {
+            if self.system_status.is_none() {
+                self.system_status = system_status::Sampler::start(ui.ctx().clone());
+            }
+            if let Some(sample) = self
+                .system_status
+                .as_ref()
+                .and_then(system_status::Sampler::latest)
+            {
+                self.editor.set_system_status(sample);
+            }
+        } else if self.system_status.take().is_some() {
+            self.editor.set_system_status(Default::default());
+        }
+        if self.bare.is_none() && self.shot.is_none() && std::mem::take(&mut self.native.open) {
+            self.editor.open_native_plugin_settings();
+        }
         match &mut self.bare {
             // All an embedding application does: show the canvas where it wants it.
             Some((graph, canvas)) => {
@@ -191,12 +214,11 @@ impl eframe::App for Desktop {
                 self.editor
                     .ui_with_layout(ui, &mut self.host, Editor::canvas_panel);
             }
-            None => self.editor.ui(ui, &mut self.host),
+            None => self
+                .editor
+                .ui_with_native_plugins(ui, &mut self.host, |ui| self.native.settings_page(ui)),
         }
         open_links(ui.ctx());
-        if self.bare.is_none() && self.shot.is_none() {
-            self.native.dialog(ui.ctx());
-        }
         let (events, focused) = ui.input(|input| (input.events.clone(), input.focused));
         let editing = ui.ctx().text_edit_focused() || ui.ctx().any_popup_open();
         let problems = self.keyboard.handle(&events, focused, |key, modifiers| {
@@ -460,6 +482,7 @@ impl Desktop {
             return;
         }
         if request == FileRequest::NativePlugins {
+            self.native.sort();
             self.native.open = true;
             return;
         }
@@ -595,13 +618,13 @@ fn start(
     // beside the preferences.
     let beside =
         |name: &str| preferences_path().and_then(|path| path.parent().map(|dir| dir.join(name)));
-    let options = HostOptions {
-        secrets: Some(Arc::new(orange_vault::OsVault::new(VAULT_SERVICE))),
-        package_dir: beside("packages"),
-        plugin_data_dir: beside("plugin-data"),
-        plugin_http: Some(Arc::new(orange_host::PluginHttp(orange_net::fetch_parts))),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default()
+        .with_secrets(Some(Arc::new(orange_vault::OsVault::new(VAULT_SERVICE))))
+        .with_package_dir(beside("packages"))
+        .with_plugin_data_dir(beside("plugin-data"))
+        .with_plugin_http(Some(Arc::new(orange_host::PluginHttp(
+            orange_net::fetch_parts,
+        ))));
     let keyboard = keyboard::Keyboard::default();
     let logbook = logbook::LogBook::default();
     let mut services = built_in_services(&keyboard, &logbook)?;
@@ -662,6 +685,7 @@ fn start(
         host,
         events,
         editor,
+        system_status: None,
         bare,
         capture_canvas_only: canvas_only && screenshot.is_some(),
         title,
@@ -823,7 +847,9 @@ mod tests {
             }
             assert!(
                 missing.is_empty(),
-                "{locale} missing node labels: {missing:?}"
+                "{locale} missing node labels: {missing:?}. Add a `name-<id with /, . and _ \
+                 as ->` message to the package's locales/{locale}/*.ftl (bundled nodes: \
+                 app/crates/platform/orange-host/locales/{locale}/nodes.ftl)"
             );
         }
     }

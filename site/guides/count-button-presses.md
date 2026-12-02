@@ -29,11 +29,18 @@ A variable holds a value between activations of the graph.
 3. Keep its scope as a run variable: it lives while the graph runs and starts again at
    `0` the next time you press **Run**.
 
+Your editor now has an empty canvas and one variable:
+
+<!-- tutorial-graph: counter-variable counter-with-reset -->
+
 ## Add the first button
 
 1. Search **Nodes** for `on manual` and place [**On manual**](../nodes/core/on-manual/1/). This trigger starts an
    activation each time you press **Fire** on it while the graph runs.
 2. Name it `Increment` in **Properties**, so you can tell the three buttons apart.
+
+<!-- tutorial-graph: counter-trigger counter-with-reset -->
+
 3. Open the **Variables** group in **Nodes** and place
    [**Increment Counter**](../nodes/core/increment-counter/1/) to its right. Name it
    `Add one`.
@@ -68,6 +75,9 @@ Stop the graph, then add:
 - A second **On manual** named `Decrement`, wired to a
   [**Decrement Counter**](../nodes/core/decrement-counter/1/) named `Subtract one`, with
   `Counter` as its variable.
+
+<!-- tutorial-graph: counter-decrement counter-with-reset -->
+
 - A third **On manual** named `Reset`, wired to [**Set variable**](../nodes/core/set-variable/1/) with `Counter` and
   the value `0`.
 
@@ -84,7 +94,7 @@ Run the graph again and try all three. Then use **Save as** to keep your graph.
 - **Variables keep state.** Actions change them; the value survives between
   activations of the same run.
 
-Next, [repeat an action with a loop](../repeat-with-a-loop/), learn why graphs also
+Next, [make decisions with conditions](../make-decisions/), learn why graphs also
 have [data wires](../data-and-execution/), or [call an HTTP API](../call-an-http-api/)
 from a button.
 

@@ -533,11 +533,44 @@ struct ViewContext<'a> {
     locale: Option<&'a str>,
     /// The document's registry, with its own types ([`Host::registry_for`]).
     registry: Arc<RegistrySnapshot>,
-    names: Names,
     labels: BTreeMap<String, String>,
     places: Option<&'a Json>,
     /// The ports a wire ends or starts at, by node and side.
-    connected: HashMap<(NodeId, bool), HashSet<String>>,
+    connected: HashMap<(NodeId, bool), Vec<&'a PortKey>>,
+}
+
+impl ViewContext<'_> {
+    /// What a canvas calls `node`: its own name, else its kind's label, else its
+    /// definition ID. The same as [`Names::called`], without naming every other node.
+    fn called(&self, node: &NodeInstance) -> String {
+        node.extensions
+            .get("name")
+            .and_then(Json::as_str)
+            .map(str::to_owned)
+            .or_else(|| self.labels.get(node.definition.id.as_str()).cloned())
+            .unwrap_or_else(|| node.definition.id.as_str().to_owned())
+    }
+
+    /// Whether a wire starts (`input` false) or ends at `port` of `node`.
+    fn wired(&self, node: NodeId, port: &str, input: bool) -> bool {
+        self.connected
+            .get(&(node, input))
+            .is_some_and(|keys| keys.iter().any(|key| port_key_is(key, port)))
+    }
+}
+
+/// Whether `key` is spelled `text`: `port`, or `port#k` for a variadic instance.
+fn port_key_is(key: &PortKey, text: &str) -> bool {
+    match key.instance() {
+        None => key.port().as_str() == text,
+        Some(instance) => text.split_once('#').is_some_and(|(port, k)| {
+            // One spelling per instance, as `PortKey` writes it: no sign or leading zero.
+            port == key.port().as_str()
+                && k.bytes().all(|digit| digit.is_ascii_digit())
+                && (k == "0" || !k.starts_with('0'))
+                && k.parse::<u16>().is_ok_and(|k| k == instance)
+        }),
+    }
 }
 
 impl Host {
@@ -599,7 +632,8 @@ impl Host {
     fn view_context<'a>(
         &'a self,
         document: &'a GraphDocument,
-        body: &GraphBody,
+        body: &'a GraphBody,
+        only: Option<NodeId>,
     ) -> ViewContext<'a> {
         let labels: BTreeMap<String, String> = self
             .nodes()
@@ -611,21 +645,23 @@ impl Host {
             })
             .collect();
         // Index endpoints once. A port lookup must not scan every edge, including
-        // when the graph is incomplete and exposes only implicit control ports.
-        let mut connected: HashMap<_, HashSet<String>> = HashMap::new();
+        // when the graph is incomplete and exposes only implicit control ports. A
+        // view of one node indexes only that node's wires.
+        let mut connected: HashMap<_, Vec<&PortKey>> = HashMap::new();
         for edge in body.edges.values() {
             for (end, input) in [(&edge.from, false), (&edge.to, true)] {
-                let _ = connected
-                    .entry((end.node, input))
-                    .or_default()
-                    .insert(end.port.to_string());
+                if only.is_none_or(|node| node == end.node) {
+                    connected
+                        .entry((end.node, input))
+                        .or_default()
+                        .push(&end.port);
+                }
             }
         }
         ViewContext {
             document,
             locale: None,
             registry: self.registry_for(document),
-            names: Names::of_body(self, document, body),
             labels,
             places: document.editor().get("nodes"),
             connected,
@@ -679,7 +715,7 @@ impl Host {
     ) -> Option<NodeView> {
         let body = document.body(document.locate_node(node)?)?;
         let node = body.nodes.get(&node)?;
-        let context = self.view_context(document, body);
+        let context = self.view_context(document, body, Some(node.id));
         let view = self
             .node_view_in(&context, node, complete_outcomes, false)
             .0;
@@ -706,7 +742,7 @@ impl Host {
         cache: Option<&mut ViewCache>,
         locale: Option<&str>,
     ) -> AuthoringView {
-        let mut context = self.view_context(document, body);
+        let mut context = self.view_context(document, body, None);
         context.locale = locale;
         let complete_outcomes = locale.is_some();
         let project = |node| {
@@ -739,7 +775,7 @@ impl Host {
                         let kept = cache
                             .nodes
                             .get(&node.id)
-                            .filter(|kept| kept.view.name == context.names.called(&node.id));
+                            .filter(|kept| kept.view.name == context.called(node));
                         let card = match kept {
                             // Moving a node is a layout edit, which names no node.
                             Some(kept) => {
@@ -807,16 +843,11 @@ impl Host {
             document,
             locale,
             registry,
-            names,
             labels,
             places,
-            connected,
+            connected: _,
         } = context;
-        let wired = |node: NodeId, port: &str, input: bool| {
-            connected
-                .get(&(node, input))
-                .is_some_and(|ports| ports.contains(port))
-        };
+        let wired = |node: NodeId, port: &str, input: bool| context.wired(node, port, input);
         let port_authority::PortResolution { contract, missing } =
             port_authority::port_resolution(document, node, registry);
         let has_live_metadata =
@@ -1073,8 +1104,11 @@ impl Host {
                     .as_str()?
                     .parse()
                     .ok()?;
-                let name = names.variable(&id);
-                (name != id.to_string()).then_some(name)
+                document
+                    .variables()
+                    .get(&id)
+                    .map(|variable| variable.name.clone())
+                    .filter(|name| *name != id.to_string())
             })
             .or_else(|| {
                 let ty = config("type").filter(|_| {
@@ -1119,7 +1153,7 @@ impl Host {
             self.catalogs
                 .message(locale.unwrap_or(SOURCE_LANGUAGE), key)
         });
-        let mut name = names.called(&node.id);
+        let mut name = context.called(node);
         if name == definition
             && let Some(label) = &marker
         {
@@ -1295,6 +1329,20 @@ mod trigger_detail_tests {
         let places = |x| json!({id.to_string(): {"x": x, "y": 10.0}});
         assert_eq!(position_in(Some(&places(1.0e300)), id), None);
         assert_eq!(position_in(Some(&places(-15.0)), id), Some([-15.0, 10.0]));
+    }
+
+    #[test]
+    fn a_port_key_matches_only_its_own_spelling() {
+        let key = |text: &str| text.parse::<PortKey>().unwrap();
+        assert!(port_key_is(&key("value"), "value"));
+        assert!(!port_key_is(&key("value"), "value#0"));
+        assert!(!port_key_is(&key("value"), "values"));
+        assert!(port_key_is(&key("branch#2"), "branch#2"));
+        assert!(!port_key_is(&key("branch#2"), "branch"));
+        assert!(!port_key_is(&key("branch#2"), "branch#02"));
+        assert!(!port_key_is(&key("branch#2"), "other#2"));
+        assert!(!port_key_is(&key("branch#2"), "branch#+2"));
+        assert!(port_key_is(&key("branch#0"), "branch#0"));
     }
 
     #[test]

@@ -14,29 +14,85 @@ pub(super) struct PackageImport {
 }
 
 impl Editor {
+    fn draft_uses_package(&self, id: &str, version: Option<&str>) -> bool {
+        self.document.as_ref().is_some_and(|document| {
+            document
+                .draft
+                .document()
+                .bodies()
+                .flat_map(|body| body.nodes.values())
+                .filter_map(|node| node.provider.as_ref())
+                .any(|provider| {
+                    provider.package == id && version.is_none_or(|v| provider.version == v)
+                })
+        })
+    }
+
+    pub(super) fn package_in_use(&self, host: &Host, id: &str, version: Option<&str>) -> bool {
+        host.package_in_use(id, version) || self.draft_uses_package(id, version)
+    }
+
+    /// Turns package `id` (shown as `name`) off or on in the running host. New
+    /// documents follow at once. The host refuses to turn off packages in use.
+    pub(super) fn switch_package(&mut self, host: &mut Host, id: &str, name: &str, on: bool) {
+        if !on && self.package_in_use(host, id, None) {
+            self.say_at(NoteLevel::Error, t("package-in-use").to_owned());
+            return;
+        }
+        match host.set_enabled(id, on) {
+            Ok(()) => {
+                self.previews.invalidate();
+                self.check(host);
+                self.say(tf(
+                    if on {
+                        "package-turned-on"
+                    } else {
+                        "package-turned-off"
+                    },
+                    &[("package", name.to_owned().into())],
+                ));
+            }
+            Err(error) => self.say_at(
+                NoteLevel::Error,
+                tf(
+                    "package-switch-failed",
+                    &[("error", error.to_string().into())],
+                ),
+            ),
+        }
+    }
+
     pub(super) fn package_removal_dialog(&mut self, ctx: &egui::Context, host: &mut Host) {
         let Some(key) = &self.pending_package_removal else {
             return;
         };
-        let modal = orange_ui_controls::modal(ctx, egui::Id::unique("orange-remove-package")).show(
+        let in_use = self.package_in_use(host, key.id.as_str(), Some(key.version.as_str()));
+        let modal = orange_ui_controls::patterns::dialog(
             ctx,
+            egui::Id::unique("orange-remove-package"),
+            orange_ui_controls::UiTokens::resolve(ctx),
+            orange_ui_controls::patterns::DialogOptions::new(t("remove-package")),
             |ui| {
-                ui.set_max_width(420.0);
-                ui.heading(t("remove-package"));
                 ui.label(tf(
                     "remove-package-hint",
                     &[("package", key.to_string().into())],
                 ));
+                if in_use {
+                    ui.label(t("package-in-use"));
+                }
+            },
+            |ui, ()| {
                 controls::dialog_actions(
                     ui,
                     Action::Destructive,
-                    true,
+                    !in_use,
                     egui::Button::new((icons::text(icons::DELETE), t("remove-package"))),
                 )
             },
         );
-        let (cancel, remove) = &modal.inner;
-        if remove.clicked()
+        let (cancel, remove) = &modal.action;
+        if !in_use
+            && remove.clicked()
             && let Some(key) = self.pending_package_removal.take()
         {
             match host.uninstall(&key) {
@@ -58,7 +114,7 @@ impl Editor {
             }
             self.panels.log = true;
             self.log_events = true;
-        } else if cancel.clicked() || modal.should_close() {
+        } else if cancel.clicked() || modal.close.is_some() {
             self.pending_package_removal = None;
         }
     }
@@ -84,13 +140,16 @@ impl Editor {
         let Some(import) = &mut self.pending_package else {
             return;
         };
-        let modal = orange_ui_controls::modal(ctx, egui::Id::unique("orange-import-package")).show(
+        let modal = orange_ui_controls::patterns::dialog(
             ctx,
+            egui::Id::unique("orange-import-package"),
+            orange_ui_controls::UiTokens::resolve(ctx),
+            orange_ui_controls::patterns::DialogOptions::new(t("import-package")),
             |ui| {
-                ui.set_max_width(420.0);
-                ui.heading(t("import-package"));
                 ui.label(&import.name);
                 grant_choices(ui, import.requested, &mut import.approved);
+            },
+            |ui, ()| {
                 controls::dialog_actions(
                     ui,
                     Action::Primary,
@@ -99,7 +158,7 @@ impl Editor {
                 )
             },
         );
-        let (cancel, install) = &modal.inner;
+        let (cancel, install) = &modal.action;
         if install.clicked() {
             if let Some(import) = self.pending_package.take() {
                 self.install_approved_package(host, &import.archive, import.approved);
@@ -108,7 +167,7 @@ impl Editor {
                 self.panels.log = true;
                 self.log_events = true;
             }
-        } else if cancel.clicked() || modal.should_close() {
+        } else if cancel.clicked() || modal.close.is_some() {
             self.pending_package = None;
         }
     }
@@ -178,20 +237,198 @@ pub(super) fn grant_choices(ui: &mut egui::Ui, requested: Grants, approved: &mut
 mod tests {
     use super::*;
 
+    use crate::tests::remember_archive;
+    use orange_testkit::ui::label_centers;
+
+    #[test]
+    fn package_manager_keeps_import_and_search_inline_and_filters_by_id() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        host.install(&remember_archive(), Grants::default())
+            .unwrap();
+        let mut editor = Editor::new();
+        editor.file_dialogs = true;
+        editor.package_search = "org.example.tools".to_owned();
+        let ctx = egui::Context::default();
+        icons::install(&ctx);
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(480.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| editor.package_manager(ui, &mut host),
+        );
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_owned(), text.pos)),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        let import = labels
+            .iter()
+            .find(|(label, _)| label == t("import-package"))
+            .unwrap()
+            .1;
+        let matches: Vec<_> = labels
+            .iter()
+            .filter(|(label, _)| label == "org.example.tools")
+            .collect();
+        assert_eq!(
+            matches.len(),
+            2,
+            "the query and its matching package are both visible"
+        );
+        let search = matches[0].1;
+        assert!(search.x > import.x && (search.y - import.y).abs() < 6.0);
+        assert!(!labels.iter().any(|(label, _)| label == "org.orange.base"));
+    }
+
+    #[test]
+    fn a_stopped_open_graph_protects_its_package_nodes() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let key = host
+            .install(&remember_archive(), Grants::default())
+            .unwrap();
+        let mut editor = Editor::new();
+        editor.open_untitled(
+            &mut host,
+            include_str!("../../orange-cli/graphs/remember-on-trigger.json").to_owned(),
+        );
+        let id = key.id.as_str();
+        let version = key.version.as_str();
+        assert!(!host.package_in_use(id, None));
+        assert!(editor.package_in_use(&host, id, Some(version)));
+        editor.switch_package(&mut host, id, id, false);
+        assert!(
+            host.packages()
+                .any(|package| package.id == id && package.enabled)
+        );
+
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        assert!(!editor.package_in_use(&host, id, Some(version)));
+    }
+
+    #[test]
+    fn the_packages_panel_turns_an_installed_package_off_and_on_while_a_flow_runs() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let _ = host
+            .install(&remember_archive(), Grants::default())
+            .unwrap();
+        let mut editor = Editor::new();
+        editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+        editor.add_node(&mut host, intrinsic::ON_MANUAL).unwrap();
+        editor.run(&mut host);
+        let flow = editor.document.as_ref().unwrap().flow.as_ref().unwrap().0;
+        let placeable = |host: &Host| {
+            host.search_nodes("remember", "en")
+                .iter()
+                .any(|node| node.definition == "org.example.tools/remember")
+        };
+        // Only the installed package has a switch: the base and clock nodes are core.
+        let switches = |host: &Host| host.packages().filter(|p| p.switchable).count();
+        assert_eq!(switches(&host), 1);
+
+        let ctx = egui::Context::default();
+        let using_package = host
+            .open(include_str!(
+                "../../orange-cli/graphs/remember-on-trigger.json"
+            ))
+            .unwrap();
+        for (blocked, on) in [(true, true), (false, false), (false, true)] {
+            let label = t(if blocked || !on {
+                "package-enabled"
+            } else {
+                "package-disabled"
+            });
+            let mut frame = |events| {
+                ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| editor.package_manager(ui, &mut host),
+                )
+            };
+            let mut toggle = None;
+            let mut remove = None;
+            for _ in 0..3 {
+                let output = frame(Vec::new());
+                let (position, duplicate) = {
+                    let mut found = label_centers(&output.shapes, label);
+                    (found.next(), found.next().is_some())
+                };
+                toggle = position.or(toggle);
+                remove = label_centers(&output.shapes, t("remove-package"))
+                    .next()
+                    .or(remove);
+                output.drop_without_applying_deltas();
+                assert!(!duplicate, "one switch is shown");
+            }
+            let pos = toggle.expect("package switch");
+            let remove = remove.expect("package removal button");
+            assert!(remove.x > pos.x && (remove.y - pos.y).abs() < 2.0);
+            orange_testkit::ui::click(pos, egui::PointerButton::Primary, |events| {
+                frame(events).drop_without_applying_deltas();
+            });
+            if blocked {
+                orange_testkit::ui::click(remove, egui::PointerButton::Primary, |events| {
+                    frame(events).drop_without_applying_deltas()
+                });
+                assert!(editor.pending_package_removal.is_none());
+                host.close(using_package).unwrap();
+            }
+            let tools = host
+                .packages()
+                .find(|package| package.id == "org.example.tools")
+                .unwrap();
+            assert_eq!((tools.active, tools.enabled), (on, on));
+            assert_eq!(placeable(&host), on);
+            assert!(host.info(flow).is_some());
+        }
+        editor.stop(&mut host);
+    }
+
+    #[test]
+    fn escaping_package_review_discards_the_pending_install() {
+        let mut editor = Editor::new();
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        let installed = host.packages().count();
+        editor
+            .review_package(&host, "remember.orangeplug".to_owned(), remember_archive())
+            .unwrap();
+
+        let ctx = egui::Context::default();
+        for events in [
+            vec![],
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ] {
+            ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| editor.package_import_dialog(ui.ctx(), &mut host),
+            )
+            .drop_without_applying_deltas();
+        }
+        assert!(editor.pending_package.is_none());
+        assert_eq!(host.packages().count(), installed);
+    }
+
     #[test]
     fn approving_an_archive_hot_installs_it_while_a_flow_runs() {
-        let manifest = include_bytes!("../../orange-cli/packages/remember/manifest.json");
-        let files = [
-            (
-                "nodes/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/nodes/remember.json").to_vec(),
-            ),
-            (
-                "graphs/remember.json".to_owned(),
-                include_bytes!("../../orange-cli/packages/remember/graphs/remember.json").to_vec(),
-            ),
-        ];
-        let archive = orange_host::pack(manifest, &files).unwrap();
+        let archive = remember_archive();
         let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
         let mut editor = Editor::new();
         editor.open_untitled(&mut host, orange_host::new_document().unwrap());
@@ -221,15 +458,8 @@ mod tests {
         let mut install = None;
         for _ in 0..3 {
             let output = frame(Vec::new());
-            install = output
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == t("install-package") => {
-                        Some(text.pos + text.galley.size() * 0.5)
-                    }
-                    _ => None,
-                })
+            install = label_centers(&output.shapes, t("install-package"))
+                .next()
                 .or(install);
             output.drop_without_applying_deltas();
         }
@@ -262,16 +492,8 @@ mod tests {
         let mut button = None;
         for _ in 0..3 {
             let output = frame(vec![]);
-            button = output
-                .shapes
-                .iter()
-                .rev()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == t("remove-package") => {
-                        Some(text.pos + text.galley.size() * 0.5)
-                    }
-                    _ => None,
-                })
+            button = label_centers(&output.shapes, t("remove-package"))
+                .next_back()
                 .or(button);
             output.drop_without_applying_deltas();
         }

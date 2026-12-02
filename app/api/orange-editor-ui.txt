@@ -1,0 +1,554 @@
+pub mod orange_editor_ui
+pub use orange_editor_ui::MAX_UNDO
+pub use orange_editor_ui::apply_theme
+pub mod orange_editor_ui::bundle
+pub const orange_editor_ui::bundle::BUNDLE_EXTENSION: &str
+pub mod orange_editor_ui::canvas
+pub use orange_editor_ui::canvas::WireEnds
+pub enum orange_editor_ui::canvas::GroupEdit
+pub orange_editor_ui::canvas::GroupEdit::Arrange(alloc::string::String)
+pub orange_editor_ui::canvas::GroupEdit::Change(orange_host::organise::Group)
+pub orange_editor_ui::canvas::GroupEdit::Ungroup(alloc::string::String)
+impl core::clone::Clone for orange_editor_ui::canvas::GroupEdit
+pub fn orange_editor_ui::canvas::GroupEdit::clone(&self) -> orange_editor_ui::canvas::GroupEdit
+impl core::cmp::Eq for orange_editor_ui::canvas::GroupEdit
+impl core::cmp::PartialEq for orange_editor_ui::canvas::GroupEdit
+pub fn orange_editor_ui::canvas::GroupEdit::eq(&self, &orange_editor_ui::canvas::GroupEdit) -> bool
+impl core::fmt::Debug for orange_editor_ui::canvas::GroupEdit
+pub fn orange_editor_ui::canvas::GroupEdit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::canvas::GroupEdit
+pub struct orange_editor_ui::canvas::Canvas
+pub orange_editor_ui::canvas::Canvas::scroll_pans: bool
+pub orange_editor_ui::canvas::Canvas::snap: bool
+pub orange_editor_ui::canvas::Canvas::wireless_opacity: u8
+impl orange_editor_ui::canvas::Canvas
+pub fn orange_editor_ui::canvas::Canvas::arrange(&mut self, &orange_host::view::GraphView, &[orange_model::id::NodeId]) -> bool
+pub fn orange_editor_ui::canvas::Canvas::group_frame(&self, &orange_host::view::GraphView, &orange_host::organise::Group) -> core::option::Option<emath::rect::Rect>
+pub fn orange_editor_ui::canvas::Canvas::groups(&self) -> &[orange_host::organise::Group]
+pub fn orange_editor_ui::canvas::Canvas::is_hidden(&self, orange_model::id::NodeId) -> bool
+pub fn orange_editor_ui::canvas::Canvas::set_groups(&mut self, alloc::vec::Vec<orange_host::organise::Group>)
+impl orange_editor_ui::canvas::Canvas
+pub fn orange_editor_ui::canvas::Canvas::center(&self) -> [f32; 2]
+pub fn orange_editor_ui::canvas::Canvas::clear_run(&mut self)
+pub fn orange_editor_ui::canvas::Canvas::fail(&mut self, orange_model::id::NodeId, alloc::string::String)
+pub fn orange_editor_ui::canvas::Canvas::failure(&self, orange_model::id::NodeId) -> core::option::Option<&str>
+pub fn orange_editor_ui::canvas::Canvas::fit(&mut self)
+pub fn orange_editor_ui::canvas::Canvas::focus(&mut self, &orange_host::view::GraphView, orange_model::id::NodeId)
+pub fn orange_editor_ui::canvas::Canvas::input_at(&self, &orange_host::view::GraphView, emath::pos2::Pos2, bool, orange_model::id::NodeId) -> core::option::Option<(orange_model::id::NodeId, alloc::string::String)>
+pub fn orange_editor_ui::canvas::Canvas::is_stale(&self) -> bool
+pub fn orange_editor_ui::canvas::Canvas::last_step(&self, orange_model::id::NodeId) -> core::option::Option<bool>
+pub fn orange_editor_ui::canvas::Canvas::load(&mut self, &orange_host::view::GraphView)
+pub fn orange_editor_ui::canvas::Canvas::mark_stale(&mut self)
+pub fn orange_editor_ui::canvas::Canvas::marks(&self) -> &orange_editor_ui::canvas::Marks
+pub fn orange_editor_ui::canvas::Canvas::move_node(&mut self, orange_model::id::NodeId, emath::vec2::Vec2)
+pub fn orange_editor_ui::canvas::Canvas::new() -> Self
+pub fn orange_editor_ui::canvas::Canvas::nodes_in(&self, &orange_host::view::GraphView, emath::rect::Rect) -> alloc::vec::Vec<orange_model::id::NodeId>
+pub fn orange_editor_ui::canvas::Canvas::paste_place(&self) -> [f32; 2]
+pub fn orange_editor_ui::canvas::Canvas::places(&self) -> alloc::vec::Vec<(orange_model::id::NodeId, [f32; 2])>
+pub fn orange_editor_ui::canvas::Canvas::port_value(&self, &orange_host::view::GraphView, orange_model::id::NodeId, &str, bool) -> core::option::Option<&orange_editor_ui::canvas::Shown>
+pub fn orange_editor_ui::canvas::Canvas::pulse(&mut self, orange_model::id::NodeId, bool)
+pub fn orange_editor_ui::canvas::Canvas::recover(&mut self, orange_model::id::NodeId)
+pub fn orange_editor_ui::canvas::Canvas::reset_zoom(&mut self)
+pub fn orange_editor_ui::canvas::Canvas::restore(&mut self, &orange_host::view::GraphView)
+pub fn orange_editor_ui::canvas::Canvas::select(&mut self, core::option::Option<orange_model::id::NodeId>)
+pub fn orange_editor_ui::canvas::Canvas::select_many(&mut self, &[orange_model::id::NodeId])
+pub fn orange_editor_ui::canvas::Canvas::selected(&self) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::canvas::Canvas::selection(&self) -> alloc::vec::Vec<orange_model::id::NodeId>
+pub fn orange_editor_ui::canvas::Canvas::set_bounded(&mut self, bool)
+pub fn orange_editor_ui::canvas::Canvas::set_marks(&mut self, orange_editor_ui::canvas::Marks)
+pub fn orange_editor_ui::canvas::Canvas::show(&mut self, &mut egui::ui::Ui, &orange_host::view::GraphView, &[orange_model::id::NodeId]) -> orange_editor_ui::canvas::CanvasResponse
+pub fn orange_editor_ui::canvas::Canvas::show_value(&mut self, orange_model::id::NodeId, alloc::string::String, alloc::string::String, alloc::string::String)
+pub fn orange_editor_ui::canvas::Canvas::shown_value(&self, orange_model::id::NodeId, &str) -> core::option::Option<&str>
+pub fn orange_editor_ui::canvas::Canvas::size(&self) -> [f32; 2]
+pub fn orange_editor_ui::canvas::Canvas::toggle(&mut self, orange_model::id::NodeId)
+pub fn orange_editor_ui::canvas::Canvas::update(&mut self, &orange_host::view::GraphView)
+pub fn orange_editor_ui::canvas::Canvas::zoom(&self) -> f32
+impl core::clone::Clone for orange_editor_ui::canvas::Canvas
+pub fn orange_editor_ui::canvas::Canvas::clone(&self) -> orange_editor_ui::canvas::Canvas
+impl core::default::Default for orange_editor_ui::canvas::Canvas
+pub fn orange_editor_ui::canvas::Canvas::default() -> Self
+impl core::fmt::Debug for orange_editor_ui::canvas::Canvas
+pub fn orange_editor_ui::canvas::Canvas::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_editor_ui::canvas::CanvasResponse
+pub orange_editor_ui::canvas::CanvasResponse::add_port: core::option::Option<(orange_model::id::NodeId, alloc::string::String)>
+pub orange_editor_ui::canvas::CanvasResponse::browse_path: core::option::Option<(orange_model::id::NodeId, alloc::string::String)>
+pub orange_editor_ui::canvas::CanvasResponse::configure: core::option::Option<(orange_model::id::NodeId, emath::pos2::Pos2)>
+pub orange_editor_ui::canvas::CanvasResponse::connect: core::option::Option<((orange_model::id::NodeId, alloc::string::String), (orange_model::id::NodeId, alloc::string::String))>
+pub orange_editor_ui::canvas::CanvasResponse::context: core::option::Option<(orange_editor_ui::MenuTarget, [f32; 2], emath::pos2::Pos2)>
+pub orange_editor_ui::canvas::CanvasResponse::copy: bool
+pub orange_editor_ui::canvas::CanvasResponse::cut: bool
+pub orange_editor_ui::canvas::CanvasResponse::device: core::option::Option<(orange_model::id::NodeId, core::option::Option<alloc::string::String>)>
+pub orange_editor_ui::canvas::CanvasResponse::disconnect: core::option::Option<(orange_model::id::NodeId, alloc::string::String, bool)>
+pub orange_editor_ui::canvas::CanvasResponse::drop_wire: core::option::Option<orange_host::edit::WireEnds>
+pub orange_editor_ui::canvas::CanvasResponse::dropped: core::option::Option<(alloc::string::String, [f32; 2])>
+pub orange_editor_ui::canvas::CanvasResponse::group: core::option::Option<orange_editor_ui::canvas::GroupEdit>
+pub orange_editor_ui::canvas::CanvasResponse::group_selection: bool
+pub orange_editor_ui::canvas::CanvasResponse::insert: core::option::Option<(orange_model::id::NodeId, orange_host::edit::WireEnds)>
+pub orange_editor_ui::canvas::CanvasResponse::loose: core::option::Option<((orange_model::id::NodeId, alloc::string::String), [f32; 2], emath::pos2::Pos2)>
+pub orange_editor_ui::canvas::CanvasResponse::loose_into: core::option::Option<((orange_model::id::NodeId, alloc::string::String), [f32; 2], emath::pos2::Pos2)>
+pub orange_editor_ui::canvas::CanvasResponse::moved: bool
+pub orange_editor_ui::canvas::CanvasResponse::new_variable: core::option::Option<(orange_model::id::NodeId, alloc::string::String)>
+pub orange_editor_ui::canvas::CanvasResponse::paste: core::option::Option<alloc::string::String>
+pub orange_editor_ui::canvas::CanvasResponse::quick_add: core::option::Option<([f32; 2], emath::pos2::Pos2)>
+pub orange_editor_ui::canvas::CanvasResponse::remove: alloc::vec::Vec<orange_model::id::NodeId>
+pub orange_editor_ui::canvas::CanvasResponse::remove_port: core::option::Option<(orange_model::id::NodeId, alloc::string::String)>
+pub orange_editor_ui::canvas::CanvasResponse::remove_wire: core::option::Option<orange_host::edit::WireEnds>
+pub orange_editor_ui::canvas::CanvasResponse::rename_node: core::option::Option<orange_model::id::NodeId>
+pub orange_editor_ui::canvas::CanvasResponse::selected: core::option::Option<orange_model::id::NodeId>
+pub orange_editor_ui::canvas::CanvasResponse::set_config: core::option::Option<(orange_model::id::NodeId, alloc::string::String, serde_json::value::Value)>
+pub orange_editor_ui::canvas::CanvasResponse::set_input: core::option::Option<(orange_model::id::NodeId, alloc::string::String, alloc::string::String)>
+pub orange_editor_ui::canvas::CanvasResponse::set_name: core::option::Option<(orange_model::id::NodeId, alloc::string::String)>
+pub orange_editor_ui::canvas::CanvasResponse::show_problems: bool
+pub orange_editor_ui::canvas::CanvasResponse::show_runtime_log: bool
+pub orange_editor_ui::canvas::CanvasResponse::trigger: core::option::Option<orange_model::id::NodeId>
+impl core::clone::Clone for orange_editor_ui::canvas::CanvasResponse
+pub fn orange_editor_ui::canvas::CanvasResponse::clone(&self) -> orange_editor_ui::canvas::CanvasResponse
+impl core::cmp::PartialEq for orange_editor_ui::canvas::CanvasResponse
+pub fn orange_editor_ui::canvas::CanvasResponse::eq(&self, &orange_editor_ui::canvas::CanvasResponse) -> bool
+impl core::default::Default for orange_editor_ui::canvas::CanvasResponse
+pub fn orange_editor_ui::canvas::CanvasResponse::default() -> orange_editor_ui::canvas::CanvasResponse
+impl core::fmt::Debug for orange_editor_ui::canvas::CanvasResponse
+pub fn orange_editor_ui::canvas::CanvasResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::canvas::CanvasResponse
+pub struct orange_editor_ui::canvas::Mark
+pub orange_editor_ui::canvas::Mark::error: bool
+pub orange_editor_ui::canvas::Mark::text: alloc::string::String
+impl core::clone::Clone for orange_editor_ui::canvas::Mark
+pub fn orange_editor_ui::canvas::Mark::clone(&self) -> orange_editor_ui::canvas::Mark
+impl core::cmp::Eq for orange_editor_ui::canvas::Mark
+impl core::cmp::PartialEq for orange_editor_ui::canvas::Mark
+pub fn orange_editor_ui::canvas::Mark::eq(&self, &orange_editor_ui::canvas::Mark) -> bool
+impl core::fmt::Debug for orange_editor_ui::canvas::Mark
+pub fn orange_editor_ui::canvas::Mark::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::canvas::Mark
+pub struct orange_editor_ui::canvas::Marks
+pub orange_editor_ui::canvas::Marks::nodes: std::collections::hash::map::HashMap<orange_model::id::NodeId, orange_editor_ui::canvas::Mark>
+pub orange_editor_ui::canvas::Marks::ports: std::collections::hash::map::HashMap<(orange_model::id::NodeId, alloc::string::String, core::option::Option<orange_model::document::port::PortDirection>), orange_editor_ui::canvas::Mark>
+pub orange_editor_ui::canvas::Marks::wires: std::collections::hash::map::HashMap<orange_host::edit::WireEnds, orange_editor_ui::canvas::Mark>
+impl orange_editor_ui::canvas::Marks
+pub fn orange_editor_ui::canvas::Marks::add<K: core::hash::Hash + core::cmp::Eq>(&mut std::collections::hash::map::HashMap<K, orange_editor_ui::canvas::Mark>, K, bool, alloc::string::String)
+impl core::clone::Clone for orange_editor_ui::canvas::Marks
+pub fn orange_editor_ui::canvas::Marks::clone(&self) -> orange_editor_ui::canvas::Marks
+impl core::cmp::Eq for orange_editor_ui::canvas::Marks
+impl core::cmp::PartialEq for orange_editor_ui::canvas::Marks
+pub fn orange_editor_ui::canvas::Marks::eq(&self, &orange_editor_ui::canvas::Marks) -> bool
+impl core::default::Default for orange_editor_ui::canvas::Marks
+pub fn orange_editor_ui::canvas::Marks::default() -> orange_editor_ui::canvas::Marks
+impl core::fmt::Debug for orange_editor_ui::canvas::Marks
+pub fn orange_editor_ui::canvas::Marks::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::canvas::Marks
+pub struct orange_editor_ui::canvas::Shown
+pub orange_editor_ui::canvas::Shown::full: alloc::string::String
+pub orange_editor_ui::canvas::Shown::short: alloc::string::String
+impl core::clone::Clone for orange_editor_ui::canvas::Shown
+pub fn orange_editor_ui::canvas::Shown::clone(&self) -> orange_editor_ui::canvas::Shown
+impl core::cmp::Eq for orange_editor_ui::canvas::Shown
+impl core::cmp::PartialEq for orange_editor_ui::canvas::Shown
+pub fn orange_editor_ui::canvas::Shown::eq(&self, &orange_editor_ui::canvas::Shown) -> bool
+impl core::fmt::Debug for orange_editor_ui::canvas::Shown
+pub fn orange_editor_ui::canvas::Shown::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::canvas::Shown
+pub const orange_editor_ui::canvas::BODY_TOP: f32
+pub const orange_editor_ui::canvas::FOOTER_HEIGHT: f32
+pub const orange_editor_ui::canvas::GROUP_PAD: f32
+pub const orange_editor_ui::canvas::GROUP_TITLE: f32
+pub const orange_editor_ui::canvas::HEADER_HEIGHT: f32
+pub const orange_editor_ui::canvas::LAYOUT_GAP: emath::vec2::Vec2
+pub const orange_editor_ui::canvas::NODE_WIDTH: f32
+pub const orange_editor_ui::canvas::ROW_HEIGHT: f32
+pub const orange_editor_ui::canvas::ZOOM_RANGE: core::ops::range::RangeInclusive<f32>
+pub fn orange_editor_ui::canvas::auto_layout(&orange_host::view::GraphView) -> alloc::collections::btree::map::BTreeMap<orange_model::id::NodeId, emath::pos2::Pos2>
+pub fn orange_editor_ui::canvas::fits(core::option::Option<&str>, core::option::Option<&str>) -> bool
+pub fn orange_editor_ui::canvas::node_size(&orange_host::view::NodeView) -> emath::vec2::Vec2
+pub fn orange_editor_ui::canvas::port_offset(&orange_host::view::NodeView, &str, bool) -> core::option::Option<emath::vec2::Vec2>
+pub mod orange_editor_ui::controls
+pub use orange_editor_ui::controls::Action
+pub use orange_editor_ui::controls::ButtonGeometry
+pub use orange_editor_ui::controls::ButtonSpec
+pub use orange_editor_ui::controls::ButtonStyle
+pub use orange_editor_ui::controls::ButtonTone
+pub use orange_editor_ui::controls::ControlState
+pub use orange_editor_ui::controls::Dropdown
+pub use orange_editor_ui::controls::Surface
+pub use orange_editor_ui::controls::button
+pub use orange_editor_ui::controls::consume_plain_keys
+pub use orange_editor_ui::controls::outline_button
+pub fn orange_editor_ui::controls::search(&mut egui::ui::Ui, &str, &mut alloc::string::String, &str) -> egui::response::Response
+pub mod orange_editor_ui::i18n
+pub use orange_editor_ui::i18n::Arg
+pub fn orange_editor_ui::i18n::add_application_catalogs(&'static [(&'static str, &'static str)]) -> bool
+pub fn orange_editor_ui::i18n::language() -> alloc::string::String
+pub fn orange_editor_ui::i18n::nearest_language(&str) -> alloc::string::String
+pub fn orange_editor_ui::i18n::set_language(&str)
+pub fn orange_editor_ui::i18n::set_port_names(alloc::vec::Vec<(alloc::string::String, alloc::string::String)>)
+pub fn orange_editor_ui::i18n::t(&'static str) -> &'static str
+pub fn orange_editor_ui::i18n::tf(&str, &[(&str, orange_host::i18n::Arg<'_>)]) -> alloc::string::String
+pub mod orange_editor_ui::icons
+pub use orange_editor_ui::icons::CHECK
+pub use orange_editor_ui::icons::CLOSE
+pub use orange_editor_ui::icons::DELETE
+pub use orange_editor_ui::icons::EDIT
+pub use orange_editor_ui::icons::FAMILY
+pub use orange_editor_ui::icons::KEYBOARD
+pub use orange_editor_ui::icons::SEARCH
+pub use orange_editor_ui::icons::family
+pub use orange_editor_ui::icons::install
+pub use orange_editor_ui::icons::paint_centered
+pub use orange_editor_ui::icons::text
+pub const orange_editor_ui::icons::ACTUAL_SIZE: char
+pub const orange_editor_ui::icons::ADD: char
+pub const orange_editor_ui::icons::ALL: &[char]
+pub const orange_editor_ui::icons::ARRANGE: char
+pub const orange_editor_ui::icons::AUDIO: char
+pub const orange_editor_ui::icons::COLLAPSE: char
+pub const orange_editor_ui::icons::COPY: char
+pub const orange_editor_ui::icons::CUT: char
+pub const orange_editor_ui::icons::DISCONNECT: char
+pub const orange_editor_ui::icons::DISPLAY: char
+pub const orange_editor_ui::icons::DRAG: char
+pub const orange_editor_ui::icons::DUPLICATE: char
+pub const orange_editor_ui::icons::ERROR: char
+pub const orange_editor_ui::icons::EXPAND: char
+pub const orange_editor_ui::icons::FIT: char
+pub const orange_editor_ui::icons::FLOW: char
+pub const orange_editor_ui::icons::FUNCTION: char
+pub const orange_editor_ui::icons::GRID: char
+pub const orange_editor_ui::icons::GROUP: char
+pub const orange_editor_ui::icons::LANGUAGE: char
+pub const orange_editor_ui::icons::LEFT_CLOSE: char
+pub const orange_editor_ui::icons::LOG: char
+pub const orange_editor_ui::icons::MATH: char
+pub const orange_editor_ui::icons::MAXIMIZE: char
+pub const orange_editor_ui::icons::MINIMIZE: char
+pub const orange_editor_ui::icons::MORE: char
+pub const orange_editor_ui::icons::MOVE_DOWN: char
+pub const orange_editor_ui::icons::MOVE_UP: char
+pub const orange_editor_ui::icons::NETWORK: char
+pub const orange_editor_ui::icons::NEW: char
+pub const orange_editor_ui::icons::NODES: char
+pub const orange_editor_ui::icons::OPEN: char
+pub const orange_editor_ui::icons::PACKAGES: char
+pub const orange_editor_ui::icons::PASTE: char
+pub const orange_editor_ui::icons::PROPERTIES: char
+pub const orange_editor_ui::icons::REDO: char
+pub const orange_editor_ui::icons::REFRESH: char
+pub const orange_editor_ui::icons::RESTORE: char
+pub const orange_editor_ui::icons::RIGHT_CLOSE: char
+pub const orange_editor_ui::icons::RIGHT_OPEN: char
+pub const orange_editor_ui::icons::RUN: char
+pub const orange_editor_ui::icons::SAVE: char
+pub const orange_editor_ui::icons::SAVE_AS: char
+pub const orange_editor_ui::icons::SELECT_ALL: char
+pub const orange_editor_ui::icons::SETTINGS: char
+pub const orange_editor_ui::icons::SNAP: char
+pub const orange_editor_ui::icons::STOP: char
+pub const orange_editor_ui::icons::UNDO: char
+pub const orange_editor_ui::icons::UNGROUP: char
+pub const orange_editor_ui::icons::VARIABLE: char
+pub const orange_editor_ui::icons::WARNING: char
+pub const orange_editor_ui::icons::WATCH: char
+pub fn orange_editor_ui::icons::set_command_painter(&egui::context::Context, core::option::Option<alloc::sync::Arc<orange_editor_ui::icons::CommandPainter>>)
+pub type orange_editor_ui::icons::CommandPainter = (dyn core::ops::function::Fn(&egui::painter::Painter, emath::rect::Rect, char, ecolor::color32::Color32) -> bool + core::marker::Send + core::marker::Sync)
+#[non_exhaustive] pub enum orange_editor_ui::Command
+pub orange_editor_ui::Command::AddComment
+pub orange_editor_ui::Command::AddNode
+pub orange_editor_ui::Command::AddSignalReceiver
+pub orange_editor_ui::Command::AddSignalSender
+pub orange_editor_ui::Command::AddWaypoint
+pub orange_editor_ui::Command::Arrange
+pub orange_editor_ui::Command::Copy
+pub orange_editor_ui::Command::Cut
+pub orange_editor_ui::Command::Delete
+pub orange_editor_ui::Command::DeleteWire
+pub orange_editor_ui::Command::Disconnect
+pub orange_editor_ui::Command::Duplicate
+pub orange_editor_ui::Command::ExpandFunction
+pub orange_editor_ui::Command::ExportFunction
+pub orange_editor_ui::Command::Fit
+pub orange_editor_ui::Command::Group
+pub orange_editor_ui::Command::InsertNode
+pub orange_editor_ui::Command::MakeFunction
+pub orange_editor_ui::Command::OpenFunction
+pub orange_editor_ui::Command::Paste
+pub orange_editor_ui::Command::Properties
+pub orange_editor_ui::Command::RemoveWaypoint
+pub orange_editor_ui::Command::Rename
+pub orange_editor_ui::Command::RenameEvent
+pub orange_editor_ui::Command::SelectAll
+pub orange_editor_ui::Command::WatchValue
+impl core::clone::Clone for orange_editor_ui::Command
+pub fn orange_editor_ui::Command::clone(&self) -> orange_editor_ui::Command
+impl core::cmp::Eq for orange_editor_ui::Command
+impl core::cmp::PartialEq for orange_editor_ui::Command
+pub fn orange_editor_ui::Command::eq(&self, &orange_editor_ui::Command) -> bool
+impl core::fmt::Debug for orange_editor_ui::Command
+pub fn orange_editor_ui::Command::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for orange_editor_ui::Command
+pub fn orange_editor_ui::Command::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for orange_editor_ui::Command
+impl core::marker::StructuralPartialEq for orange_editor_ui::Command
+pub enum orange_editor_ui::FileRequest
+pub orange_editor_ui::FileRequest::ChooseConnectionFolder
+pub orange_editor_ui::FileRequest::ChooseConnectionFolder::current: alloc::string::String
+pub orange_editor_ui::FileRequest::ChoosePath
+pub orange_editor_ui::FileRequest::ChoosePath::current: alloc::string::String
+pub orange_editor_ui::FileRequest::ChoosePath::extensions: alloc::vec::Vec<alloc::string::String>
+pub orange_editor_ui::FileRequest::ChoosePath::folder: bool
+pub orange_editor_ui::FileRequest::ChoosePath::node: orange_model::id::NodeId
+pub orange_editor_ui::FileRequest::ChoosePath::port: alloc::string::String
+pub orange_editor_ui::FileRequest::ChoosePath::save: bool
+pub orange_editor_ui::FileRequest::ExportBundle
+pub orange_editor_ui::FileRequest::ExportBundle::bundle: alloc::vec::Vec<u8>
+pub orange_editor_ui::FileRequest::ExportBundle::name: alloc::string::String
+pub orange_editor_ui::FileRequest::ExportPackage
+pub orange_editor_ui::FileRequest::ExportPackage::archive: alloc::vec::Vec<u8>
+pub orange_editor_ui::FileRequest::ExportPackage::name: alloc::string::String
+pub orange_editor_ui::FileRequest::ImportBundle
+pub orange_editor_ui::FileRequest::ImportPackage
+pub orange_editor_ui::FileRequest::NativePlugins
+pub orange_editor_ui::FileRequest::New
+pub orange_editor_ui::FileRequest::Open
+pub orange_editor_ui::FileRequest::SaveAs
+impl core::clone::Clone for orange_editor_ui::FileRequest
+pub fn orange_editor_ui::FileRequest::clone(&self) -> orange_editor_ui::FileRequest
+impl core::cmp::Eq for orange_editor_ui::FileRequest
+impl core::cmp::PartialEq for orange_editor_ui::FileRequest
+pub fn orange_editor_ui::FileRequest::eq(&self, &orange_editor_ui::FileRequest) -> bool
+impl core::fmt::Debug for orange_editor_ui::FileRequest
+pub fn orange_editor_ui::FileRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::FileRequest
+pub enum orange_editor_ui::MenuTarget
+pub orange_editor_ui::MenuTarget::Canvas
+pub orange_editor_ui::MenuTarget::Node(orange_model::id::NodeId)
+pub orange_editor_ui::MenuTarget::Port
+pub orange_editor_ui::MenuTarget::Port::input: bool
+pub orange_editor_ui::MenuTarget::Port::node: orange_model::id::NodeId
+pub orange_editor_ui::MenuTarget::Port::port: alloc::string::String
+pub orange_editor_ui::MenuTarget::Wire(orange_host::edit::WireEnds)
+impl core::clone::Clone for orange_editor_ui::MenuTarget
+pub fn orange_editor_ui::MenuTarget::clone(&self) -> orange_editor_ui::MenuTarget
+impl core::cmp::Eq for orange_editor_ui::MenuTarget
+impl core::cmp::PartialEq for orange_editor_ui::MenuTarget
+pub fn orange_editor_ui::MenuTarget::eq(&self, &orange_editor_ui::MenuTarget) -> bool
+impl core::fmt::Debug for orange_editor_ui::MenuTarget
+pub fn orange_editor_ui::MenuTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::MenuTarget
+pub enum orange_editor_ui::NoteLevel
+pub orange_editor_ui::NoteLevel::Critical
+pub orange_editor_ui::NoteLevel::Debug
+pub orange_editor_ui::NoteLevel::Error
+pub orange_editor_ui::NoteLevel::Info
+pub orange_editor_ui::NoteLevel::Trace
+pub orange_editor_ui::NoteLevel::Warning
+impl core::clone::Clone for orange_editor_ui::NoteLevel
+pub fn orange_editor_ui::NoteLevel::clone(&self) -> orange_editor_ui::NoteLevel
+impl core::cmp::Eq for orange_editor_ui::NoteLevel
+impl core::cmp::PartialEq for orange_editor_ui::NoteLevel
+pub fn orange_editor_ui::NoteLevel::eq(&self, &orange_editor_ui::NoteLevel) -> bool
+impl core::fmt::Debug for orange_editor_ui::NoteLevel
+pub fn orange_editor_ui::NoteLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_editor_ui::NoteLevel
+impl core::marker::StructuralPartialEq for orange_editor_ui::NoteLevel
+pub struct orange_editor_ui::Editor
+pub orange_editor_ui::Editor::docs_url: core::option::Option<alloc::string::String>
+pub orange_editor_ui::Editor::file_dialogs: bool
+pub orange_editor_ui::Editor::native_plugins: bool
+pub orange_editor_ui::Editor::panels: orange_editor_ui::Panels
+pub orange_editor_ui::Editor::window_toolbar: bool
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::accepts_graph_key(&self, egui::data::key::Key, egui::data::input::modifiers::Modifiers) -> bool
+pub fn orange_editor_ui::Editor::add_node(&mut self, &mut orange_host::Host, &str) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::add_node_at(&mut self, &mut orange_host::Host, &str, [f32; 2]) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::add_port(&mut self, &mut orange_host::Host, orange_model::id::NodeId, &str) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::add_variable_node(&mut self, &mut orange_host::Host, &str, &str) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::ask(&mut self, orange_editor_ui::FileRequest)
+pub fn orange_editor_ui::Editor::can_undo(&self) -> (bool, bool)
+pub fn orange_editor_ui::Editor::canvas(&mut self) -> &mut orange_editor_ui::canvas::Canvas
+pub fn orange_editor_ui::Editor::canvas_panel(&mut self, &mut egui::ui::Ui, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::check(&mut self, &orange_host::Host)
+pub fn orange_editor_ui::Editor::choose_path(&mut self, &mut orange_host::Host, orange_model::id::NodeId, &str, &str) -> bool
+pub fn orange_editor_ui::Editor::connect(&mut self, &mut orange_host::Host, (orange_model::id::NodeId, &str), (orange_model::id::NodeId, &str)) -> bool
+pub fn orange_editor_ui::Editor::copy(&mut self, &orange_host::Host) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::disconnect(&mut self, &mut orange_host::Host, (orange_model::id::NodeId, &str), bool) -> bool
+pub fn orange_editor_ui::Editor::disconnect_wire(&mut self, &mut orange_host::Host, (orange_model::id::NodeId, &str), (orange_model::id::NodeId, &str)) -> bool
+pub fn orange_editor_ui::Editor::graph(&self) -> core::option::Option<&orange_host::view::GraphView>
+pub fn orange_editor_ui::Editor::insert_into_wire(&mut self, &mut orange_host::Host, orange_model::id::NodeId, (orange_model::id::NodeId, &str), (orange_model::id::NodeId, &str)) -> bool
+pub fn orange_editor_ui::Editor::is_running(&self) -> bool
+pub fn orange_editor_ui::Editor::is_unsaved(&self) -> bool
+pub fn orange_editor_ui::Editor::keep_layout(&mut self)
+pub fn orange_editor_ui::Editor::language(&self) -> &str
+pub fn orange_editor_ui::Editor::log(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+pub fn orange_editor_ui::Editor::new() -> Self
+pub fn orange_editor_ui::Editor::new_variable_form(&mut self)
+pub fn orange_editor_ui::Editor::nodes_panel(&mut self, &mut egui::ui::Ui, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::open(&mut self, &mut orange_host::Host, impl core::convert::Into<alloc::string::String>, alloc::string::String)
+pub fn orange_editor_ui::Editor::open_untitled(&mut self, &mut orange_host::Host, alloc::string::String)
+pub fn orange_editor_ui::Editor::paste(&mut self, &mut orange_host::Host, &str, [f32; 2]) -> alloc::vec::Vec<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::path(&self) -> core::option::Option<&str>
+pub fn orange_editor_ui::Editor::poll_events(&mut self, &orange_host::flow::Events) -> bool
+pub fn orange_editor_ui::Editor::problems(&self) -> &[alloc::string::String]
+pub fn orange_editor_ui::Editor::process_cpu_status_requested(&self) -> bool
+pub fn orange_editor_ui::Editor::reconcile_run_state(&mut self, &orange_host::Host) -> bool
+pub fn orange_editor_ui::Editor::redo(&mut self, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::remove_node(&mut self, &mut orange_host::Host, orange_model::id::NodeId) -> bool
+pub fn orange_editor_ui::Editor::remove_nodes(&mut self, &mut orange_host::Host, &[orange_model::id::NodeId]) -> bool
+pub fn orange_editor_ui::Editor::remove_port(&mut self, &mut orange_host::Host, (orange_model::id::NodeId, &str)) -> bool
+pub fn orange_editor_ui::Editor::right_panel(&mut self, &mut egui::ui::Ui, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::run(&mut self, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::save(&mut self) -> core::result::Result<(), alloc::string::String>
+pub fn orange_editor_ui::Editor::save_as(&mut self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<(), alloc::string::String>
+pub fn orange_editor_ui::Editor::set_input(&mut self, &mut orange_host::Host, (orange_model::id::NodeId, &str), core::option::Option<&str>) -> bool
+pub fn orange_editor_ui::Editor::set_language(&mut self, &str)
+pub fn orange_editor_ui::Editor::set_system_status(&mut self, orange_editor_ui::SystemStatus)
+pub fn orange_editor_ui::Editor::stop(&mut self, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::system_status_requested(&self) -> bool
+pub fn orange_editor_ui::Editor::take_events(&mut self, &orange_host::flow::Events) -> bool
+pub fn orange_editor_ui::Editor::take_request(&mut self) -> core::option::Option<orange_editor_ui::FileRequest>
+pub fn orange_editor_ui::Editor::text(&mut self) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::toolbar(&mut self, &mut egui::ui::Ui, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::trigger(&mut self, &orange_host::Host, orange_model::id::NodeId)
+pub fn orange_editor_ui::Editor::ui(&mut self, &mut egui::ui::Ui, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::ui_with_layout(&mut self, &mut egui::ui::Ui, &mut orange_host::Host, impl core::ops::function::FnOnce(&mut Self, &mut egui::ui::Ui, &mut orange_host::Host))
+pub fn orange_editor_ui::Editor::ui_with_native_plugins(&mut self, &mut egui::ui::Ui, &mut orange_host::Host, impl core::ops::function::FnMut(&mut egui::ui::Ui))
+pub fn orange_editor_ui::Editor::undo(&mut self, &mut orange_host::Host)
+pub fn orange_editor_ui::Editor::workspace_bar(&mut self, &mut egui::ui::Ui)
+pub fn orange_editor_ui::Editor::workspace_bar_with_commands(&mut self, &mut egui::ui::Ui, &mut orange_host::Host)
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::arrange_selection(&mut self) -> bool
+pub fn orange_editor_ui::Editor::change_group(&mut self, &mut orange_host::Host, &orange_host::organise::Group) -> bool
+pub fn orange_editor_ui::Editor::expand_function(&mut self, &mut orange_host::Host, orange_model::id::NodeId) -> bool
+pub fn orange_editor_ui::Editor::extract_selection(&mut self, &mut orange_host::Host, &str) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::group_selection(&mut self, &mut orange_host::Host, &str) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::groups(&self) -> alloc::vec::Vec<orange_host::organise::Group>
+pub fn orange_editor_ui::Editor::preview_function(&mut self, &orange_host::Host)
+pub fn orange_editor_ui::Editor::rename_node(&mut self, &mut orange_host::Host, orange_model::id::NodeId, &str) -> bool
+pub fn orange_editor_ui::Editor::ungroup(&mut self, &mut orange_host::Host, &str) -> bool
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::choose_connection_folder(&mut self, &str) -> bool
+pub fn orange_editor_ui::Editor::declarations(&self) -> core::option::Option<&orange_host::declare::Declarations>
+pub fn orange_editor_ui::Editor::declare_connection(&mut self, &mut orange_host::Host, &orange_host::declare::Connection) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::declare_connection_with_secrets(&mut self, &mut orange_host::Host, &orange_host::declare::Connection, &[(alloc::string::String, alloc::string::String)]) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::declare_variable(&mut self, &mut orange_host::Host, &orange_host::declare::Variable) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::declare_variable_for(&mut self, &mut orange_host::Host, orange_model::id::NodeId, &str, &orange_host::declare::Variable) -> core::option::Option<alloc::string::String>
+pub fn orange_editor_ui::Editor::drop_variable(&mut self, &mut orange_host::Host, &str, bool, [f32; 2]) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::remove_connection(&mut self, &mut orange_host::Host, &str) -> bool
+pub fn orange_editor_ui::Editor::remove_variable(&mut self, &mut orange_host::Host, &str) -> bool
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::choose_type(&mut self, &mut orange_host::Host, orange_model::id::NodeId, &str, core::option::Option<&str>) -> bool
+pub fn orange_editor_ui::Editor::file_picker_folder(&self, orange_model::id::NodeId) -> core::option::Option<core::option::Option<&orange_host::declare::Connection>>
+pub fn orange_editor_ui::Editor::file_picker_root(&self, orange_model::id::NodeId) -> core::option::Option<core::option::Option<alloc::string::String>>
+pub fn orange_editor_ui::Editor::set_setting(&mut self, &mut orange_host::Host, orange_model::id::NodeId, &str, core::option::Option<serde_json::value::Value>) -> bool
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::duplicate(&mut self, &mut orange_host::Host) -> bool
+pub fn orange_editor_ui::Editor::entries_for(&self, &orange_editor_ui::MenuTarget) -> alloc::vec::Vec<orange_editor_ui::MenuEntry>
+pub fn orange_editor_ui::Editor::is_menu_open(&self) -> bool
+pub fn orange_editor_ui::Editor::menu_entries(&self) -> alloc::vec::Vec<orange_editor_ui::MenuEntry>
+pub fn orange_editor_ui::Editor::open_menu(&mut self, orange_editor_ui::MenuTarget, [f32; 2], emath::pos2::Pos2)
+pub fn orange_editor_ui::Editor::remove_wire(&mut self, &mut orange_host::Host, &orange_host::edit::WireEnds) -> bool
+pub fn orange_editor_ui::Editor::run_command(&mut self, &mut orange_host::Host, orange_editor_ui::Command) -> bool
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::is_quick_add_open(&self) -> bool
+pub fn orange_editor_ui::Editor::open_insert_node(&mut self, orange_host::edit::WireEnds, [f32; 2], emath::pos2::Pos2)
+pub fn orange_editor_ui::Editor::open_quick_add(&mut self, core::option::Option<(orange_model::id::NodeId, alloc::string::String)>, [f32; 2], emath::pos2::Pos2)
+pub fn orange_editor_ui::Editor::open_quick_add_into(&mut self, (orange_model::id::NodeId, alloc::string::String), [f32; 2], emath::pos2::Pos2)
+pub fn orange_editor_ui::Editor::pick_quick(&mut self, &mut orange_host::Host, &orange_editor_ui::QuickChoice) -> core::option::Option<orange_model::id::NodeId>
+pub fn orange_editor_ui::Editor::quick_choices(&self, &orange_host::Host, &str) -> alloc::vec::Vec<orange_editor_ui::QuickChoice>
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::is_recording_shortcut(&self) -> bool
+pub fn orange_editor_ui::Editor::preferences(&self) -> serde_json::value::Value
+pub fn orange_editor_ui::Editor::restore_preferences(&mut self, &serde_json::value::Value)
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::log_panel(&mut self, &mut egui::ui::Ui)
+pub fn orange_editor_ui::Editor::note(&mut self, orange_editor_ui::NoteLevel, &str)
+pub fn orange_editor_ui::Editor::notes_dropped(&mut self, u64)
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::open_function(&mut self, &orange_host::Host, orange_model::id::NodeId) -> bool
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::open_native_plugin_settings(&mut self)
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::preview_values(&mut self, &mut orange_host::Host)
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::review_bundle(&mut self, &orange_host::Host, alloc::string::String, &[u8]) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_editor_ui::Editor::share_with_packages(&mut self, &orange_host::Host)
+impl orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::review_package(&mut self, &orange_host::Host, alloc::string::String, alloc::vec::Vec<u8>) -> core::result::Result<(), orange_host::HostError>
+impl core::default::Default for orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::default() -> orange_editor_ui::Editor
+impl core::fmt::Debug for orange_editor_ui::Editor
+pub fn orange_editor_ui::Editor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_editor_ui::MenuEntry
+pub orange_editor_ui::MenuEntry::command: orange_editor_ui::Command
+pub orange_editor_ui::MenuEntry::enabled: bool
+pub orange_editor_ui::MenuEntry::icon: char
+pub orange_editor_ui::MenuEntry::label: &'static str
+pub orange_editor_ui::MenuEntry::shortcut: &'static str
+impl core::clone::Clone for orange_editor_ui::MenuEntry
+pub fn orange_editor_ui::MenuEntry::clone(&self) -> orange_editor_ui::MenuEntry
+impl core::cmp::Eq for orange_editor_ui::MenuEntry
+impl core::cmp::PartialEq for orange_editor_ui::MenuEntry
+pub fn orange_editor_ui::MenuEntry::eq(&self, &orange_editor_ui::MenuEntry) -> bool
+impl core::fmt::Debug for orange_editor_ui::MenuEntry
+pub fn orange_editor_ui::MenuEntry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::MenuEntry
+pub struct orange_editor_ui::PaletteItem
+pub orange_editor_ui::PaletteItem::id: alloc::string::String
+pub orange_editor_ui::PaletteItem::label: alloc::string::String
+pub orange_editor_ui::PaletteItem::package: alloc::string::String
+pub orange_editor_ui::PaletteItem::purpose: alloc::string::String
+impl core::clone::Clone for orange_editor_ui::PaletteItem
+pub fn orange_editor_ui::PaletteItem::clone(&self) -> orange_editor_ui::PaletteItem
+impl core::cmp::Eq for orange_editor_ui::PaletteItem
+impl core::cmp::PartialEq for orange_editor_ui::PaletteItem
+pub fn orange_editor_ui::PaletteItem::eq(&self, &orange_editor_ui::PaletteItem) -> bool
+impl core::fmt::Debug for orange_editor_ui::PaletteItem
+pub fn orange_editor_ui::PaletteItem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::PaletteItem
+pub struct orange_editor_ui::Panels
+pub orange_editor_ui::Panels::log: bool
+pub orange_editor_ui::Panels::nodes: bool
+pub orange_editor_ui::Panels::properties: bool
+impl core::clone::Clone for orange_editor_ui::Panels
+pub fn orange_editor_ui::Panels::clone(&self) -> orange_editor_ui::Panels
+impl core::cmp::Eq for orange_editor_ui::Panels
+impl core::cmp::PartialEq for orange_editor_ui::Panels
+pub fn orange_editor_ui::Panels::eq(&self, &orange_editor_ui::Panels) -> bool
+impl core::default::Default for orange_editor_ui::Panels
+pub fn orange_editor_ui::Panels::default() -> Self
+impl core::fmt::Debug for orange_editor_ui::Panels
+pub fn orange_editor_ui::Panels::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_editor_ui::Panels
+impl core::marker::StructuralPartialEq for orange_editor_ui::Panels
+pub struct orange_editor_ui::QuickChoice
+pub orange_editor_ui::QuickChoice::category: alloc::string::String
+pub orange_editor_ui::QuickChoice::definition: alloc::string::String
+pub orange_editor_ui::QuickChoice::input: core::option::Option<alloc::string::String>
+pub orange_editor_ui::QuickChoice::label: alloc::string::String
+pub orange_editor_ui::QuickChoice::output: core::option::Option<alloc::string::String>
+pub orange_editor_ui::QuickChoice::purpose: alloc::string::String
+impl core::clone::Clone for orange_editor_ui::QuickChoice
+pub fn orange_editor_ui::QuickChoice::clone(&self) -> orange_editor_ui::QuickChoice
+impl core::cmp::Eq for orange_editor_ui::QuickChoice
+impl core::cmp::PartialEq for orange_editor_ui::QuickChoice
+pub fn orange_editor_ui::QuickChoice::eq(&self, &orange_editor_ui::QuickChoice) -> bool
+impl core::fmt::Debug for orange_editor_ui::QuickChoice
+pub fn orange_editor_ui::QuickChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::QuickChoice
+pub struct orange_editor_ui::SystemStatus
+pub orange_editor_ui::SystemStatus::cpu_percent: core::option::Option<f32>
+pub orange_editor_ui::SystemStatus::network_kib_per_second: core::option::Option<[u64; 2]>
+impl core::clone::Clone for orange_editor_ui::SystemStatus
+pub fn orange_editor_ui::SystemStatus::clone(&self) -> orange_editor_ui::SystemStatus
+impl core::default::Default for orange_editor_ui::SystemStatus
+pub fn orange_editor_ui::SystemStatus::default() -> orange_editor_ui::SystemStatus
+impl core::fmt::Debug for orange_editor_ui::SystemStatus
+pub fn orange_editor_ui::SystemStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_editor_ui::SystemStatus
+pub const orange_editor_ui::COMMON_TYPES: [&str; 6]
+pub const orange_editor_ui::MAX_EVENTS_PER_POLL: usize
+pub const orange_editor_ui::MAX_LOG_LINES: usize
+pub fn orange_editor_ui::exact_type(&str) -> alloc::string::String
+pub fn orange_editor_ui::palette(&orange_host::Host, &str) -> alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<orange_editor_ui::PaletteItem>)>
+pub fn orange_editor_ui::palette_in(&orange_host::Host, &str, &str) -> alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<orange_editor_ui::PaletteItem>)>
+pub fn orange_editor_ui::port_label(&str) -> alloc::string::String
+pub fn orange_editor_ui::set_at(&mut serde_json::value::Value, &str, core::option::Option<serde_json::value::Value>)
+pub fn orange_editor_ui::type_name(&str) -> alloc::string::String

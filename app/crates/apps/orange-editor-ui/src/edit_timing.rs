@@ -1,8 +1,9 @@
 //! Where one edit's time goes on a large graph (docs/10, "Performance"). Run with
 //! `ORANGE_EDIT_TIMING_PAIRS=2500 cargo test --release -p orange-editor-ui edit_timing -- --nocapture`.
 use super::*;
+use crate::clock::Instant;
 use orange_host::intrinsic;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A graph of `pairs` literal → absolute chains: 2 × `pairs` nodes, `pairs` wires.
 fn large(host: &mut Host, pairs: usize) -> String {
@@ -62,7 +63,7 @@ fn edit_timing() {
         }
         let document = editor.document.as_mut().unwrap();
         document.names = time!("names", runs, {
-            Names::of_document(&host, document.draft.document()).without_ids()
+            Names::of_document_without_ids(&host, document.draft.document())
         });
         let (before, failure_routes, port_details) = time!("draft view", runs, {
             let orange_host::AuthoringView {

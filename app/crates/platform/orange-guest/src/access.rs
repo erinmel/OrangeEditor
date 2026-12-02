@@ -70,9 +70,10 @@ pub enum Reach {
 impl Reach {
     /// Whether a connection to `address` stays within this reach. The client checks
     /// every address a host name resolves to, so a public name that points at the local
-    /// network does not carry an `http` request there.
+    /// network does not carry an `http` request there. A multicast address is in
+    /// neither reach: HTTP never goes to a group.
     pub fn allows(self, address: IpAddr) -> bool {
-        is_local_address(address) == (self == Self::Local)
+        !address.is_multicast() && is_local_address(address) == (self == Self::Local)
     }
 }
 
@@ -289,8 +290,11 @@ pub fn is_local(name: &str) -> bool {
 
 /// Whether an address is this computer or a network not routed on the internet:
 /// unspecified, loopback, private, shared (100.64/10), link-local and broadcast IPv4;
-/// unspecified, loopback, unique-local, link-local and site-local IPv6; and IPv6
-/// forms that embed a local IPv4 address.
+/// unspecified, loopback, unique-local, link-local and site-local IPv6; local-use
+/// NAT64 (`64:ff9b:1::/48`); and IPv6 forms that carry a local IPv4 address: mapped,
+/// compatible, NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`). A NAT64 or 6to4 gateway
+/// delivers such an address to the IPv4 address inside it, so a name that resolves to
+/// one reaches the local network.
 pub fn is_local_address(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => is_local_v4(address),
@@ -311,12 +315,30 @@ fn is_local_v4(address: Ipv4Addr) -> bool {
 
 fn is_local_v6(address: Ipv6Addr) -> bool {
     const SITE_LOCAL: u16 = 0xfec0;
+    let [first, second, third, ..] = address.segments();
+    // RFC 8215: translation inside one network, with a prefix of the operator's choice,
+    // so the IPv4 address cannot be located and the whole block is local.
+    let local_nat64 = [first, second, third] == [0x64, 0xff9b, 1];
     address.is_unspecified()
         || address.is_loopback()
         || address.is_unique_local()
         || address.is_unicast_link_local()
-        || address.segments()[0] & 0xffc0 == SITE_LOCAL
+        || first & 0xffc0 == SITE_LOCAL
+        || local_nat64
         || address.to_ipv4().is_some_and(is_local_v4)
+        || translated_v4(address).is_some_and(is_local_v4)
+}
+
+/// The IPv4 address a gateway delivers an IPv6 address to: the last 32 bits of the
+/// well-known NAT64 prefix `64:ff9b::/96` (RFC 6052), or bits 16 to 48 of a 6to4
+/// address `2002::/16` (RFC 3056).
+fn translated_v4(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = address.octets();
+    match (a, b, c, d, e, f, g, h, i, j, k, l) {
+        (0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0) => Some(Ipv4Addr::new(m, n, o, p)),
+        (0x20, 0x02, ..) => Some(Ipv4Addr::new(c, d, e, f)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -443,6 +465,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    // These URLs exercise the cleartext grant and malformed URL checks.
+    //noinspection HttpUrlsUsage
     #[test]
     fn http_local_reaches_only_local_addresses_and_https_needs_the_http_grant() {
         let access = GuestAccess {
@@ -557,6 +581,12 @@ mod tests {
             "fe80::1",
             "fec0::1",
             "::ffff:192.168.0.1",
+            // NAT64 and 6to4 forms of 127.0.0.1, 10.0.0.1 and 192.168.1.1.
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "2002:c0a8:101::1",
+            "2002:7f00:1::",
+            "64:ff9b:1::8.8.8.8",
         ];
         let public = [
             "8.8.8.8",
@@ -564,6 +594,8 @@ mod tests {
             "172.32.0.1",
             "2001:db8::1",
             "::ffff:8.8.8.8",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
         ];
         let sides = [
             (&local[..], Reach::Local, Reach::Internet),
@@ -574,6 +606,15 @@ mod tests {
                 assert!(reach.allows(address), "{address}");
                 assert!(!other.allows(address), "{address}");
             }
+        }
+    }
+
+    #[test]
+    fn multicast_is_in_neither_reach() {
+        for text in ["224.0.0.1", "239.255.255.250", "ff02::1", "ff0e::1"] {
+            let address: IpAddr = text.parse().unwrap();
+            assert!(!Reach::Local.allows(address), "{address}");
+            assert!(!Reach::Internet.allows(address), "{address}");
         }
     }
 

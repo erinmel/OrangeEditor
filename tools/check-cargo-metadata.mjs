@@ -1,3 +1,4 @@
+import process from 'node:process';
 import {execFileSync} from 'node:child_process';
 
 // Every workspace member, whether it is graph core, and the first-party crates it may depend
@@ -43,16 +44,17 @@ const policy = {
   // Example native plugin library, loaded by orange-native's tests.
   'orange-plugin-example': {core: false, normal: ['orange-sdk']},
   // Theme-aware egui controls, free of graph and host types.
-  'orange-ui-controls': {core: false, normal: [], dev: ['orange-testkit', 'orange-audio']},
+  'orange-ui-controls': {core: false, normal: [], dev: ['orange-testkit', 'orange-audio', 'orange-media']},
   // The editor reaches services through the host. UI tests install real bundled adapters.
   'orange-editor-ui': {core: false, normal: ['orange-host', 'orange-ui-controls'], dev: ['orange-audio', 'orange-net', 'orange-testkit']},
   // Browser documentation examples depend only on the shared widget library.
-  'orange-docs-web': {core: false, normal: ['orange-ui-controls']},
+  'orange-docs-web': {core: false, normal: ['orange-ui-controls', 'orange-editor-ui', 'orange-host']},
   // Desktop application: the window, the editor interface and the built-in service packages.
   'orange-desktop': {core: false, normal: ['orange-editor-ui', 'orange-host', 'orange-sandbox', 'orange-sdk', 'orange-native', 'orange-net', 'orange-audio', 'orange-files', 'orange-vault'], dev: ['orange-testkit']},
   // Base audio service package: the only crate with an audio device library. Built on
   // the plugin SDK and reuses the network package for HTTP file sources.
   'orange-audio': {core: false, normal: ['orange-sdk', 'orange-net'], dev: ['orange-host', 'orange-model', 'orange-testkit']},
+  'orange-media': {core: false, normal: []},
 };
 // UI, window, renderer and engine frameworks that graph-core crates must never depend on
 // (ADR-01, ADR-02, ADR-21). Host applications may use them.

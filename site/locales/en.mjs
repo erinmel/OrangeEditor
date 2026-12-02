@@ -8,12 +8,27 @@ export const ui = {
 };
 
 export const tutorial = {
+  'counter-variable': ["OrangeEditor with an empty canvas and Counter in Variables", "Counter is declared before any node uses it: an Int, starting at 0, kept while the graph runs."],
+  'counter-trigger': ["The Increment trigger selected in OrangeEditor", "Increment is an On manual trigger. Its name in Properties is the label you see on the card."],
+  'counter-decrement': ["Increment and Decrement triggers with their actions in OrangeEditor", "The second row mirrors the first: Decrement runs Subtract one, which takes one from Counter."],
   'counter-first-step': ['Increment and Add one cards connected in OrangeEditor', 'The execution wire runs from Increment to Add one.'],
+  'thermostat-buttons': ['Warmer and Colder buttons with their counters in OrangeEditor', 'Warmer adds a degree to Temperature and Colder takes one away. Select Run and fire them to watch the value in Variables.'],
+  'thermostat-condition': ['The thermostat with Branch selected in OrangeEditor', 'Less compares the temperature with 19, and its result reaches the condition of Branch. Both buttons continue into the same Branch.'],
+  'thermostat-with-branch': ['Thermostat graph in OrangeEditor', 'Select Run and fire Colder twice: Heating turns true. Fire Warmer and it turns false again.'],
+  'weather-parse': ['Reading the city name in OrangeEditor', 'Parse JSON reads Report once. City name reads the city field, or somewhere if it is missing.'],
+  'weather-from-json': ['Weather report graph in OrangeEditor', 'Select Run and fire Read the report: City reads Lima, Temperature 31.5, and Advice recommends the shade.'],
+  'watchdog-event': ['An event sent and heard in OrangeEditor', 'Send heartbeat dispatches the Heartbeat event. Restart countdown listens to it and sets Idle to false.'],
+  'idle-watchdog': ['Idle watchdog graph in OrangeEditor', 'Select Run and fire Heartbeat a few times: Idle stays false. Stop, and 750 ms later it turns true.'],
+  'garden-sensor': ['The simulated garden sensor in OrangeEditor', 'Soil dries out and Rain falls each write a different JSON report to Sensor reading.'],
+  'garden-timer': ['Reading the sensor every second in OrangeEditor', 'Every second reads Sensor reading, parses the JSON and keeps its moisture in Moisture.'],
+  'garden-decision': ['The watering decision in OrangeEditor', 'Too dry? switches the pump on when moisture is below 30 and leaves it off otherwise.'],
+  'plant-watering': ['Complete garden watering graph in OrangeEditor', 'Select Run and fire Soil dries out: the pump turns on, waters in three pulses and turns off. Rain falls stops the watering.'],
+  'mqtt-garden': ['MQTT garden graph in OrangeEditor', 'Each message on garden/bed-1/moisture keeps the moisture and publishes on or off to garden/bed-1/pump. It needs a broker, so it does not run in this page.'],
   'counter-with-reset': ['Counter graph in OrangeEditor', 'Increment adds one, Decrement subtracts one, and Reset sets Counter to zero.'],
   'json-extraction': ['JSON extraction graph in OrangeEditor', 'The manual trigger runs the variable write. The JSON nodes supply the value through data wires.'],
   'power-with-count': ['Power graph with a loop in OrangeEditor', 'Count runs body four times. Each pass multiplies the variable by the base.'],
   'editor-counter-properties': ["OrangeEditor with Add one selected and its Properties open", "Select a card to see its settings in Properties. Add one is an Increment Counter bound to Counter."],
-  'editor-counter-variables': ["OrangeEditor running the counter graph with Variables open", "After three presses of Increment, Variables shows Counter at 3, and Add one shows the old and new values it last wrote."],
+  'editor-counter-variables': ["OrangeEditor with the counter graph and Variables open", "Variables lists Counter, an Int that starts at 0. Select Run and fire Increment three times to see it reach 3."],
   'power-loop-start': ["The start of the loop graph in OrangeEditor", "The trigger sets the variable to 1, then Count runs its body four times."],
   'http-with-failure-handling': ["HTTP request graph in OrangeEditor", "Every answer continues on Exit, where a Branch reads success. Failed runs only when no answer arrived."],
   'http-with-bounded-retry': ["HTTP retry graph in OrangeEditor", "A failed first request waits 250 ms and tries once more. A second failure is final."],
@@ -23,6 +38,12 @@ export const tutorial = {
   'shared-score': ["Shared score graph in OrangeEditor", "Add a point adds one to the shared Score, and Reset sets it to zero. Every running graph that declares Score sees the change."],
   graph: 'Open the example graph',
   linkedPorts: 'Follow the ports',
+  explore: 'Explore',
+  run: 'Run',
+  stop: 'Stop',
+  reset: 'Reset',
+  cannotRun: 'This graph cannot run in the browser:',
+  hint: 'Select Run, then Fire on an entry card, to watch the graph work. Explore pans, Ctrl and the wheel zoom, and selecting a card shows its Properties. Nothing you change is saved.',
 };
 
 export const kinds = {
@@ -46,6 +67,10 @@ export const commonPorts = {
 export const examples = {
   'counter-with-reset': ['Count button presses', 'Run the graph and fire Increment three times. Counter reads 3. Fire Decrement once to see 2, then Reset to return to 0.'],
   'set-on-trigger': ['Set a value on demand', 'Run the graph and fire On manual. Open Variables and confirm total is 7.'],
+  'thermostat-with-branch': ['Decide with a condition', 'Fire Colder twice to see Heating turn true, then Warmer once to turn it false again.'],
+  'weather-from-json': ['Read a weather report in JSON', 'Fire Read the report. City reads Lima, Temperature 31.5, and Advice depends on the temperature.'],
+  'plant-watering': ['Water a garden automatically', 'Fire Soil dries out: every second the graph reads the sensor, switches the pump on, waters in three pulses and counts the watering.'],
+  'mqtt-garden': ['Drive a pump over MQTT', 'Start a local MQTT broker, run the graph and publish {"moisture": 12} to garden/bed-1/moisture. The graph publishes on to garden/bed-1/pump.'],
   'idle-watchdog': ['Restart an idle countdown', 'Fire Heartbeat twice within 750 ms. The next Listen activation replaces the earlier countdown. Idle becomes true after the latest countdown ends.'],
   'power-with-count': ['Compute a power using a loop', 'Run Calculate power. The example starts the result at 1, multiplies it by the base on each iteration, then publishes the final value.'],
   'running-total-with-reduce': ['Accumulate a running total', 'Open the graph and follow the running state from Reduce begin through Add to Reduce end. Inspect the final sum.'],

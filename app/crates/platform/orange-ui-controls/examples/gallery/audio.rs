@@ -1,11 +1,11 @@
 use std::{f32::consts::TAU, time::Duration};
 
-use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, Rect, Sense, StrokeKind, Ui, vec2};
 use orange_ui_controls::{
     Divider, MeterOrientation, Surface, UiTokens,
     audio_meter::{
-        ChannelLevel, ChannelReading, MeterStyle, PeakBallistics, RmsMeter, amplitude_dbfs,
-        stereo_meter,
+        ChannelReading, MeterStyle, MeterZone, PeakBallistics, RMS_FLOOR_DBFS, RmsFill, RmsMeter,
+        RmsStyle, amplitude_dbfs, stereo_meter,
     },
     continuous_slider,
     eq_plot::{EqPlot, EqView},
@@ -20,6 +20,16 @@ const MAX_HZ: f32 = 20_000.0;
 const GAIN: f32 = 18.0;
 const WAVE_POINTS: usize = 420;
 const TABLE_SIZE: usize = 2048;
+
+fn legend_line(ui: &mut Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        egui::Stroke::new(2.0, color),
+    );
+}
+
 const FRAME_PERIOD: f64 = 1.0 / 60.0;
 const FFT_PERIOD: f64 = 1.0 / 30.0;
 const BANDS: [EqBand; 4] = [
@@ -57,7 +67,12 @@ pub(super) struct Preview {
     view: EqView,
     playing: bool,
     gain: f32,
-    meters: [ChannelLevel; 2],
+    rms_fill: RmsFill,
+    rms_target: f32,
+    rms_custom: bool,
+    rms_color_count: usize,
+    rms_colors: [Color32; 3],
+    rms_stops: [f32; 2],
     ballistics: [PeakBallistics; 2],
     brass: Brass,
     last_frame: Option<f64>,
@@ -74,7 +89,16 @@ impl Default for Preview {
             view: EqView::Overlay,
             playing: true,
             gain: 0.0,
-            meters: Default::default(),
+            rms_fill: RmsFill::Segmented,
+            rms_target: -35.0,
+            rms_custom: false,
+            rms_color_count: 3,
+            rms_colors: [
+                Color32::from_rgb(69, 163, 206),
+                Color32::from_rgb(243, 199, 115),
+                Color32::from_rgb(238, 105, 102),
+            ],
+            rms_stops: [-20.0, -9.0],
             ballistics: Default::default(),
             brass: Brass::default(),
             last_frame: None,
@@ -84,10 +108,6 @@ impl Default for Preview {
 }
 
 impl Preview {
-    pub(super) fn playing(&self) -> bool {
-        self.playing
-    }
-
     pub(super) fn toggle_playback(&mut self) {
         self.playing = !self.playing;
         self.suspend_preview();
@@ -113,6 +133,16 @@ impl Preview {
                 (EqView::Overlay, "Overlay"),
             ],
         );
+        ui.horizontal_wrapped(|ui| {
+            if self.view != EqView::Spectrum {
+                legend_line(ui, tokens.theme.accent_primary());
+                ui.label("EQ response · dB gain");
+            }
+            if self.view != EqView::Eq {
+                legend_line(ui, tokens.theme.info);
+                ui.label("Post-EQ spectrum · dBFS");
+            }
+        });
         let plot_visible = EqPlot {
             bands: &mut self.bands,
             selected: &mut self.selected,
@@ -142,7 +172,7 @@ impl Preview {
                     self.selected = index;
                 }
             }
-            if ui.button("Reset EQ").clicked() {
+            if super::action(ui, "Reset EQ").clicked() {
                 self.bands = BANDS;
             }
         });
@@ -187,19 +217,16 @@ impl Preview {
             );
         });
         ui.weak("Post-EQ trumpet waveform");
-        let wave_visible = waveform(ui, tokens, Waveform::Samples(&self.brass.waveform), None);
+        let wave_visible = waveform(ui, tokens, Waveform::Samples(&self.brass.waveform));
 
         Divider::Section.show(ui, tokens);
         ui.heading("Stereo peak and RMS · dBFS");
         let mut trigger = false;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if self.playing { "Pause" } else { "Play" })
-                .clicked()
-            {
+            if super::action(ui, if self.playing { "Pause" } else { "Play" }).clicked() {
                 self.toggle_playback();
             }
-            trigger = ui.button("Trigger peak").clicked();
+            trigger = super::action(ui, "Trigger clipping").clicked();
         });
         let label = ui.label(format!("Gain {:+.1} dB", self.gain));
         if continuous_slider(ui, Surface::Card, &mut self.gain, -60.0..=6.0)
@@ -209,64 +236,156 @@ impl Preview {
         {
             self.gain = 0.0;
         }
-        ui.label(format!(
-            "L  RMS {:.1} / Peak {:.1}     R  RMS {:.1} / Peak {:.1}",
-            self.meters[0].rms, self.meters[0].peak, self.meters[1].rms, self.meters[1].peak
-        ));
+        let mut levels = self.ballistics.each_ref().map(|meter| meter.level);
         let names = ["L", "R"];
         let reset = ["Reset left clip", "Reset right clip"];
+        ui.horizontal_wrapped(|ui| {
+            for (index, name) in names.into_iter().enumerate() {
+                let level = &mut levels[index];
+                ui.label(format!(
+                    "{name}  RMS {:.1} / Peak {:.1}",
+                    level.rms, level.peak
+                ));
+                if level.clipped && super::action(ui, reset[index]).clicked() {
+                    level.clipped = false;
+                }
+            }
+        });
+        ui.strong("Horizontal peak meter");
         let horizontal = stereo_meter(
             ui,
             tokens,
             MeterOrientation::Horizontal,
             MeterStyle::Continuous,
-            &mut self.meters,
+            &mut levels,
             names,
             reset,
         );
+        let style = ui.strong("RMS fill");
+        pill_segmented(
+            ui,
+            tokens,
+            &style,
+            &mut self.rms_fill,
+            &[
+                (RmsFill::Continuous, "Continuous"),
+                (RmsFill::Segmented, "Segmented"),
+                (RmsFill::Gradient, "Gradient"),
+            ],
+        );
+        let zones = self.rms_zones(ui, tokens);
         let vertical = ui
             .horizontal_wrapped(|ui| {
-                for style in [MeterStyle::Continuous, MeterStyle::Segmented] {
-                    stereo_meter(
+                for (label, style) in [
+                    ("Continuous peak", MeterStyle::Continuous),
+                    ("Segmented peak", MeterStyle::Segmented),
+                ] {
+                    ui.vertical(|ui| {
+                        ui.weak(label);
+                        stereo_meter(
+                            ui,
+                            tokens,
+                            MeterOrientation::Vertical,
+                            style,
+                            &mut levels,
+                            names,
+                            reset,
+                        );
+                    });
+                }
+                ui.vertical(|ui| {
+                    ui.weak("RMS threshold");
+                    let (rect, response) =
+                        ui.allocate_exact_size(vec2(84.0, 184.0), Sense::hover());
+                    let lane = Rect::from_min_size(rect.min + vec2(12.0, 13.0), vec2(40.0, 158.0));
+                    let mut meter = RmsMeter {
+                        lane,
+                        zoom: 1.0,
+                        reading: None,
+                        target: None,
+                    };
+                    meter.edit_target(
                         ui,
-                        tokens,
-                        MeterOrientation::Vertical,
-                        style,
-                        &mut self.meters,
-                        names,
-                        reset,
+                        response.id,
+                        &mut self.rms_target,
+                        "RMS threshold in dBFS",
                     );
-                }
-                let (rect, response) = ui.allocate_exact_size(vec2(84.0, 184.0), Sense::hover());
-                let lane = Rect::from_min_size(rect.min + vec2(12.0, 13.0), vec2(40.0, 158.0));
-                RmsMeter {
-                    lane,
-                    zoom: 1.0,
-                    reading: None,
-                    target: Some((-35.0, tokens.theme.accent_primary())),
-                }
-                .show_channels(
-                    ui,
-                    ui.painter(),
-                    response.id,
-                    tokens,
-                    &[(
-                        "RMS",
-                        ChannelReading {
-                            rms: self.meters[0].rms,
-                            peak: self.meters[0].peak,
-                            clipped: self.meters[0].clipped,
+                    meter.target = Some((self.rms_target, tokens.theme.accent_primary()));
+                    meter.show_styled(
+                        ui,
+                        ui.painter(),
+                        response.id,
+                        tokens,
+                        &[(
+                            "RMS",
+                            ChannelReading {
+                                rms: levels[0].rms,
+                                peak: levels[0].peak,
+                                clipped: levels[0].clipped,
+                            },
+                        )],
+                        RmsStyle {
+                            fill: self.rms_fill,
+                            zones: &zones,
                         },
-                    )],
-                );
+                    );
+                });
             })
             .response;
+        for (meter, level) in self.ballistics.iter_mut().zip(levels) {
+            if meter.level.clipped && !level.clipped {
+                meter.level.clipped = false;
+                ui.ctx().request_repaint();
+            }
+        }
         let fft_visible = plot_visible && self.view != EqView::Eq;
         let visible = fft_visible
             || wave_visible
             || ui.is_rect_visible(horizontal.rect)
             || ui.is_rect_visible(vertical.rect);
         self.update(ui, visible, fft_visible, wave_visible, trigger);
+    }
+
+    fn rms_zones(&mut self, ui: &mut Ui, tokens: UiTokens) -> Vec<MeterZone> {
+        super::check(ui, &mut self.rms_custom, "Customize RMS colors");
+        if !self.rms_custom {
+            return Vec::new();
+        }
+        let label = ui.weak("Color zones");
+        pill_segmented(
+            ui,
+            tokens,
+            &label,
+            &mut self.rms_color_count,
+            &[(1, "One"), (2, "Two"), (3, "Three")],
+        );
+        let [middle, high] = &mut self.rms_stops;
+        let middle_range = (RMS_FLOOR_DBFS + 1.0)..=(*high - 1.0);
+        let high_range = (*middle + 1.0)..=0.0;
+        for (color, start, bounds, name) in [
+            (0, None, RMS_FLOOR_DBFS..=0.0, "Base color"),
+            (1, Some(middle), middle_range, "Second color starts at"),
+            (2, Some(high), high_range, "Third color starts at"),
+        ]
+        .into_iter()
+        .take(self.rms_color_count)
+        {
+            ui.horizontal_wrapped(|ui| {
+                let label = ui.label(name);
+                ui.color_edit_button_srgba(&mut self.rms_colors[color])
+                    .labelled_by(label.id);
+                if let Some(start) = start {
+                    ui.add(egui::DragValue::new(start).range(bounds).suffix(" dBFS"))
+                        .labelled_by(label.id);
+                }
+            });
+        }
+        [RMS_FLOOR_DBFS, self.rms_stops[0], self.rms_stops[1]]
+            .into_iter()
+            .zip(self.rms_colors)
+            .take(self.rms_color_count)
+            .map(|(from_db, color)| MeterZone { from_db, color })
+            .collect()
     }
 
     fn update(
@@ -305,9 +424,7 @@ impl Preview {
                 self.brass.measure_spectrum(dt);
             }
             for (index, (rms, peak)) in peaks.into_iter().enumerate() {
-                self.ballistics[index].level.clipped = self.meters[index].clipped;
                 self.ballistics[index].advance(rms, peak, dt);
-                self.meters[index] = self.ballistics[index].level;
             }
         }
         if self.playing {
@@ -393,7 +510,7 @@ impl Brass {
                 self.table[index]..=self.table[(index + 1) & (TABLE_SIZE - 1)],
                 position.fract(),
             );
-            sample *= 0.37 * envelope * (0.82 + 0.18 * (self.time * 8.0).sin());
+            sample *= 0.10 * envelope * (0.82 + 0.18 * (self.time * 8.0).sin());
             if trigger && i < 12 {
                 sample += if i % 2 == 0 { 2.0 } else { -2.0 };
             }
@@ -440,20 +557,10 @@ impl Brass {
     }
 }
 
-pub(super) fn waveform(
-    ui: &mut Ui,
-    tokens: UiTokens,
-    data: Waveform<'_>,
-    playhead: Option<&mut f32>,
-) -> bool {
-    let sense = if playhead.is_some() {
-        Sense::click_and_drag()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(
+pub(super) fn waveform(ui: &mut Ui, tokens: UiTokens, data: Waveform<'_>) -> bool {
+    let (rect, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), tokens.density.row_height() * 2.3),
-        sense,
+        Sense::hover(),
     );
     if !ui.is_rect_visible(rect) {
         return false;
@@ -469,24 +576,30 @@ pub(super) fn waveform(
     );
     let plot = rect.shrink(4.0);
     painter.hline(plot.x_range(), plot.center().y, theme.border_subtle());
-    paint_waveform(&painter, plot, data, theme.accent_primary());
-    if let Some(position) = playhead {
-        if (response.clicked() || response.dragged())
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            *position = ((pointer.x - plot.left()) / plot.width()).clamp(0.0, 1.0);
-        }
-        let x = egui::lerp(plot.x_range(), *position);
-        painter.vline(x, plot.y_range(), Stroke::new(2.0, theme.text_primary()));
-        painter.circle_filled(pos2(x, plot.center().y), 3.5, theme.text_primary());
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
+    paint_waveform(&painter, plot, data, theme.primary);
     true
 }
 
 #[cfg(test)]
 mod scheduling_tests {
     use super::*;
+
+    #[test]
+    fn default_trumpet_reserves_headroom_for_the_clip_demo() {
+        let mut preview = Preview::default();
+        for _ in 0..120 {
+            let readings =
+                preview
+                    .brass
+                    .advance(FRAME_PERIOD as f32, preview.gain, preview.filters, false);
+            assert!(readings.into_iter().all(|(_, peak)| peak < -3.0));
+        }
+        let readings =
+            preview
+                .brass
+                .advance(FRAME_PERIOD as f32, preview.gain, preview.filters, true);
+        assert!(readings.into_iter().all(|(_, peak)| peak >= 0.0));
+    }
 
     #[test]
     fn hidden_paused_and_early_frames_skip_signal_work() {

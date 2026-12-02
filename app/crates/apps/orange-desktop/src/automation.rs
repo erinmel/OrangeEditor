@@ -874,6 +874,8 @@ fn a_reopened_editor_graph_executes_a_connection_and_reports_success_and_failure
     assert_eq!(host.flows().count(), 0);
 }
 
+// The test sends plain HTTP to its own loopback server.
+//noinspection HttpUrlsUsage
 #[test]
 fn desktop_http_request_sends_graph_built_json_and_reports_the_socket_response() {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -1014,6 +1016,7 @@ fn desktop_http_request_sends_graph_built_json_and_reports_the_socket_response()
     editor.trigger(&host, trigger);
     let graph = editor.graph().unwrap().clone();
     let deadline = Instant::now() + Duration::from_secs(8);
+    let mut logged = false;
     loop {
         editor.take_events(&events);
         assert!(
@@ -1021,16 +1024,17 @@ fn desktop_http_request_sends_graph_built_json_and_reports_the_socket_response()
             "{:?}",
             editor.canvas().failure(request)
         );
-        if book
+        logged |= book
             .take()
             .0
             .into_iter()
-            .any(|(_, line)| line.contains("HTTP response field is missing"))
-        {
-            let body = editor
-                .canvas()
-                .port_value(&graph, request, "response", false)
-                .unwrap();
+            .any(|(_, line)| line.contains("HTTP response field is missing"));
+        // The log line and the request's shown values arrive as separate
+        // events, so wait for both before checking the response.
+        let shown = editor
+            .canvas()
+            .port_value(&graph, request, "response", false);
+        if let (true, Some(body)) = (logged, shown) {
             assert_eq!(body.full, r#"{"answer":42}"#);
             assert_eq!(editor.canvas().shown_value(request, "status"), Some("201"));
             assert_eq!(

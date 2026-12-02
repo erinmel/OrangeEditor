@@ -312,10 +312,7 @@ fn text_pair(host: &Host, flow: FlowId) -> Option<Vec<String>> {
     }
 }
 fn host() -> Host {
-    let options = HostOptions {
-        secrets: Some(Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(Arc::new(Secrets)));
     Host::with_services(options, vec![orange_net::package()])
         .unwrap()
         .0
@@ -439,4 +436,59 @@ fn a_real_broker_delivers_what_the_graph_publishes() {
     host.trigger(flow, node(2), None).unwrap();
     until("the text message", || text_pair(&host, flow).is_some());
     assert_eq!(text_pair(&host, flow).unwrap(), ["orange/test", "hello"]);
+}
+
+/// The MQTT how-to's garden graph: a moisture reading on its topic is stored, and a
+/// dry reading turns the pump on through another topic.
+#[test]
+fn the_garden_example_reads_moisture_messages_and_switches_the_pump() {
+    const GARDEN: &str = include_str!("../../../apps/orange-cli/graphs/mqtt-garden.json");
+    let (url, seen, _logins) = broker();
+    let mut garden: Json = serde_json::from_str(GARDEN).unwrap();
+    garden["connections"][0]["settings"]["url"] = json!(url);
+    // A button that plays the sensor: it publishes a dry reading on the same broker.
+    let nodes = garden["nodes"].as_array_mut().unwrap();
+    let mut sensor = nodes
+        .iter()
+        .find(|node| node["name"] == "Pump on")
+        .unwrap()
+        .clone();
+    sensor["id"] = json!(id(900));
+    sensor["name"] = json!("Dry reading");
+    sensor["inputs"]["topic"]["value"] = json!("garden/bed-1/moisture");
+    sensor["inputs"]["text"]["value"] = json!(r#"{"moisture": 12}"#);
+    let mut press = core(901, "on-manual");
+    press["activation"] = activation();
+    nodes.extend([sensor, press]);
+    garden["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(edge(901, 901, "then", 900, "in"));
+    let text = garden.to_string();
+
+    let mut host = host();
+    assert!(host.check(GARDEN).unwrap().is_empty());
+    assert!(
+        host.check(&text).unwrap().is_empty(),
+        "{:?}",
+        host.check(&text)
+    );
+    let flow = host.open(&text).unwrap();
+    let moisture: VariableId = "20000000-0000-4000-8000-000000000001".parse().unwrap();
+    let read = |host: &Host| {
+        host.inspect(flow, move |run| run.variable(moisture).cloned())
+            .unwrap()
+    };
+    assert_eq!(read(&host), Some(Value::I64(100)));
+    // Give the subscription a moment, as a real sensor would publish later anyway.
+    until("the subscription", || {
+        host.trigger(flow, node(901), None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        read(&host) == Some(Value::I64(12))
+    });
+    // The reading and then the pump's "on" reached the broker.
+    until("the pump message", || {
+        seen.publishes.lock().unwrap().len() >= 2
+    });
+    host.close(flow).unwrap();
 }

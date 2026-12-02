@@ -22,12 +22,22 @@
 // internal invariant (10, "Panic policy").
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod bar_spacing;
+/// The standard clock, or the browser's where std has none.
+pub(crate) mod clock {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) use std::time::Instant;
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) use web_time::Instant;
+}
 pub mod bundle;
 pub mod canvas;
 mod card_sources;
+mod comments;
 pub mod controls;
 mod declarations;
 mod diagnostics;
+mod dock;
 #[cfg(test)]
 mod edit_timing;
 mod function_body;
@@ -45,6 +55,7 @@ mod properties;
 mod quick_add;
 mod settings;
 mod theme;
+mod toolbar_options;
 pub use theme::apply as apply_theme;
 mod types_tab;
 
@@ -52,7 +63,7 @@ pub use properties::{COMMON_TYPES, port_label, set_at};
 pub use quick_add::QuickChoice;
 
 use crate::controls::{Dropdown as _, Surface};
-use canvas::Canvas;
+use canvas::{Canvas, CanvasCommentState};
 use i18n::{t, tf};
 use orange_host::intrinsic;
 use orange_host::preset;
@@ -280,24 +291,31 @@ struct ConversionChoice {
     at: Option<egui::Pos2>,
 }
 
+/// Optional system-wide readings, supplied by the application that hosts the UI.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemStatus {
+    /// The OrangeEditor process's share of total machine CPU, from 0 to 100.
+    pub cpu_percent: Option<f32>,
+    /// The OrangeEditor process's receive and transmit rates, in KiB/s.
+    pub network_kib_per_second: Option<[u64; 2]>,
+}
+
 /// The left panel's tabs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
     #[default]
     Nodes,
-    Conversions,
     Variables,
     Connections,
     Types,
 }
 
 impl Tab {
-    const ALL: [(Self, &str); 5] = [
+    const ALL: [(Self, &str); 4] = [
         (Self::Nodes, "nodes"),
-        (Self::Conversions, "conversions"),
         (Self::Variables, "variables"),
-        (Self::Connections, "connections"),
         (Self::Types, "types"),
+        (Self::Connections, "connections"),
     ];
 
     /// The name preferences keep the tab by.
@@ -309,6 +327,9 @@ impl Tab {
     }
 
     fn from_key(key: &str) -> Option<Self> {
+        if key == "conversions" {
+            return Some(Self::Nodes);
+        }
         Self::ALL
             .iter()
             .find(|(_, known)| *known == key)
@@ -393,8 +414,6 @@ pub use orange_host::MAX_UNDO;
 pub struct Panels {
     /// The node kinds, on the left.
     pub nodes: bool,
-    /// The packages, on the right.
-    pub packages: bool,
     /// Problems and the log, at the bottom.
     pub log: bool,
     /// The values of the selected node, on the right.
@@ -406,7 +425,6 @@ impl Default for Panels {
         Self {
             nodes: true,
             properties: true,
-            packages: false,
             log: false,
         }
     }
@@ -473,9 +491,10 @@ pub struct Editor {
     value_form: Option<port_values::ValueForm>,
     function_export: Option<organise::FunctionExport>,
     function_body: Option<function_body::FunctionBody>,
-    search: String,
-    palette_highlighted: usize,
+    catalogue: orange_ui_controls::catalogue::CatalogueState,
+    command_palette: Option<orange_ui_controls::command_palette::CommandPalette>,
     log_events: bool,
+    dock: dock::Dock,
     /// Whether successful steps and live values are written to the Log as they happen;
     /// off, the Log has the run's lifecycle, warnings, faults and the graph's own
     /// messages, and nothing is formatted for the rest.
@@ -494,8 +513,7 @@ pub struct Editor {
     pending_package: Option<package_import::PackageImport>,
     pending_bundle: Option<bundle::BundleImport>,
     pending_package_removal: Option<orange_host::PackageKey>,
-    packages_tab: bool,
-    /// What the Packages tab is filtered by.
+    /// The package filter in Settings.
     package_search: String,
     /// A wire let go between two kinds of value, waiting for its conversion.
     conversion_choice: Option<ConversionChoice>,
@@ -508,6 +526,18 @@ pub struct Editor {
     settings_tab: settings::Section,
     preferred_scale: Option<f32>,
     preferred_theme: Option<egui::ThemePreference>,
+    high_contrast: bool,
+    tree_style: orange_ui_controls::TreeStyle,
+    corners: settings::Corners,
+    last_settings_tab: settings::Section,
+    shortcut_search: String,
+    shortcut_reset_open: bool,
+    bars: settings::Bars,
+    toolbar_options: toolbar_options::Toolbar,
+    system_status: SystemStatus,
+    comment_edit: Option<orange_host::CanvasComment>,
+    comment_focus: bool,
+    recent_comment_colors: Vec<String>,
     scale_applied: bool,
     shortcut_edit: Option<keymap::ShortcutEdit>,
     node_config_menu: Option<(NodeId, egui::Pos2)>,
@@ -532,8 +562,7 @@ pub struct Editor {
     /// Whether the application shows file dialogs: the toolbar then has New, Open and
     /// Save as, which it hands over through [`Editor::take_request`].
     pub file_dialogs: bool,
-    /// Whether the application loads native plugin libraries: the Packages panel then
-    /// offers [`FileRequest::NativePlugins`].
+    /// Whether the host enables the native plugins page in Settings.
     pub native_plugins: bool,
     /// Draw native window commands and a drag region in the toolbar. Opt in only
     /// when the embedding window disables its own decorations.
@@ -565,6 +594,102 @@ pub struct Editor {
     clip_out: Option<String>,
     /// Paste from the menu with nothing copied here: the system clipboard is asked.
     paste_asked: bool,
+}
+
+/// A row of the node catalogue tree. Items index the catalogue's results in order;
+/// branches are keyed by their names so their disclosure survives result changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CatalogueKey {
+    Comment,
+    Item(usize),
+    Branch(u64),
+}
+
+fn branch_key(names: impl std::hash::Hash) -> CatalogueKey {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    CatalogueKey::Branch(BuildHasherDefault::<DefaultHasher>::default().hash_one(names))
+}
+
+/// The catalogue as a tree: the comment card first while it matches, then one branch
+/// per category, split into the category's sections while browsing, and converters
+/// last in their own branch. The host has already ranked and filtered the results.
+fn catalogue_nodes<'a>(
+    nodes: &'a [(String, Vec<PaletteItem>)],
+    conversions: &'a [(String, Vec<PaletteItem>)],
+    show_comment: bool,
+    searching: bool,
+    language: &str,
+) -> Vec<orange_ui_controls::tree::TreeNode<'a, CatalogueKey>> {
+    use orange_ui_controls::tree::TreeNode;
+
+    let mut next = 0;
+    let mut categories = |groups: &'a [(String, Vec<PaletteItem>)]| -> Vec<_> {
+        groups
+            .iter()
+            .filter_map(|(category, items)| {
+                let first = items.first()?;
+                let mut leaves = |items: &'a [PaletteItem]| -> Vec<_> {
+                    items
+                        .iter()
+                        .map(|item| {
+                            next += 1;
+                            TreeNode::leaf(CatalogueKey::Item(next - 1), item.label.as_str())
+                        })
+                        .collect()
+                };
+                let children = if searching {
+                    leaves(items)
+                } else {
+                    let mut children = Vec::new();
+                    for section in items.chunk_by(|a, b| {
+                        palette::catalog_section(&a.id) == palette::catalog_section(&b.id)
+                    }) {
+                        match palette::catalog_section(&section[0].id) {
+                            Some((title, description)) if t(title) != category => {
+                                children.push(
+                                    TreeNode::branch(
+                                        branch_key((category, title)),
+                                        t(title),
+                                        leaves(section),
+                                    )
+                                    .description(t(description))
+                                    .default_open(true),
+                                );
+                            }
+                            _ => children.extend(leaves(section)),
+                        }
+                    }
+                    children
+                };
+                let (icon, help) = palette::category_icon(category, &first.id, language);
+                Some(
+                    TreeNode::branch(branch_key(category), category.as_str(), children)
+                        .icon(icon)
+                        .description(t(help)),
+                )
+            })
+            .collect()
+    };
+    let mut tree = Vec::new();
+    if show_comment {
+        tree.push(TreeNode::leaf(CatalogueKey::Comment, t("canvas-comment")));
+    }
+    tree.extend(categories(nodes));
+    if let Some((_, items)) = conversions.first()
+        && let Some(first) = items.first()
+    {
+        let (icon, help) = palette::category_icon(t("conversions"), &first.id, language);
+        tree.push(
+            TreeNode::branch(
+                branch_key("node-conversions"),
+                t("conversions"),
+                categories(conversions),
+            )
+            .icon(icon)
+            .description(t(help)),
+        );
+    }
+    tree
 }
 
 /// Places a node of `definition` at `at`: a conversion, a loop with its end, or one node.
@@ -677,6 +802,7 @@ impl Editor {
         self.forms = declarations::Forms::default();
         self.probing = None;
         self.tab = self.preferred_tab;
+        self.comment_edit = None;
         self.previews.invalidate();
         self.stop(host);
         let path = path.into();
@@ -719,7 +845,7 @@ impl Editor {
                 types_tab::remember(&declared.types);
                 declared
             },
-            names: Names::of_document(host, draft.document()).without_ids(),
+            names: Names::of_document_without_ids(host, draft.document()),
             draft,
             node_indices: graph
                 .nodes
@@ -777,6 +903,19 @@ impl Editor {
         }
     }
 
+    fn keep_layout_with_comments(&mut self, comments: &[orange_host::CanvasComment]) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        let result = document
+            .draft
+            .place_with_comments(&self.canvas.places(), comments);
+        match result {
+            Ok(changed) => document.unsaved |= changed,
+            Err(error) => self.say(error.to_string()),
+        }
+    }
+
     /// After the draft changed: the canvas, the problems and a running flow follow.
     fn refresh(&mut self, host: &mut Host) {
         self.refresh_graph(host, self.function_body.is_some());
@@ -791,7 +930,7 @@ impl Editor {
         let Some(document) = &mut self.document else {
             return;
         };
-        document.names = Names::of_document(host, document.draft.document()).without_ids();
+        document.names = Names::of_document_without_ids(host, document.draft.document());
         let orange_host::AuthoringView {
             graph,
             failure_routes,
@@ -1163,14 +1302,7 @@ impl Editor {
                         for choice in choices {
                             let button = egui::Button::new(palette::conversion_label(choice))
                                 .min_size(egui::vec2(ui.available_width(), 0.0));
-                            if controls::button(
-                                ui,
-                                Surface::Dialog,
-                                controls::Action::Outline,
-                                true,
-                                button,
-                            )
-                            .clicked()
+                            if controls::outline_button(ui, Surface::Dialog, true, button).clicked()
                             {
                                 chosen = Some(choice.clone());
                             }
@@ -1179,10 +1311,9 @@ impl Editor {
                         }
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = controls::button(
+                    close = controls::outline_button(
                         ui,
                         Surface::Dialog,
-                        controls::Action::Outline,
                         true,
                         egui::Button::new(t("cancel")),
                     )
@@ -1887,13 +2018,36 @@ impl Editor {
         host: &mut Host,
         layout: impl FnOnce(&mut Self, &mut egui::Ui, &mut Host),
     ) {
+        self.ui_with_pages(ui, host, layout, &mut |_| {});
+    }
+
+    /// Draws the default workspace with a host-provided native plugins settings page.
+    pub fn ui_with_native_plugins(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut Host,
+        mut plugins: impl FnMut(&mut egui::Ui),
+    ) {
+        self.ui_with_pages(ui, host, Self::default_layout, &mut plugins);
+    }
+
+    fn ui_with_pages(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &mut Host,
+        layout: impl FnOnce(&mut Self, &mut egui::Ui, &mut Host),
+        plugins: &mut dyn FnMut(&mut egui::Ui),
+    ) {
+        i18n::set_language(self.language());
         icons::install(ui.ctx());
         if !self.scale_applied {
             if let Some(scale) = self.preferred_scale {
                 ui.ctx().set_zoom_factor(scale);
             }
-            if let Some(theme) = self.preferred_theme {
-                ui.ctx().set_theme(theme);
+            if self.preferred_theme.is_some() || self.high_contrast {
+                self.apply_appearance(ui.ctx());
+                let style = ui.ctx().global_style();
+                ui.set_style(style);
             }
             self.scale_applied = true;
         }
@@ -1918,17 +2072,38 @@ impl Editor {
                 .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
         self.canvas.shortcuts_enabled = !self.settings_open
+            && self.comment_edit.is_none()
             && !self.forms.open_connection
             && !self.has_node_ergonomics_modal()
             && self.value_form.is_none();
         if self.function_body.is_none() {
             self.keyboard(ui, host);
         }
+        orange_ui_controls::set_control_radius(ui.ctx(), self.corners.controls);
+        let theme = ui.ctx().theme();
+        let previous_visuals = &ui.ctx().style_of(theme).visuals;
+        if self
+            .corners
+            .windows
+            .is_some_and(|radius| previous_visuals.window_corner_radius != radius.into())
+            || self
+                .corners
+                .menus
+                .is_some_and(|radius| previous_visuals.menu_corner_radius != radius.into())
+            || self.corners.controls.is_some_and(|radius| {
+                previous_visuals.widgets.inactive.corner_radius != radius.into()
+            })
+        {
+            ui.ctx()
+                .style_mut_of(theme, |style| self.corners.apply(&mut style.visuals));
+        }
+        self.corners.apply(ui.visuals_mut());
         layout(self, ui, host);
+        self.show_command_palette(ui, host);
         if self.window_toolbar {
             resize_borders(ui.ctx());
         }
-        let _ = self.settings_window(ui.ctx());
+        let _ = self.settings_window_with_plugins(ui.ctx(), host, plugins);
         self.package_import_dialog(ui.ctx(), host);
         self.bundle_import_dialog(ui.ctx(), host);
         self.package_removal_dialog(ui.ctx(), host);
@@ -1951,38 +2126,23 @@ impl Editor {
             return;
         }
         self.toolbar(ui, host);
-        self.workspace_bar(ui);
-        if self.panels.log {
-            egui::Panel::bottom("orange-log")
-                .resizable(true)
-                .default_size(170.0)
-                .min_size(90.0)
-                .show(ui, |ui| self.log_panel(ui));
+        if self.bars.status {
+            self.workspace_bar_with_commands(ui, host);
         }
-        if self.panels.nodes {
-            egui::Panel::left("orange-nodes")
-                .resizable(true)
-                .default_size(280.0)
-                .min_size(240.0)
-                .show(ui, |ui| self.nodes_panel(ui, host));
-        }
-        if self.panels.properties || self.panels.packages {
-            egui::Panel::right("orange-inspector")
-                .resizable(true)
-                .default_size(280.0)
-                .min_size(240.0)
-                .show(ui, |ui| self.right_panel(ui, host));
-        }
+        let splitters = self.dock_layout(ui, host);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas_panel(ui, host));
+        self.resize_docks(ui, splitters);
     }
 
     /// Whether a host-owned focused keyboard source may use this key. The host
     /// must also suppress source input while egui edits text or lacks window focus.
     pub fn accepts_graph_key(&self, key: egui::Key, modifiers: egui::Modifiers) -> bool {
         self.function_body.is_none()
+            && self.command_palette.is_none()
             && !self.settings_open
+            && self.comment_edit.is_none()
             && !self.forms.open_connection
             && self.quick.is_none()
             && self.menu.is_none()
@@ -1997,360 +2157,184 @@ impl Editor {
     /// Draws the editor's top command bar in a top panel.
     pub fn toolbar(&mut self, ui: &mut egui::Ui, host: &mut Host) {
         icons::install(ui.ctx());
-        egui::Panel::top("orange-toolbar").show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = 28.0;
-            if ui.available_width() < if self.window_toolbar { 820.0 } else { 720.0 } {
-                ui.spacing_mut().item_spacing.x = 2.0;
-            }
-            ui.horizontal(|ui| {
-                let open = self.document.is_some();
-                let gap = ui.spacing().item_spacing.x;
-                let button = icons::BUTTON_WIDTH + gap;
-                let separator = 6.0 + gap;
-                let leading_buttons = if self.file_dialogs { 13.0 } else { 10.0 };
-                let trailing_width = if self.window_toolbar {
-                    6.0 * button + 2.0 * separator
-                } else {
-                    3.0 * button + separator
-                };
-                if ui.available_width()
-                    < leading_buttons * button + 4.0 * separator + trailing_width
-                {
-                    egui::ScrollArea::horizontal()
-                        .id_salt("toolbar-edit-commands")
-                        .max_width((ui.available_width() - trailing_width).max(1.0))
-                        .min_scrolled_width(1.0)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| self.toolbar_edit_commands(ui, host, open))
-                        });
-                } else {
-                    self.toolbar_edit_commands(ui, host, open);
+        orange_ui_controls::toolbar::Edge::Top
+            .panel("orange-toolbar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(0, 2)),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = icons::BUTTON_WIDTH;
+                if ui.available_width() < if self.window_toolbar { 820.0 } else { 720.0 } {
+                    ui.spacing_mut().item_spacing.x = 1.0;
                 }
-                let rest = ui.available_rect_before_wrap();
-                if self.window_toolbar {
-                    let drag = egui::Rect::from_min_max(
-                        rest.min,
-                        egui::pos2((rest.right() - 300.0).max(rest.left()), rest.bottom()),
-                    );
-                    if drag.width() > 100.0 {
-                        let name = self
-                            .path()
-                            .and_then(|path| std::path::Path::new(path).file_name())
-                            .map_or_else(|| "OrangeEditor".into(), |name| name.to_string_lossy());
-                        let painter = ui.painter().with_clip_rect(drag.shrink(8.0));
-                        painter.text(
-                            drag.center(),
-                            egui::Align2::CENTER_CENTER,
-                            name,
-                            egui::FontId::proportional(12.0),
-                            ui.visuals().weak_text_color(),
-                        );
-                    }
-                    let response = ui.interact(
-                        drag,
-                        ui.scope_id().with("window-drag"),
-                        egui::Sense::click_and_drag(),
-                    );
-                    if response.double_clicked() {
-                        let maximized =
-                            ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                    } else if response.drag_started() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.window_toolbar {
-                        if icons::button(ui, true, icons::CLOSE, t("close-window"), "Alt+F4")
+                ui.horizontal(|ui| {
+                    let open = self.document.is_some();
+                    let button = icons::BUTTON_WIDTH + ui.spacing().item_spacing.x;
+                    let trailing_width = if self.window_toolbar {
+                        5.0 * button + 5.0
+                    } else {
+                        2.0 * button
+                    };
+                    let trailing_count = if self.window_toolbar { 5 } else { 2 };
+                    let (mut focus, mut commands) =
+                        self.toolbar_groups(ui, host, open, (trailing_width, trailing_count));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut icon = |ui: &mut egui::Ui, icon, label: &str, shortcut: &str| {
+                            let response = icons::button_with_sense(
+                                ui,
+                                true,
+                                icon,
+                                label,
+                                shortcut,
+                                focus.sense(true),
+                            );
+                            commands.push(response.clone());
+                            response
+                        };
+                        if self.window_toolbar {
+                            if icon(ui, icons::CLOSE, t("close-window"), "Alt+F4").clicked() {
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            let maximized =
+                                ui.input(|input| input.viewport().maximized.unwrap_or(false));
+                            if icon(
+                                ui,
+                                if maximized {
+                                    icons::RESTORE
+                                } else {
+                                    icons::MAXIMIZE
+                                },
+                                if maximized {
+                                    t("restore-window")
+                                } else {
+                                    t("maximize-window")
+                                },
+                                "",
+                            )
                             .clicked()
-                        {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                            {
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                    !maximized,
+                                ));
+                            }
+                            if icon(ui, icons::MINIMIZE, t("minimize-window"), "").clicked() {
+                                ui.ctx()
+                                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                            }
+                            ui.add_space(5.0);
                         }
-                        let maximized =
-                            ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                        if icons::button(
+                        if icon(
                             ui,
-                            true,
-                            if maximized {
-                                icons::RESTORE
-                            } else {
-                                icons::MAXIMIZE
-                            },
-                            if maximized {
-                                t("restore-window")
-                            } else {
-                                t("maximize-window")
-                            },
-                            "",
+                            icons::SETTINGS,
+                            t("settings"),
+                            &self.canvas.keys.label("settings"),
                         )
                         .clicked()
                         {
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                            self.settings_open = true;
                         }
-                        if icons::button(ui, true, icons::MINIMIZE, t("minimize-window"), "")
-                            .clicked()
-                        {
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                        ui.separator();
-                    }
-                    if icons::button(
-                        ui,
-                        true,
-                        icons::SETTINGS,
-                        t("settings"),
-                        &self.canvas.keys.label("settings"),
-                    )
-                    .clicked()
-                    {
-                        self.settings_open = true;
-                    }
-                    ui.separator();
-                    let running = self.is_running();
-                    let blocked = self
-                        .document
-                        .as_ref()
-                        .is_some_and(|document| document.run_blocked);
-                    let (hint, key) = if running {
-                        ("stop-with-key", "stop")
-                    } else {
-                        ("run-with-key", "run")
-                    };
-                    if icons::run_button(ui, running || open && !blocked, running)
-                        .on_hover_text(tf(hint, &[("key", self.canvas.keys.label(key).into())]))
-                        .on_disabled_hover_text(t(if blocked {
-                            "run-blocked-hint"
-                        } else {
-                            "run-hint"
-                        }))
-                        .clicked()
-                    {
-                        if running {
-                            self.stop(host);
-                        } else {
-                            ui.memory_mut(egui::Memory::stop_text_input);
-                            self.run_asked = true;
-                        }
-                    }
-                    if icons::button(ui, open, icons::CHECK, t("check-graph-hint"), "").clicked() {
-                        self.check(host);
-                    }
+                        let options = icon(ui, icons::MORE, t("toolbar-visibility"), "");
+                        orange_ui_controls::overlay::show(
+                            ui,
+                            &options,
+                            options.id.with("top-options"),
+                            Some(226.0),
+                            |ui| {
+                                ui.set_width(ui.available_width().min(226.0));
+                                if menu::menu_item(ui, t("editor-command-palette"), None, true)
+                                    .on_hover_text(self.canvas.keys.label("command-palette"))
+                                    .clicked()
+                                {
+                                    self.command_palette = Some(
+                                        orange_ui_controls::command_palette::CommandPalette::new(
+                                            Some(options.id),
+                                        ),
+                                    );
+                                    ui.close();
+                                }
+                                self.toolbar_options(ui, false);
+                            },
+                        );
+                    });
+                    focus.finish(ui, &commands);
                 });
             });
-        });
     }
 
-    fn toolbar_edit_commands(&mut self, ui: &mut egui::Ui, host: &mut Host, open: bool) {
-        // File
-        if self.file_dialogs {
-            if icons::button(
-                ui,
-                true,
-                icons::NEW,
-                t("new-graph"),
-                &self.canvas.keys.label("new"),
-            )
-            .clicked()
-            {
-                self.ask(FileRequest::New);
-            }
-            if icons::button(
-                ui,
-                true,
-                icons::OPEN,
-                t("open-graph"),
-                &self.canvas.keys.label("open"),
-            )
-            .clicked()
-            {
-                self.ask(FileRequest::Open);
-            }
-        }
-        if icons::button(
-            ui,
-            open,
-            icons::SAVE,
-            t("save"),
-            &self.canvas.keys.label("save"),
-        )
-        .clicked()
-            && let Err(message) = self.save()
-        {
-            self.say(message);
-        }
-        if self.file_dialogs
-            && icons::button(
-                ui,
-                open,
-                icons::SAVE_AS,
-                t("save-as"),
-                &self.canvas.keys.label("save-as"),
-            )
-            .clicked()
-        {
-            self.ask(FileRequest::SaveAs);
-        }
-        ui.separator();
-        // Edit
-        let (undo, redo) = self.can_undo();
-        if icons::button(
-            ui,
-            undo,
-            icons::UNDO,
-            t("undo"),
-            &self.canvas.keys.label("undo"),
-        )
-        .clicked()
-        {
-            self.undo(host);
-        }
-        if icons::button(
-            ui,
-            redo,
-            icons::REDO,
-            t("redo"),
-            &self.canvas.keys.label("redo"),
-        )
-        .clicked()
-        {
-            self.redo(host);
-        }
-        ui.separator();
-        self.canvas_toolbar(ui, host);
-        ui.separator();
+    /// Whether the visible status bar has opted in to CPU or network sampling.
+    pub fn system_status_requested(&self) -> bool {
+        self.bars.status && self.toolbar_options.samples_status()
     }
 
-    fn canvas_toolbar(&mut self, ui: &mut egui::Ui, host: &mut Host) {
-        let open = self.document.is_some();
-        let chosen = self.canvas.selection().len();
-        let group = self.canvas.selected_group().map(|group| group.id.clone());
-        let wire = if chosen == 0 && group.is_none() {
-            self.canvas.selected_wire().cloned()
-        } else {
-            None
-        };
-        if icons::button(
-            ui,
-            open && chosen > 0 && group.is_none(),
-            icons::GROUP,
-            t("group-selection"),
-            &self.canvas.keys.label("group"),
-        )
-        .clicked()
-        {
-            let _ = self.group_selection(host, t("group"));
-        }
-        if icons::button(
-            ui,
-            group.is_some(),
-            icons::UNGROUP,
-            t("ungroup"),
-            &self.canvas.keys.label("ungroup"),
-        )
-        .clicked()
-            && let Some(id) = group
-        {
-            let _ = self.ungroup(host, &id);
-        }
-        if icons::button(
-            ui,
-            open && chosen > 1,
-            icons::ARRANGE,
-            t("arrange-selection"),
-            &self.canvas.keys.label("arrange"),
-        )
-        .clicked()
-        {
-            let _ = self.arrange_selection();
-        }
-        if icons::button(
-            ui,
-            wire.is_some(),
-            icons::DISCONNECT,
-            t("unlink-wire"),
-            &self.canvas.keys.label("delete"),
-        )
-        .clicked()
-            && let Some(wire) = wire
-        {
-            let _ = self.remove_wire(host, &wire);
-        }
-        if icons::button(
-            ui,
-            open,
-            icons::FIT,
-            t("fit-to-view"),
-            &self.canvas.keys.label("fit"),
-        )
-        .clicked()
-        {
-            self.canvas.fit();
-        }
-        ui.separator();
-        if icons::toggle_button(
-            ui,
-            icons::SNAP,
-            self.canvas.snap,
-            t("snap-grid"),
-            &self.canvas.keys.label("snap"),
-        )
-        .on_hover_text(t("snap-grid-hint"))
-        .clicked()
-        {
-            self.canvas.snap = !self.canvas.snap;
-        }
-        let grid = icons::button(ui, true, icons::GRID, t("grid-settings"), "");
-        let _ = egui::Popup::menu(&grid)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_width(ui.available_width().min(250.0));
-                self.grid_menu(ui);
-            });
+    /// Whether the desktop should sample this process's CPU usage.
+    pub fn process_cpu_status_requested(&self) -> bool {
+        self.bars.status && self.toolbar_options.samples_cpu()
+    }
+
+    /// Supplies the latest system sample from the embedding application.
+    pub fn set_system_status(&mut self, status: SystemStatus) {
+        self.system_status = status;
     }
 
     /// Draws the workspace status and panel controls in a bottom panel.
     pub fn workspace_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("orange-workspace-bar").show(ui, |ui| {
-            ui.spacing_mut().interact_size.y = 28.0;
-            if ui.available_width() >= 780.0 {
-                let height = ui.spacing().interact_size.y;
-                ui.columns(3, |columns| {
-                    columns[0].horizontal(|ui| self.workspace_left(ui));
-                    columns[1].horizontal(|ui| self.workspace_diagnostics(ui, true));
-                    let size = egui::vec2(columns[2].available_width(), height);
-                    columns[2].allocate_ui_with_layout(
-                        size,
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| self.workspace_right(ui),
-                    );
-                });
-            } else {
-                ui.horizontal_wrapped(|ui| {
-                    self.workspace_left(ui);
-                    ui.separator();
-                    self.workspace_diagnostics(ui, false);
-                    ui.separator();
-                    self.workspace_right(ui);
-                });
-            }
-        });
+        self.workspace_bar_inner(ui, None);
     }
 
-    fn workspace_left(&mut self, ui: &mut egui::Ui) {
-        if icons::dock_toggle(
-            ui,
-            self.panels.nodes,
-            egui::Align::Min,
-            t("left-panel-hint"),
-            &self.canvas.keys.label("left-panel"),
-        )
-        .clicked()
-        {
-            self.toggle_left_panel();
-        }
+    /// Draws workspace status and the commands assigned to the bottom toolbar.
+    pub fn workspace_bar_with_commands(&mut self, ui: &mut egui::Ui, host: &mut Host) {
+        self.workspace_bar_inner(ui, Some(host));
+    }
+
+    fn workspace_bar_inner(&mut self, ui: &mut egui::Ui, host: Option<&mut Host>) {
+        use orange_ui_controls::toolbar::Edge;
+        Edge::Bottom
+            .panel("orange-workspace-bar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(0, 2)),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = icons::BUTTON_WIDTH;
+                ui.horizontal(|ui| {
+                    let reserve = icons::BUTTON_WIDTH + ui.spacing().item_spacing.x;
+                    let (mut focus, mut commands) = if let Some(host) = host {
+                        self.toolbar_groups_at(
+                            ui,
+                            host,
+                            self.document.is_some(),
+                            Edge::Bottom,
+                            (reserve, 1),
+                        )
+                    } else {
+                        self.workspace_widgets_without_host(ui, reserve)
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let options = icons::button_with_sense(
+                            ui,
+                            true,
+                            icons::MORE,
+                            t("toolbar-edge-bottom"),
+                            "",
+                            focus.sense(true),
+                        );
+                        orange_ui_controls::overlay::show(
+                            ui,
+                            &options,
+                            options.id.with("bottom-options"),
+                            Some(220.0),
+                            |ui| {
+                                self.toolbar_options_for(ui, false, Edge::Bottom);
+                            },
+                        );
+                        commands.push(options);
+                    });
+                    focus.finish(ui, &commands);
+                });
+            });
     }
 
     fn toggle_left_panel(&mut self) {
@@ -2358,172 +2342,17 @@ impl Editor {
     }
 
     fn toggle_right_panel(&mut self) {
-        if self.panels.properties || self.panels.packages {
+        if self.panels.properties {
             self.renaming_node = None;
-            self.packages_tab = self.panels.packages && !self.panels.properties;
-            self.panels.properties = false;
-            self.panels.packages = false;
-        } else {
-            self.panels.properties = !self.packages_tab;
-            self.panels.packages = self.packages_tab;
         }
+        self.panels.properties = !self.panels.properties;
     }
 
-    fn workspace_diagnostics(&mut self, ui: &mut egui::Ui, centered: bool) {
-        let count = self.document.as_ref().map_or(0, |document| {
-            document
-                .problem_locations
-                .iter()
-                .filter(|problem| problem.level != ProblemLevel::Draft)
-                .count()
-        });
-        let problems = if count == 0 {
-            t("problems").to_owned()
-        } else {
-            tf("problems-count", &[("count", count.into())])
-        };
-        let tabs = [(false, problems.as_str()), (true, t("log"))];
-        if centered {
-            let font = egui::TextStyle::Button.resolve(ui.style());
-            let width = tabs
-                .iter()
-                .map(|(_, label)| {
-                    let text_width = ui
-                        .painter()
-                        .layout_no_wrap(
-                            (*label).to_owned(),
-                            font.clone(),
-                            ui.visuals().text_color(),
-                        )
-                        .size()
-                        .x;
-                    text_width + 2.0 * ui.spacing().button_padding.x
-                })
-                .sum::<f32>()
-                + ui.spacing().item_spacing.x;
-            ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-        }
-        for (events, label) in tabs {
-            let active = self.panels.log && self.log_events == events;
-            if ui.selectable_label(active, label).clicked() {
-                self.panels.log = !active;
-                self.log_events = events;
-            }
-        }
-    }
-
-    fn workspace_right(&mut self, ui: &mut egui::Ui) {
-        let open = self.panels.properties || self.panels.packages;
-        if icons::dock_toggle(
-            ui,
-            open,
-            egui::Align::Max,
-            t("right-panel-hint"),
-            &self.canvas.keys.label("right-panel"),
-        )
-        .clicked()
-        {
-            self.toggle_right_panel();
-        }
-        if self.document.is_some() {
-            ui.menu_button(format!("{:.0}%", self.canvas.zoom() * 100.0), |ui| {
-                let label = ui.label(t("canvas-zoom"));
-                let mut zoom = self.canvas.zoom();
-                let start = *canvas::ZOOM_RANGE.start();
-                let end = *canvas::ZOOM_RANGE.end();
-                let guides = [
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((0.50 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "50%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((0.75 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "75%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.00 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "100%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.25 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "125%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.50 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "150%",
-                    },
-                    orange_ui_controls::SliderGuide {
-                        fraction: ((1.75 - f64::from(start)) / (f64::from(end) - f64::from(start)))
-                            as f32,
-                        label: "175%",
-                    },
-                ];
-                if orange_ui_controls::guided_slider(
-                    ui,
-                    Surface::Dialog,
-                    &mut zoom,
-                    canvas::ZOOM_RANGE,
-                    orange_ui_controls::SliderBehavior::Free,
-                    orange_ui_controls::SliderMarks::NotchesAndValues,
-                    &guides,
-                )
-                .labelled_by(label.id)
-                .changed()
-                {
-                    self.canvas.zoom_around_center(zoom);
-                }
-                ui.separator();
-                if ui.button(t("fit-to-view")).clicked() {
-                    self.canvas.fit();
-                    ui.close();
-                }
-                if ui.button(t("actual-size")).clicked() {
-                    self.canvas.reset_zoom();
-                    ui.close();
-                }
-            })
-            .response
-            .on_hover_text(t("zoom-controls"));
-        }
-        let state = if self.is_running() {
-            t("running")
-        } else if self.document.is_some() {
-            t("stopped")
-        } else {
-            t("no-graph")
-        };
-        ui.label(state);
-        if self.is_unsaved() {
-            ui.weak(t("unsaved"));
-        }
-    }
-
-    /// Draws the Inspector and Packages tabs in the supplied container.
+    /// Draws the Inspector in the supplied container.
     pub fn right_panel(&mut self, ui: &mut egui::Ui, host: &mut Host) {
         self.prepare_text(host);
-        let mut packages = self.panels.packages && !self.panels.properties;
-        let _ = orange_ui_controls::notebook_flex(
-            ui,
-            Surface::Panel,
-            orange_ui_controls::NotebookOrientation::Horizontal,
-            orange_ui_controls::NotebookPadding::Compact,
-            &mut packages,
-            &[(false, t("properties")), (true, t("packages"))],
-        );
-        ui.separator();
-        self.panels.properties = !packages;
-        self.panels.packages = packages;
-        if packages {
-            self.renaming_node = None;
-            self.packages_panel(ui, host);
-        } else {
-            self.properties_panel(ui, host);
-        }
+        ui.style_mut().spacing.scroll = dock::workspace_scroll();
+        self.properties_panel(ui, host);
     }
 
     /// The language of the editor and its node search, from the editor's catalogues.
@@ -2562,6 +2391,7 @@ impl Editor {
     /// Draws the node catalogue and declaration tabs in the supplied container.
     pub fn nodes_panel(&mut self, ui: &mut egui::Ui, host: &mut Host) {
         self.prepare_text(host);
+        ui.style_mut().spacing.scroll = dock::workspace_scroll();
         let options = Tab::ALL.map(|(tab, label)| (tab, t(label)));
         let previous = self.tab;
         let response = orange_ui_controls::notebook_flex(
@@ -2574,11 +2404,11 @@ impl Editor {
         );
         if response.changed() || previous != self.tab {
             self.preferred_tab = self.tab;
-            self.palette_highlighted = 0;
+            self.catalogue.reset_current();
         }
         ui.separator();
         match self.tab {
-            Tab::Nodes | Tab::Conversions => {}
+            Tab::Nodes => {}
             Tab::Variables => {
                 self.variables_tab(ui, host);
                 return;
@@ -2592,128 +2422,129 @@ impl Editor {
                 return;
             }
         }
+        self.node_catalogue(ui, host);
+    }
+
+    fn node_catalogue(&mut self, ui: &mut egui::Ui, host: &mut Host) {
         let mut add = None;
         let search_salt = "node-palette-search";
         let search_id = ui.make_persistent_id(search_salt);
-        let (up, down, enter) =
-            if ui.memory(|memory| memory.has_focus(search_id)) && !self.search.trim().is_empty() {
-                ui.input_mut(|input| {
-                    (
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                    )
-                })
+        use orange_ui_controls::tree;
+        let input = self.catalogue.search_input(ui, search_id);
+        let field = controls::search(
+            ui,
+            search_salt,
+            self.catalogue.query_mut(),
+            t("search-hint"),
+        );
+        ui.ctx().accesskit_node_builder(field.id, |node| {
+            node.set_label(t("search-hint"));
+        });
+        controls::scroll_list(ui, "node-catalogue", |ui| {
+            let searching = self.catalogue.is_searching();
+            let show_comment = self.document.is_some() && comments::matches(self.catalogue.query());
+            let language = if self.language.is_empty() {
+                i18n::DEFAULT_LOCALE
             } else {
-                (false, false, false)
+                self.language.as_str()
             };
-        if up || down {
-            ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-        }
-        let conversions = self.tab == Tab::Conversions;
-        let hint = if conversions {
-            "search-conversions"
-        } else {
-            "search-hint"
-        };
-        let field = controls::search(ui, search_salt, &mut self.search, t(hint));
-        if field.changed() {
-            self.palette_highlighted = 0;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt(self.tab.key())
-            .show(ui, |ui| {
-                let searching = !self.search.trim().is_empty();
-                let language = if self.language.is_empty() {
-                    i18n::DEFAULT_LOCALE
-                } else {
-                    self.language.as_str()
-                };
-                let channels = self.dispatch_channels();
-                let results = self.palette.get(host, &self.search, language, &channels);
-                let found = results.groups.iter().filter(|(_, items)| {
-                    items.first().is_some_and(|first| {
-                        first.id.starts_with(palette::CONVERSION) == conversions
-                    })
-                });
-                let found_count = found.clone().map(|(_, items)| items.len()).sum::<usize>();
-                if found_count == 0 && conversions {
-                    ui.weak(t("no-conversion-matches"));
-                } else if found_count == 0 && searching {
-                    ui.weak(t("no-node-matches"));
-                }
-                let last = found_count.saturating_sub(1);
-                self.palette_highlighted = self.palette_highlighted.min(last);
-                if down {
-                    self.palette_highlighted = self.palette_highlighted.saturating_add(1).min(last);
-                }
-                if up {
-                    self.palette_highlighted = self.palette_highlighted.saturating_sub(1);
-                }
-                let mut index = 0;
-                for (category, items) in found {
-                    let Some(first) = items.first() else {
-                        continue;
+            let channels = self.dispatch_channels();
+            let results = self
+                .palette
+                .get(host, self.catalogue.query(), language, &channels);
+            // The catalogue appends converter groups after ordinary node categories.
+            let (nodes, conversions) =
+                results
+                    .groups
+                    .split_at(results.groups.partition_point(|(_, items)| {
+                        items
+                            .first()
+                            .is_none_or(|item| !item.id.starts_with(palette::CONVERSION))
+                    }));
+            let found_count = results
+                .groups
+                .iter()
+                .map(|(_, items)| items.len())
+                .sum::<usize>();
+            if found_count == 0 && searching && !show_comment {
+                ui.weak(t("no-node-matches"));
+            }
+            let navigation =
+                self.catalogue
+                    .update(input, &field, found_count + usize::from(show_comment));
+            let nodes = catalogue_nodes(nodes, conversions, show_comment, searching, language);
+            let flat: Vec<&PaletteItem> =
+                results.groups.iter().flat_map(|(_, items)| items).collect();
+            let comment = PaletteItem {
+                id: comments::DEFINITION.to_owned(),
+                label: t("canvas-comment").to_owned(),
+                package: String::new(),
+                purpose: t("canvas-comment-help").to_owned(),
+            };
+            let draft = self.document.as_ref().map(|document| &document.draft);
+            let previews = &mut self.previews;
+            let show_previews = self.node_search_previews;
+            let response = tree::TreeView {
+                surface: Surface::Panel,
+                style: self.tree_style,
+                default_open: false,
+                prefiltered: true,
+                ..tree::TreeView::new("node-catalogue")
+            }
+            .show_with(
+                ui,
+                &nodes,
+                None,
+                self.catalogue.query(),
+                &navigation,
+                |ui, row| {
+                    let item = match row.node.key {
+                        CatalogueKey::Item(index) => flat[index],
+                        _ => &comment,
                     };
-                    let (heading, help) = palette::category_heading(category, &first.id, language);
-                    orange_ui_controls::tree_section(
+                    let preview = if item.id == comments::DEFINITION {
+                        if show_previews {
+                            palette::ResultPreview::Comment
+                        } else {
+                            palette::ResultPreview::None
+                        }
+                    } else {
+                        show_previews
+                            .then(|| previews.card(host, None, &item.id))
+                            .flatten()
+                            .map_or(palette::ResultPreview::None, palette::ResultPreview::Node)
+                    };
+                    let leaf = palette::result_row(
                         ui,
-                        Surface::Panel,
-                        egui::CollapsingHeader::new(heading)
-                            .id_salt((category.as_str(), searching))
-                            .default_open(searching),
-                        |ui| {
-                            let mut section = None;
-                            for item in items {
-                                let next = palette::catalog_section(&item.id);
-                                if !searching
-                                    && section != next
-                                    && let Some((title, description)) = next
-                                    && t(title) != category
-                                {
-                                    ui.weak(t(title)).on_hover_text(t(description));
-                                }
-                                section = next;
-                                let active = searching
-                                    && field.has_focus()
-                                    && index == self.palette_highlighted;
-                                index += 1;
-                                let draft = self.document.as_ref().map(|document| &document.draft);
-                                let card = self
-                                    .node_search_previews
-                                    .then(|| self.previews.card(host, None, &item.id))
-                                    .flatten();
-                                let row = palette::result_row(
-                                    ui,
-                                    &item.label,
-                                    &item.purpose,
-                                    None,
-                                    active,
-                                    card,
-                                    Some(&item.id),
-                                );
-                                if row.drag_started() {
-                                    let card = self.previews.card(host, draft, &item.id).cloned();
-                                    row.dnd_set_drag_payload(palette::PaletteDrag {
-                                        item: item.clone(),
-                                        card,
-                                    });
-                                }
-                                if active && (up || down) {
-                                    row.scroll_to_me(None);
-                                }
-                                if row.clicked() || (active && enter) {
-                                    add = Some(item.id.clone());
-                                }
-                            }
-                        },
-                    )
-                    .header_response
-                    .on_hover_text(t(help));
-                }
-            });
+                        &item.label,
+                        &item.purpose,
+                        None,
+                        row.current,
+                        preview,
+                        Some(&item.id),
+                    );
+                    if leaf.drag_started() {
+                        let card = (item.id != comments::DEFINITION)
+                            .then(|| previews.card(host, draft, &item.id).cloned())
+                            .flatten();
+                        leaf.dnd_set_drag_payload(palette::PaletteDrag {
+                            item: item.clone(),
+                            card,
+                        });
+                    }
+                    leaf
+                },
+            );
+            add = match response.activated {
+                Some(CatalogueKey::Item(index)) => Some(flat[index].id.clone()),
+                Some(CatalogueKey::Comment) => Some(comments::DEFINITION.to_owned()),
+                _ => None,
+            };
+        });
         if let Some(definition) = add {
-            if self.document.is_some() {
+            if definition == comments::DEFINITION {
+                self.add_canvas_comment(self.canvas.paste_place());
+            } else if self.document.is_some() {
                 let _ = self.add_node(host, &definition);
             } else {
                 self.say(t("open-graph-before-adding").to_owned());
@@ -2723,87 +2554,91 @@ impl Editor {
 
     /// The packages this host has, found by name, ID or description: each a framed row
     /// with its name and version, what it adds, and whether it is in use.
-    fn packages_panel(&mut self, ui: &mut egui::Ui, host: &mut Host) {
-        if self.file_dialogs
-            && controls::button(
-                ui,
-                Surface::Panel,
-                controls::Action::Secondary,
-                true,
-                egui::Button::new((icons::text(icons::ADD), t("import-package"))),
-            )
-            .clicked()
-        {
-            self.ask(FileRequest::ImportPackage);
-        }
+    fn graph_bundle_menu(&mut self, ui: &mut egui::Ui, host: &Host) {
         if self.file_dialogs {
-            ui.horizontal_wrapped(|ui| {
-                if controls::button(
+            ui.menu_button((icons::text(icons::SHARE), t("graph-bundles")), |ui| {
+                if orange_ui_controls::button(
                     ui,
                     Surface::Panel,
-                    controls::Action::Secondary,
-                    self.document.is_some(),
-                    egui::Button::new(t("share-with-packages")),
-                )
-                .on_hover_text(t("share-with-packages-hint"))
-                .clicked()
-                {
-                    self.share_with_packages(host);
-                }
-                if controls::button(
-                    ui,
-                    Surface::Panel,
-                    controls::Action::Secondary,
+                    orange_ui_controls::Action::Secondary,
                     true,
-                    egui::Button::new((icons::text(icons::OPEN), t("open-shared-graph-ellipsis"))),
+                    egui::Button::new(t("open-shared-graph")),
                 )
                 .clicked()
                 {
                     self.ask(FileRequest::ImportBundle);
+                    ui.close();
                 }
-                if self.native_plugins
-                    && controls::button(
-                        ui,
-                        Surface::Panel,
-                        controls::Action::Secondary,
-                        true,
-                        egui::Button::new((icons::text(icons::WARNING), t("native-plugins"))),
+                if ui
+                    .add_enabled(
+                        self.document.is_some(),
+                        egui::Button::new(t("share-with-packages")),
                     )
-                    .on_hover_text(t("native-plugins-hint"))
+                    .on_hover_text(t("share-with-packages-hint"))
                     .clicked()
                 {
-                    self.ask(FileRequest::NativePlugins);
+                    self.share_with_packages(host);
+                    ui.close();
                 }
             });
         }
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        let _ = controls::search(
+    }
+
+    fn package_manager(&mut self, ui: &mut egui::Ui, host: &mut Host) {
+        let mut import = false;
+        orange_ui_controls::action_row(
             ui,
-            "package-search",
-            &mut self.package_search,
-            t("search-packages-hint"),
+            152.0,
+            |ui| {
+                if self.file_dialogs {
+                    import = controls::button(
+                        ui,
+                        Surface::Dialog,
+                        controls::Action::Secondary,
+                        true,
+                        egui::Button::new((
+                            icons::text(icons::IMPORT_PACKAGE),
+                            t("import-package"),
+                        ))
+                        .truncate(),
+                    )
+                    .clicked();
+                }
+            },
+            |ui| {
+                controls::search(
+                    ui,
+                    "package-search",
+                    &mut self.package_search,
+                    t("search-packages-hint"),
+                )
+            },
         );
+        if import {
+            self.ask(FileRequest::ImportPackage);
+            ui.ctx().request_repaint();
+        }
         ui.add_space(4.0);
         let wanted = orange_host::SearchQuery::new(&self.package_search);
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        controls::scroll_list(ui, "package-list", |ui| {
             let mut shown = 0;
             let mut access_change = None;
+            let mut switch = None;
             for package in host.packages() {
                 let name = package.name().unwrap_or(package.id);
                 let about = package.description().unwrap_or_default();
-                if !wanted.matches([name, package.id, about]) {
+                if !wanted.matches([name, package.id, about, package.version]) {
                     continue;
                 }
                 shown += 1;
-                let kind = match package.kind {
-                    PackageKind::Base => "base",
-                    PackageKind::Native => "built-in",
-                    _ => "installed",
-                };
+                let kind = t(match package.kind {
+                    PackageKind::Base => "package-source-base",
+                    PackageKind::Native => "package-source-native",
+                    _ => "package-source-installed",
+                });
                 let _ = egui::Frame::new()
                     .fill(ui.visuals().faint_bg_color)
-                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                    .corner_radius(6)
+                    .corner_radius(self.corners.docks)
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .outer_margin(egui::Margin {
                         bottom: 6,
@@ -2811,80 +2646,109 @@ impl Editor {
                     })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.weak(package.version);
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            let _ = ui
-                                                .add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(name).strong(),
-                                                    )
-                                                    .truncate(),
-                                                )
-                                                .on_hover_text(package.id);
-                                        },
-                                    );
-                                },
-                            );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(name).on_hover_text(package.id);
+                            ui.weak(package.version);
+                            ui.weak(kind);
+                            if package.enabled && !package.active {
+                                ui.weak(t("package-unavailable"));
+                            }
                         });
                         if !about.is_empty() {
-                            let _ =
-                                ui.add(egui::Label::new(egui::RichText::new(about).small()).wrap());
+                            ui.add(egui::Label::new(about).wrap());
                         }
-                        ui.weak(tf(
-                            "package-status",
-                            &[
-                                ("kind", kind.into()),
-                                ("active", if package.active { "yes" } else { "no" }.into()),
-                            ],
-                        ));
-                        // What the package may reach: unticking a box revokes it for
-                        // graphs started from now on.
-                        if let (Ok(id), Ok(version)) = (package.id.parse(), package.version.parse())
-                        {
-                            let key = orange_host::PackageKey { id, version };
-                            if let (Some(requested), Some(access)) =
-                                (host.requested_grants(&key), host.access(&key))
-                                && requested != orange_host::Grants::default()
-                            {
-                                let mut grants = access.grants;
-                                if package_import::grant_choices(ui, requested, &mut grants) {
-                                    access_change = Some((
-                                        key,
-                                        orange_host::PackageAccess {
-                                            grants,
-                                            ..access.clone()
-                                        },
-                                    ));
+                        let key = package
+                            .id
+                            .parse()
+                            .ok()
+                            .zip(package.version.parse().ok())
+                            .map(|(id, version)| orange_host::PackageKey { id, version });
+                        let switch_locked = package.switchable
+                            && package.enabled
+                            && self.package_in_use(host, package.id, None);
+                        let removal_locked = package.kind == PackageKind::Installed
+                            && self.package_in_use(host, package.id, Some(package.version));
+                        ui.horizontal(|ui| {
+                            if package.switchable {
+                                let mut on = package.enabled;
+                                let label = t(if on {
+                                    "package-enabled"
+                                } else {
+                                    "package-disabled"
+                                });
+                                if ui
+                                    .add_enabled_ui(!switch_locked, |ui| {
+                                        orange_ui_controls::checkbox(
+                                            ui,
+                                            Surface::Panel,
+                                            orange_ui_controls::CheckStyle::Toggle,
+                                            &mut on,
+                                            label,
+                                        )
+                                    })
+                                    .inner
+                                    .on_hover_text(t("package-enabled-hint"))
+                                    .on_disabled_hover_text(t("package-in-use"))
+                                    .changed()
+                                {
+                                    switch = Some((package.id.to_owned(), name.to_owned(), on));
                                 }
                             }
+                            if package.kind == PackageKind::Installed
+                                && let Some(key) = &key
+                            {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if controls::button(
+                                            ui,
+                                            Surface::Panel,
+                                            controls::Action::Destructive,
+                                            !removal_locked,
+                                            egui::Button::new((
+                                                icons::text(icons::DELETE),
+                                                t("remove-package"),
+                                            ))
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(t("remove-package"))
+                                        .on_disabled_hover_text(t("package-in-use"))
+                                        .clicked()
+                                        {
+                                            self.pending_package_removal = Some(key.clone());
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                        if switch_locked || removal_locked {
+                            ui.weak(t("package-used-by-graph"))
+                                .on_hover_text(t("package-in-use"));
                         }
-                        if matches!(package.kind, PackageKind::Installed)
-                            && let (Ok(id), Ok(version)) =
-                                (package.id.parse(), package.version.parse())
-                            && controls::button(
-                                ui,
-                                Surface::Panel,
-                                controls::Action::Destructive,
-                                true,
-                                egui::Button::new((
-                                    icons::text(icons::DELETE),
-                                    t("remove-package"),
-                                )),
-                            )
-                            .clicked()
+                        // What the package may reach: unticking a box revokes it for
+                        // graphs started from now on.
+                        if let Some(key) = key
+                            && let (Some(requested), Some(access)) =
+                                (host.requested_grants(&key), host.access(&key))
+                            && requested != orange_host::Grants::default()
                         {
-                            self.pending_package_removal =
-                                Some(orange_host::PackageKey { id, version });
+                            let mut grants = access.grants;
+                            if package_import::grant_choices(ui, requested, &mut grants) {
+                                access_change = Some((
+                                    key,
+                                    orange_host::PackageAccess {
+                                        grants,
+                                        ..access.clone()
+                                    },
+                                ));
+                            }
                         }
                     });
             }
-            if let Some((key, access)) = access_change.take() {
+            if let Some((id, name, on)) = switch {
+                self.switch_package(host, &id, &name, on);
+            }
+            if let Some((key, access)) = access_change {
                 match host.set_access(&key, access) {
                     Ok(()) => {
                         self.previews.invalidate();
@@ -2929,13 +2793,36 @@ impl Editor {
             .map_or(&[][..], |(_, entries)| entries.as_slice());
         let stored_text =
             |node, port: &str| properties::stored_input_text(host, &document.draft, node, port);
-        let done = self.canvas.show_with_path_controls(
-            ui,
-            &document.graph,
-            triggers,
-            self.file_dialogs,
-            Some(&stored_text),
+        self.canvas.sync_comments(&document.draft);
+        let comment_focus = std::mem::take(&mut self.comment_focus);
+        let backdrop = ui.max_rect().intersect(ui.clip_rect());
+        ui.painter()
+            .rect_filled(backdrop, 0.0, ui.visuals().panel_fill);
+        let island_rect = canvas_island_bounds(backdrop);
+        let mut island_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(island_rect)
+                .layout(*ui.layout()),
         );
+        island_ui.set_clip_rect(ui.clip_rect().intersect(island_rect));
+        let tokens = orange_ui_controls::UiTokens::resolve(ui.ctx());
+        let done = orange_ui_controls::layout::island(tokens, self.corners.docks)
+            .show(&mut island_ui, |ui| {
+                self.canvas.show_with_path_controls(
+                    ui,
+                    &document.graph,
+                    triggers,
+                    self.file_dialogs,
+                    Some(&stored_text),
+                    CanvasCommentState {
+                        editing: self.comment_edit.as_mut(),
+                        focus: comment_focus,
+                        recent_colors: &self.recent_comment_colors,
+                    },
+                )
+            })
+            .inner;
+        ui.advance_cursor_after_rect(backdrop);
         if let Some(target) = self.canvas.pending_inbound_givers() {
             let matches = host.output_givers(&document.draft, &document.graph, target);
             self.canvas.set_inbound_givers(matches);
@@ -2975,7 +2862,6 @@ impl Editor {
                 .any(|node| node.id == selected && node.ports.is_empty())
         {
             self.panels.properties = true;
-            self.panels.packages = false;
         }
         if done.rename_node.is_some() {
             self.renaming_node = None;
@@ -2992,7 +2878,11 @@ impl Editor {
             }
         }
         if done.moved {
-            self.keep_layout();
+            if done.comment_moves.is_empty() {
+                self.keep_layout();
+            } else {
+                self.keep_layout_with_comments(&done.comment_moves);
+            }
         }
         if let Some(node) = done.trigger {
             self.trigger(host, node);
@@ -3054,12 +2944,18 @@ impl Editor {
             let at = self.canvas.paste_place();
             let _ = self.paste(host, &clip, at);
         }
+        if let Some(action) = done.comment {
+            self.apply_comment_action(action);
+        }
         if let Some((definition, at)) = done.dropped {
             // A variable dragged from the Variables list becomes a Get, or a Set with Alt.
             match definition.strip_prefix(declarations::VARIABLE_DRAG) {
                 Some(variable) => {
                     let set = ui.input(|input| input.modifiers.alt);
                     let _ = self.drop_variable(host, variable, set, at);
+                }
+                None if definition == comments::DEFINITION => {
+                    self.add_canvas_comment(at);
                 }
                 None => {
                     if let Some(wire) = done.drop_wire {
@@ -3126,12 +3022,47 @@ impl Editor {
     }
 }
 
+fn canvas_island_bounds(bounds: egui::Rect) -> egui::Rect {
+    let inset = f32::from(orange_ui_controls::docking::PANEL_CONTENT_VERTICAL_INSET)
+        .min(bounds.height().max(0.0) * 0.5);
+    egui::Rect::from_min_max(
+        bounds.min + egui::vec2(0.0, inset),
+        bounds.max - egui::vec2(0.0, inset),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn remember_archive() -> Vec<u8> {
+        let manifest = include_bytes!("../../orange-cli/packages/remember/manifest.json");
+        let files = [
+            (
+                "nodes/remember.json".to_owned(),
+                include_bytes!("../../orange-cli/packages/remember/nodes/remember.json").to_vec(),
+            ),
+            (
+                "graphs/remember.json".to_owned(),
+                include_bytes!("../../orange-cli/packages/remember/graphs/remember.json").to_vec(),
+            ),
+        ];
+        orange_host::pack(manifest, &files).unwrap()
+    }
+
     use orange_host::HostOptions;
     use serde_json::json;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn canvas_island_uses_the_side_panel_vertical_inset() {
+        let bounds = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(300.0, 400.0));
+
+        assert_eq!(
+            canvas_island_bounds(bounds),
+            egui::Rect::from_min_max(egui::pos2(10.0, 24.0), egui::pos2(300.0, 396.0))
+        );
+    }
 
     fn id(n: u32) -> String {
         format!("10000000-0000-4000-8000-{n:012x}")
@@ -3791,14 +3722,12 @@ mod tests {
         editor.panels = Panels {
             nodes: false,
             properties: false,
-            packages: false,
             log: false,
         };
         assert!(draw(&mut editor, &mut host) > 0);
         let alone = editor.canvas().size();
         editor.panels = Panels {
             nodes: true,
-            packages: false,
             log: true,
             properties: true,
         };
@@ -3808,7 +3737,6 @@ mod tests {
         editor.panels = Panels {
             nodes: false,
             properties: false,
-            packages: false,
             log: false,
         };
         assert!(draw(&mut editor, &mut host) > 0);
@@ -4999,26 +4927,143 @@ mod palette_keyboard_tests {
     use super::*;
 
     #[test]
+    fn the_catalogue_tree_nests_sections_while_browsing_and_flattens_while_searching() {
+        let item = |id: &str| PaletteItem {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            package: String::new(),
+            purpose: String::new(),
+        };
+        let groups = vec![(
+            "Flow".to_owned(),
+            vec![
+                item("core/branch"),
+                item(intrinsic::EMIT),
+                item(intrinsic::ON_EVENT),
+            ],
+        )];
+        let leaves = |nodes: &[orange_ui_controls::tree::TreeNode<'_, CatalogueKey>]| {
+            orange_ui_controls::tree::TreeView::matching_keys(nodes, "")
+        };
+        let browse = catalogue_nodes(&groups, &[], true, false, "en");
+        assert_eq!(browse[0].key, CatalogueKey::Comment);
+        let flow = &browse[1];
+        assert!(flow.icon.is_some());
+        assert!(flow.children.iter().any(|child| !child.children.is_empty()));
+        let search = catalogue_nodes(&groups, &[], false, true, "en");
+        assert!(
+            search[0]
+                .children
+                .iter()
+                .all(|child| child.children.is_empty())
+        );
+        let items = [
+            CatalogueKey::Item(0),
+            CatalogueKey::Item(1),
+            CatalogueKey::Item(2),
+        ];
+        assert_eq!(leaves(&search), items);
+        assert_eq!(leaves(&browse)[1..], items);
+    }
+
+    #[test]
+    fn dragging_from_the_workspace_catalogue_places_one_node_on_the_canvas() {
+        let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+        for previews in [false, true] {
+            let mut editor = Editor::new();
+            editor.open_untitled(&mut host, orange_host::new_document().unwrap());
+            editor.node_search_previews = previews;
+            *editor.catalogue.query_mut() = "manual".into();
+            let context = egui::Context::default();
+            let mut frame = |events, inspect_source: bool| {
+                let output = context.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1300.0, 800.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| editor.ui(ui, &mut host),
+                );
+                let source = inspect_source.then(|| {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) if text.galley.text() == "On manual" => {
+                                Some(text.visual_bounding_rect().center())
+                            }
+                            _ => None,
+                        })
+                        .expect("the catalogue paints the result label")
+                });
+                output.drop_without_applying_deltas();
+                source
+            };
+            frame(Vec::new(), false);
+            let source = frame(Vec::new(), true).unwrap();
+            let target = egui::pos2(650.0, 450.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(source)], false);
+            frame(vec![button(source, true)], false);
+            frame(vec![egui::Event::PointerMoved(target)], false);
+            assert!(
+                egui::DragAndDrop::has_payload_of_type::<palette::PaletteDrag>(&context),
+                "preview mode {previews}, source {source:?}, dragged {:?}",
+                context.dragged_id()
+            );
+            frame(vec![button(target, false)], false);
+            let graph = editor.graph().unwrap();
+            assert_eq!(graph.nodes.len(), 1);
+            assert_eq!(graph.nodes[0].definition, intrinsic::ON_MANUAL);
+        }
+    }
+
+    #[test]
     fn sidebar_search_adds_the_highlighted_result_by_keyboard() {
         let (mut host, _events) = Host::new(orange_host::HostOptions::default()).unwrap();
-        for (tab, search) in [(Tab::Nodes, "trigger"), (Tab::Conversions, "text")] {
+        for (saved_tab, search) in [("nodes", "trigger"), ("conversions", "text")] {
             let mut editor = Editor::new();
-            editor.restore_preferences(&serde_json::json!({"version": 1, "tab": tab.key()}));
+            editor.restore_preferences(&serde_json::json!({"version": 1, "tab": saved_tab}));
             editor.open_untitled(&mut host, orange_host::new_document().unwrap());
-            editor.search = search.into();
-            assert_eq!(editor.tab, tab);
-            let expected = palette(&host, search)
+            *editor.catalogue.query_mut() = search.into();
+            assert_eq!(editor.tab, Tab::Nodes);
+            let results: Vec<_> = palette(&host, search)
                 .into_iter()
                 .flat_map(|(_, items)| items)
-                .filter(|item| {
-                    item.id.starts_with(palette::CONVERSION) == (tab == Tab::Conversions)
-                })
-                .nth(1)
-                .unwrap();
+                .collect();
+            let target = if saved_tab == "conversions" {
+                results
+                    .iter()
+                    .position(|item| item.id.starts_with(palette::CONVERSION))
+                    .unwrap()
+            } else {
+                1
+            };
+            let expected = &results[target];
             let context = egui::Context::default();
-            for key in [None, Some(egui::Key::ArrowDown), Some(egui::Key::Enter)] {
+            let mut keys = vec![None];
+            if target > 0 {
+                keys.push(Some(egui::Key::ArrowDown));
+            }
+            keys.push(Some(egui::Key::Enter));
+            for key in keys {
+                let repeats = if key == Some(egui::Key::ArrowDown) {
+                    target
+                } else {
+                    1
+                };
                 let events = key
                     .into_iter()
+                    .cycle()
+                    .take(repeats)
                     .map(|key| egui::Event::Key {
                         key,
                         physical_key: None,
@@ -5046,7 +5091,7 @@ mod palette_keyboard_tests {
             let graph = editor.graph().unwrap();
             assert_eq!(graph.nodes.len(), 1);
             let node = &graph.nodes[0];
-            if tab == Tab::Conversions {
+            if expected.id.starts_with(palette::CONVERSION) {
                 assert_eq!(node.definition, intrinsic::CONVERT);
                 assert_eq!(
                     palette::converter_card_title(node, "en").unwrap(),

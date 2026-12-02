@@ -4,6 +4,7 @@ import {join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {compileDemo, demoAssets} from './live-demo.mjs';
+import {tutorialGraphs} from './tutorial-graphs.mjs';
 import {loadReferences, renderMarkdown} from './references.mjs';
 import {pages, sections} from './pages.mjs';
 import {locales} from './locales/index.mjs';
@@ -127,10 +128,20 @@ async function render(route, title, description, body, selected, authored = fals
   <link rel="stylesheet" href="${assets}assets/docs.css">
   ${values['node-previews'] ? '<link rel="stylesheet" href="' + assets + 'assets/editor-theme.css">' : ''}
   <link rel="icon" href="${assets}assets/favicon.svg" type="image/svg+xml">
-  <script>try { const t = localStorage.getItem('orange-docs-theme'); if (["light","dark","contrast"].includes(t)) document.documentElement.dataset.theme = t; } catch {}</script>
+  <script>
+    try {
+      const theme = localStorage.getItem('orange-docs-theme');
+      if (['light', 'dark', 'contrast'].includes(theme)) {
+        document.documentElement.dataset.theme = theme;
+      }
+    } catch {
+      // Storage can be unavailable. The stylesheet uses the system preference.
+    }
+  </script>
   <script type="module" src="${assets}assets/theme.mjs"></script>
   <script type="module" src="${assets}assets/search.mjs"></script>
   ${selected === 'controls' && demo ? '<script type="module" src="' + assets + 'assets/controls-demo.mjs"></script>' : ''}
+  ${demo && body.includes('data-graph=') ? '<script type="module" src="' + assets + 'assets/graph-view.mjs"></script>' : ''}
   ${selected === 'examples' ? '<script type="module" src="' + assets + 'assets/copy-graph.mjs"></script>' : ''}
 </head>
 <body>
@@ -240,7 +251,7 @@ async function renderGuide([slug, title, description], language, neighbors) {
     if (slug === 'count-button-presses') {
       const counter = examples.find(example => example.slug === 'counter-with-reset');
       const diagram = renderCounterWire(counter, sorted, nodePath, escape, language);
-      body = body.replace('<!-- counter-wire -->', values['node-previews']
+      body = body.replace('<!-- counter-wire -->', values['node-previews'] || demo
         ? (await renderTutorialGraph('counter-first-step', language, counter.slug)) +
           '<details class="port-diagram"><summary>' + escape(locales[language].tutorial.linkedPorts) +
           '</summary>' + diagram + '</details>'
@@ -272,7 +283,11 @@ async function renderTutorialGraph(graph, language, exampleSlug = graph) {
   const messages = locales[language].tutorial;
   const [alt, caption] = messages[graph];
   const example = '<a href="../examples/#' + exampleSlug + '">' + escape(messages.graph) + '</a>';
-  if (!values['node-previews']) return '<p>' + escape(caption) + ' ' + example + '.</p>';
+  if (demo) return renderGraphView(graph, language, exampleSlug, alt, caption, example);
+  // Steps the native exporter never pictured keep their caption.
+  const pictured = values['node-previews'] &&
+    await stat(join(values['node-previews'], language, 'graphs', graph)).then(() => true, () => false);
+  if (!pictured) return '<p>' + escape(caption) + ' ' + example + '.</p>';
 
   const folder = 'assets/tutorial-graphs/' + language + '/' + graph + '/';
   const back = language === 'es' ? '../../' : '../';
@@ -286,6 +301,31 @@ async function renderTutorialGraph(graph, language, exampleSlug = graph) {
   }));
   return '<figure class="node-preview native-preview tutorial-graph">' + images.join('') +
     '<figcaption>' + escape(caption) + ' ' + example + '.</figcaption></figure>';
+}
+
+// The example graph in the editor's own canvas, loaded by assets/graph-view.mjs. The
+// caption and the linked example stay readable without JavaScript or WebGL.
+function renderGraphView(graph, language, exampleSlug, alt, caption, example) {
+  const messages = locales[language].tutorial;
+  const {keep = [], select, panel, empty, tall} = tutorialGraphs[graph] ?? {};
+  const back = language === 'es' ? '../../' : '../';
+  const data = {view: graph, graph: back + 'examples/graphs/' + exampleSlug + '.json', keep: keep.join('|'), empty, select, panel, tall};
+  const attributes = Object.entries(data).filter(([, value]) => value)
+    .map(([name, value]) => ' data-' + name + '="' + escape(value) + '"').join('');
+  return '<figure class="tutorial-graph graph-figure"' + attributes + '>' +
+    '<div class="graph-view" data-engaged="false">' +
+    '<canvas tabindex="0" role="img" aria-label="' + escape(alt) + '"></canvas>' +
+    '<p class="graph-view-status" role="status"></p></div>' +
+    '<div class="graph-view-tools">' +
+    '<button type="button" class="graph-view-run" aria-pressed="false" data-run="' + escape(messages.run) +
+    '" data-stop="' + escape(messages.stop) + '" data-cannot="' + escape(messages.cannotRun) + '" hidden>' +
+    '<span class="graph-view-play">' + icon('play') + '</span><span class="graph-view-halt">' + icon('square') + '</span>' +
+    '<span class="graph-view-run-label">' + escape(messages.run) + '</span></button>' +
+    '<button type="button" class="graph-view-explore" aria-pressed="false" hidden>' + icon('move') + escape(messages.explore) + '</button>' +
+    '<button type="button" class="graph-view-reset" hidden>' + icon('rotate-ccw') + escape(messages.reset) + '</button></div>' +
+    '<p class="graph-view-note" role="status"></p>' +
+    '<figcaption>' + escape(caption) + ' ' + example + '. <span class="graph-view-hint">' +
+    escape(messages.hint) + '</span></figcaption></figure>';
 }
 
 for (const contract of contracts) {
@@ -350,10 +390,12 @@ for (const asset of ['docs.css', 'favicon.svg', 'search.mjs', 'search-index.mjs'
   await copyFile(join(site, 'assets', asset), join(output, 'assets', asset));
 }
 if (demo) {
-  await copyFile(join(site, 'assets', 'controls-demo.mjs'), join(output, 'assets', 'controls-demo.mjs'));
-  await mkdir(join(output, 'assets', 'controls'), {recursive: true});
+  for (const script of ['controls-demo.mjs', 'graph-view.mjs']) {
+    await copyFile(join(site, 'assets', script), join(output, 'assets', script));
+  }
+  await mkdir(join(output, 'assets', 'live'), {recursive: true});
   for (const asset of demoAssets) {
-    await copyFile(join(demo, asset), join(output, 'assets', 'controls', asset));
+    await copyFile(join(demo, asset), join(output, 'assets', 'live', asset));
   }
 }
 
@@ -389,8 +431,11 @@ await write('es/llms.txt', '# Documentación de OrangeEditor\n\n' +
   editions.es.map(([slug, title, description]) =>
     '- [' + title + '](' + new URL('es/' + pathOf(slug), base).href + '): ' + description).join('\n') +
   '\n\n- [Catálogo de nodos JSON](' + new URL('nodes.json', base).href + ')\n');
+// The namespace is an identifier in the sitemap format and is never fetched.
+//noinspection HttpUrlsUsage
+const sitemapNamespace = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 await write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n' +
-  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+  '<urlset xmlns="' + sitemapNamespace + '">\n' +
   [...sitemap, ...apiCrates.map(crate => new URL('api/' + crate + '/', base).href)]
     .map(url => '  <url><loc>' + escape(url) + '</loc></url>').join('\n') + '\n</urlset>\n');
 await write('llms.txt', '# OrangeEditor documentation\n\n' +

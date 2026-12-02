@@ -5,6 +5,7 @@
 use super::{CanvasResponse, NODE_WIDTH, Palette, TITLE_ZOOM, snapped};
 use crate::canvas::Canvas;
 use crate::i18n::{t, tf};
+use crate::icons;
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 #[cfg(test)]
 use orange_host::intrinsic;
@@ -25,11 +26,17 @@ pub enum GroupEdit {
     Change(Group),
     /// Take the frame away and leave its nodes.
     Ungroup(String),
+    /// Arrange the nodes in the group along their wires.
+    Arrange(String),
 }
 
 fn color(group: &Group) -> Color32 {
     let [r, g, b] = group.color;
     Color32::from_rgb(r, g, b)
+}
+
+fn node_index(graph: &GraphView) -> HashMap<NodeId, &NodeView> {
+    graph.nodes.iter().map(|node| (node.id, &**node)).collect()
 }
 
 impl Canvas {
@@ -41,6 +48,18 @@ impl Canvas {
             .filter(|group| group.collapsed)
             .flat_map(|group| group.nodes.iter().copied())
             .collect();
+        self.hidden_comments = groups
+            .iter()
+            .filter(|group| group.collapsed)
+            .flat_map(|group| group.comments.iter().cloned())
+            .collect();
+        if self
+            .selected_comment
+            .as_ref()
+            .is_some_and(|id| self.hidden_comments.contains(id))
+        {
+            self.selected_comment = None;
+        }
         let hidden = &self.hidden;
         self.selection.retain(|node| !hidden.contains(node));
         if self.selected.is_some_and(|node| hidden.contains(&node)) {
@@ -78,12 +97,17 @@ impl Canvas {
         self.hidden.contains(&node)
     }
 
-    /// The frame of a group in graph units: around its nodes with its title above, or,
-    /// collapsed, a small card where its nodes begin. `None` when none of its nodes is
-    /// placed.
+    /// The frame of a group in graph units: around its members with its title above, or,
+    /// collapsed, a small card at their top left.
     pub fn group_frame(&self, graph: &GraphView, group: &Group) -> Option<Rect> {
-        let nodes: HashMap<NodeId, &NodeView> =
-            graph.nodes.iter().map(|node| (node.id, &**node)).collect();
+        self.group_frame_from_index(&node_index(graph), group)
+    }
+
+    fn group_frame_from_index(
+        &self,
+        nodes: &HashMap<NodeId, &NodeView>,
+        group: &Group,
+    ) -> Option<Rect> {
         let around = group
             .nodes
             .iter()
@@ -93,6 +117,14 @@ impl Canvas {
                     self.card(nodes.get(id)?).size,
                 ))
             })
+            .chain(group.comments.iter().filter_map(|id| {
+                self.comments
+                    .iter()
+                    .find(|comment| &comment.id == id)
+                    .map(|comment| {
+                        Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
+                    })
+            }))
             .reduce(|all, rect| all.union(rect))?;
         // Offsets from the first member to the frame are whole grid intervals.
         // The frame and members that were aligned can then snap together.
@@ -124,8 +156,17 @@ impl Canvas {
     /// The frames of collapsed groups by each node they hide, in graph units.
     pub(super) fn collapsed_frames(&self, graph: &GraphView) -> HashMap<NodeId, Rect> {
         let mut frames = HashMap::new();
-        for group in self.groups.iter().filter(|group| group.collapsed) {
-            if let Some(frame) = self.group_frame(graph, group) {
+        let mut collapsed = self
+            .groups
+            .iter()
+            .filter(|group| group.collapsed)
+            .peekable();
+        if collapsed.peek().is_none() {
+            return frames;
+        }
+        let nodes = node_index(graph);
+        for group in collapsed {
+            if let Some(frame) = self.group_frame_from_index(&nodes, group) {
                 for node in &group.nodes {
                     let _ = frames.insert(*node, frame);
                 }
@@ -143,7 +184,22 @@ impl Canvas {
         })
     }
 
-    /// Handles the title bars of groups: dragging one moves its nodes, clicking selects
+    fn translate_group(&mut self, group: &Group, delta: Vec2) {
+        for node in &group.nodes {
+            if let Some(position) = self.places.get_mut(node) {
+                *position += delta;
+            }
+        }
+        for comment in &mut self.comments {
+            if group.comments.contains(&comment.id) {
+                comment.at[0] += delta.x;
+                comment.at[1] += delta.y;
+                self.comment_state = None;
+            }
+        }
+    }
+
+    /// Handles the title bars of groups: dragging one moves its members, clicking selects
     /// the group, a double click collapses or opens it, and the second button offers
     /// renaming, colours and ungrouping.
     pub(super) fn group_input(
@@ -155,9 +211,13 @@ impl Canvas {
         dismiss_menu: bool,
         done: &mut CanvasResponse,
     ) {
+        if self.groups.is_empty() {
+            return;
+        }
+        let nodes = node_index(graph);
         let zoom = self.zoom;
         for group in self.groups.clone() {
-            let Some(frame) = self.group_frame(graph, &group) else {
+            let Some(frame) = self.group_frame_from_index(&nodes, &group) else {
                 continue;
             };
             let title = if group.collapsed {
@@ -172,22 +232,20 @@ impl Canvas {
             );
             if touched.dragged() {
                 let by = touched.drag_delta() / zoom;
-                for node in &group.nodes {
-                    if let Some(place) = self.places.get_mut(node) {
-                        *place += by;
-                    }
-                }
+                self.translate_group(&group, by);
                 self.moving = true;
             }
             if touched.drag_stopped() && self.moving {
                 if self.snap && !ui.input(|input| input.modifiers.alt) {
                     let by = snapped(frame.min, self.grid_step) - frame.min;
-                    for node in &group.nodes {
-                        if let Some(place) = self.places.get_mut(node) {
-                            *place += by;
-                        }
-                    }
+                    self.translate_group(&group, by);
                 }
+                done.comment_moves.extend(
+                    self.comments
+                        .iter()
+                        .filter(|comment| group.comments.contains(&comment.id))
+                        .cloned(),
+                );
                 self.moving = false;
                 done.moved = true;
             }
@@ -205,8 +263,8 @@ impl Canvas {
             }
             if dismiss_menu {
                 let popup_id = egui::Popup::default_response_id(&touched);
-                if egui::Popup::is_id_open(ui.ctx(), popup_id) {
-                    egui::Popup::close_id(ui.ctx(), popup_id);
+                if orange_ui_controls::overlay::is_open(ui.ctx(), popup_id) {
+                    orange_ui_controls::overlay::close_id(ui.ctx(), popup_id);
                     ui.memory_mut(|memory| memory.surrender_focus(touched.id.with("group-name")));
                     self.renaming = None;
                 }
@@ -217,9 +275,8 @@ impl Canvas {
                 self.renaming = Some((group.id.clone(), group.name.clone(), true));
             }
             let touched = touched.on_hover_text_at_pointer(&group.name);
-            let popup = egui::Popup::context_menu(&touched)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            let _ = popup.show(|ui| {
+            let popup_id = egui::Popup::default_response_id(&touched);
+            orange_ui_controls::overlay::context_menu(ui, &touched, popup_id, |ui| {
                 ui.set_width(244.0);
                 let renaming = self
                     .renaming
@@ -295,21 +352,14 @@ impl Canvas {
                                 ui.close();
                             }
                         }
-                        let custom = ui
-                            .add(
-                                egui::Button::new(crate::icons::centered(crate::icons::ADD))
-                                    .min_size(Vec2::splat(26.0))
-                                    .selected(was_open || !GROUP_COLORS.contains(&group.color)),
-                            )
-                            .on_hover_text(t("group-custom-color"));
-                        custom.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::Role::Button,
-                                true,
-                                was_open,
-                                t("group-custom-color"),
-                            )
-                        });
+                        let custom = icons::toggle_button_with_sense(
+                            ui,
+                            icons::ADD,
+                            was_open || !GROUP_COLORS.contains(&group.color),
+                            t("group-custom-color"),
+                            "",
+                            Sense::click(),
+                        );
                         custom.clicked()
                     })
                     .inner;
@@ -341,16 +391,14 @@ impl Canvas {
                     t("collapse")
                 };
                 ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let menu_action = |ui: &mut egui::Ui, icon, label, enabled| {
-                    use crate::controls::{self, Action, Surface};
-                    let button = egui::Button::new((crate::icons::centered(icon), label))
-                        .min_size(Vec2::new(ui.available_width(), 28.0));
-                    controls::button(ui, Surface::Panel, Action::Menu, enabled, button).clicked()
+                    crate::menu::menu_item(ui, label, Some(icon), enabled).clicked()
                 };
                 let fold_icon = if group.collapsed {
-                    crate::icons::EXPAND
+                    icons::EXPAND
                 } else {
-                    crate::icons::COLLAPSE
+                    icons::COLLAPSE
                 };
                 if menu_action(ui, fold_icon, fold, true) {
                     let mut changed = group.clone();
@@ -360,14 +408,23 @@ impl Canvas {
                 }
                 if menu_action(
                     ui,
-                    crate::icons::SELECT_ALL,
+                    icons::SELECT_ALL,
                     t("group-select-nodes"),
                     !group.collapsed,
                 ) {
                     self.select_many(&group.nodes);
                     ui.close();
                 }
-                if menu_action(ui, crate::icons::UNGROUP, t("ungroup"), true) {
+                if menu_action(
+                    ui,
+                    icons::ARRANGE,
+                    t("arrange-selection"),
+                    group.nodes.len() > 1,
+                ) {
+                    done.group = Some(GroupEdit::Arrange(group.id.clone()));
+                    ui.close();
+                }
+                if menu_action(ui, icons::UNGROUP, t("ungroup"), true) {
                     done.group = Some(GroupEdit::Ungroup(group.id.clone()));
                     ui.close();
                 }
@@ -383,19 +440,24 @@ impl Canvas {
         screen: impl Fn(Rect) -> Rect,
         colors: &Palette,
     ) {
-        let zoom = self.zoom;
-        if !self.groups.is_empty() {
-            // A canvas shown without the editor still has its carets.
-            crate::icons::install(painter.ctx());
+        if self.groups.is_empty() {
+            return;
         }
+        let nodes = node_index(graph);
+        let zoom = self.zoom;
+        // A canvas shown without the editor still has its carets.
+        icons::install(painter.ctx());
         let selected_group = self.selected_group().map(|group| group.id.as_str());
         for group in &self.groups {
-            let Some(frame) = self.group_frame(graph, group) else {
+            let Some(frame) = self.group_frame_from_index(&nodes, group) else {
                 continue;
             };
             let tint = color(group);
             let shown = screen(frame);
-            let radius = 10.0 * zoom;
+            if !shown.intersects(painter.clip_rect()) {
+                continue;
+            }
+            let radius: egui::CornerRadius = (10.0 * zoom).into();
             let title_height = GROUP_TITLE * zoom;
             if group.collapsed {
                 painter.rect_filled(shown, radius, colors.card);
@@ -403,15 +465,16 @@ impl Canvas {
                 painter.rect_filled(shown, radius, tint.gamma_multiply(0.10));
             }
             let title = Rect::from_min_size(shown.min, Vec2::new(shown.width(), title_height));
+            let title_fill = colors.card.lerp_to_gamma(tint, 0.35);
             painter.rect_filled(
                 title,
                 egui::CornerRadius {
-                    nw: radius as u8,
-                    ne: radius as u8,
+                    nw: radius.nw,
+                    ne: radius.ne,
                     sw: 0,
                     se: 0,
                 },
-                tint.gamma_multiply(0.55),
+                title_fill,
             );
             let selected = selected_group == Some(group.id.as_str());
             painter.rect_stroke(
@@ -427,37 +490,39 @@ impl Canvas {
                 continue;
             }
             let painter = painter.with_clip_rect(shown);
+            let title_ink =
+                orange_ui_controls::theme::ensure_contrast(colors.text, title_fill, 4.5);
             let font = FontId::proportional(13.0 * zoom);
             // The caret is from the bundled icon font, the name from the text font.
             let mark = if group.collapsed {
-                crate::icons::EXPAND
+                icons::EXPAND
             } else {
-                crate::icons::COLLAPSE
+                icons::COLLAPSE
             };
             let caret = painter.text(
                 title.left_center() + Vec2::new(10.0 * zoom, 0.0),
                 Align2::LEFT_CENTER,
                 mark,
-                FontId::new(font.size, crate::icons::family()),
-                colors.text,
+                FontId::new(font.size, icons::family()),
+                title_ink,
             );
             let name_at = Pos2::new(caret.right() + 4.0 * zoom, title.center().y);
             let mut name =
-                egui::text::LayoutJob::simple_singleline(group.name.clone(), font, colors.text);
+                egui::text::LayoutJob::simple_singleline(group.name.clone(), font, title_ink);
             name.wrap.max_width = (title.right() - name_at.x - 10.0 * zoom).max(0.0);
             name.wrap.max_rows = 1;
             let name = painter.layout_job(name);
             painter.galley(
                 name_at - Vec2::new(0.0, name.size().y / 2.0),
                 name,
-                colors.text,
+                title_ink,
             );
             if group.collapsed {
-                let count = group.nodes.len();
+                let count = group.nodes.len() + group.comments.len();
                 let _ = painter.text(
                     Pos2::new(shown.left() + 10.0 * zoom, title.bottom() + 15.0 * zoom),
                     Align2::LEFT_CENTER,
-                    tf("node-count", &[("count", count.into())]),
+                    tf("group-item-count", &[("count", count.into())]),
                     FontId::proportional(11.0 * zoom.max(0.5)),
                     colors.weak,
                 );
@@ -535,6 +600,7 @@ mod tests {
             name: "Original".into(),
             color: GROUP_COLORS[0],
             nodes: vec![node],
+            comments: Vec::new(),
             collapsed: true,
         };
         let mut canvas = Canvas::new();
@@ -543,7 +609,7 @@ mod tests {
         let frame_group = group.clone();
         let title_at = std::cell::Cell::new(Pos2::ZERO);
         let context = egui::Context::default();
-        crate::icons::install(&context);
+        icons::install(&context);
         let mut frame = |events, replacement: Option<&Group>| {
             if let Some(replacement) = replacement {
                 canvas.set_groups(vec![replacement.clone()]);
@@ -605,7 +671,7 @@ mod tests {
             frame(events, None).0.drop_without_applying_deltas();
         });
         let (output, _) = frame(vec![], None);
-        let custom = button_center(&output, &crate::icons::ADD.to_string());
+        let custom = button_center(&output, &icons::ADD.to_string());
         output.drop_without_applying_deltas();
         let mut click = |pos| {
             frame(
@@ -644,7 +710,7 @@ mod tests {
             frame(events, None).0.drop_without_applying_deltas();
         });
         let (output, _) = frame(vec![], None);
-        let custom = button_center(&output, &crate::icons::ADD.to_string());
+        let custom = button_center(&output, &icons::ADD.to_string());
         output.drop_without_applying_deltas();
         orange_testkit::ui::click(custom, egui::PointerButton::Primary, |events| {
             frame(events, None).0.drop_without_applying_deltas();
@@ -707,6 +773,7 @@ mod tests {
             name: "An intentionally long group title that has nowhere to go".into(),
             color: GROUP_COLORS[0],
             nodes: vec![node],
+            comments: Vec::new(),
             collapsed: true,
         };
         let mut canvas = Canvas::new();
@@ -766,6 +833,7 @@ mod tests {
                 name: "Examples".into(),
                 color: [100, 100, 100],
                 nodes: vec![first, second],
+                comments: Vec::new(),
                 collapsed,
             };
             canvas.set_groups(vec![group.clone()]);

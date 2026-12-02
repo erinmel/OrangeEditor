@@ -13,8 +13,10 @@
   set `CARGO_INCREMENTAL=1` on a local disk for faster rebuilds.
 - Linux builds need the ALSA headers (`libasound2-dev`).
 - The [documentation build](../site/README.md) uses the pinned Rustdoc Markdown
-  renderer. Live controls use the `wasm32-unknown-unknown` target and a
-  `wasm-bindgen` CLI that matches the version in `Cargo.lock`.
+  renderer. Live controls and tutorial graphs use the `wasm32-unknown-unknown` target,
+  the size-optimised `docs-web` Cargo profile and a `wasm-bindgen` CLI that matches the
+  version in `Cargo.lock`. Check that the browser build still compiles with
+  `cargo clippy --locked --target wasm32-unknown-unknown -p orange-docs-web -- -D warnings`.
 
 ## Checks
 
@@ -25,13 +27,29 @@ cargo test --workspace --locked
 node tools/check-cargo-metadata.mjs          # core stays free of UI, engine and service crates
 node --test tools/*.test.mjs                 # repository scripts
 node tools/check-automation.mjs --offline    # acceptance suite; --network adds the socket checks
+node tools/public-api.mjs                    # embedding API matches app/api; --bless records it
 ```
 
 CI (`.github/workflows/checks.yml`) runs, in order: formatting, Clippy and rustdoc;
 repository and workflow rules; `cargo-deny` for advisories, licenses and sources; the
-workspace tests on each native platform; optimized behavior and embedding examples;
-and the Wasm guest probe built from `sdk/`. The required check is `rust`. Checks have no
-path filters.
+workspace tests (with `cargo nextest` and the `ci` profile in `.config/nextest.toml`,
+plus doctests) on Linux x64, Windows x64 and macOS ARM64 for pull requests, adding Linux
+ARM64 and Windows ARM64 on pushes, the weekly run and release validation; optimized
+behavior and embedding examples; the Wasm guest probe built from `sdk/`; and the public
+API check. The required check is `rust`. Checks have no path filters. A crate with several integration
+test files builds them as modules of one `tests/main.rs` binary, which keeps linking
+time down. Windows CI links with `rust-lld` from the Rust toolchain.
+
+The public API check lists every public item of `orange-host`, `orange-sdk` and
+`orange-editor-ui`, the [embedding surface](02-architecture.md#embedding-surface), and
+compares it with `app/api/<crate>.txt`. A pull request that changes that API records
+it with `node tools/public-api.mjs --bless`, so the change shows in review; a breaking
+one also needs a migration note in `CHANGELOG.md`. It needs
+`cargo install --locked cargo-public-api --version 0.53.0` and builds rustdoc JSON with
+the pinned toolchain (`RUSTC_BOOTSTRAP=1`) in `target/public-api`.
+
+Release binaries keep their symbol table, so a backtrace from a shipped build names
+its functions; that costs about 11 MB on the Linux desktop app.
 
 Static analysis runs with Qodana (`qodana.yaml`). Run it from a clean copy of the
 repository, not the working checkout: its container rewrites the IDE settings in
@@ -51,7 +69,9 @@ each regression found. There is no upfront fixture suite and no coverage target.
 - `orange-testkit` holds stable IDs and small graph builders for host and service tests.
 - Audio device checks use the `audio-device-tests` feature. Select the test by name
   for the input, output or application capture being qualified. The Linux
-  per-application check also requires `ORANGE_AUDIO_TEST_APP`.
+  per-application check also requires `ORANGE_AUDIO_TEST_APP`. Live microphone
+  checks require `ORANGE_RUN_MICROPHONE_TESTS=1` locally and skip when `CI` or
+  `GITHUB_ACTIONS` is set.
 - The OS credential store round trip uses the `os-vault-tests` feature.
 - Socket fixtures with local servers run in the automated suite. Checks that need
   a public endpoint or running broker use the `network-service-tests` feature.
@@ -62,9 +82,11 @@ each regression found. There is no upfront fixture suite and no coverage target.
 
 ## Panic policy
 
-`orange-model`, `orange-compiler`, `orange-runtime` and `orange-bundled` warn on
-`clippy::unwrap_used` and `clippy::expect_used` in library code, and CI denies warnings.
-Tests, examples and `orange-measure` are exempt. Input, lifecycle and every other path
+Every library and application crate warns on `clippy::unwrap_used` and
+`clippy::expect_used` outside tests, and CI denies warnings. Tests, examples and the
+`dev` crates (`orange-measure`, `orange-docs-web`, `orange-plugin-example`, `orange-testkit`)
+are exempt. `orange-kernel` and `orange-sdk`, which plugin authors build on, also warn on
+`missing_docs`. Input, lifecycle and every other path
 that can fail returns a typed error. A panic remains only for an internal invariant,
 written as `#[expect(clippy::expect_used, reason = "...")]` that says why it cannot fail.
 Replacing such an invariant with a default would hide bugs.
@@ -95,9 +117,22 @@ Current figures (Windows 11, release build, 5,000-node graph):
 | Graph view rebuild (only changed cards) | 9–11 ms |
 | Previews of what the edit touched | 0.6–9 ms |
 
+On a 4-core Linux cloud VM (2026-12-02) the same edit takes 28–31 ms, of which the
+graph view rebuild is 9–12 ms and the host edit 1–2 ms. A rewire next to an
+incomplete node in one 10,000-node generic chain still takes about 660 ms: the
+chain is one inference component, so the scoped check falls back to a full
+analysis. Ordinary graphs, such as 1,000 chains of 10 nodes, stay under 1 ms.
+
 Host bounds: at most 4,096 effects wait for a worker (`HostOptions::max_queued_effects`;
 past it a node fails with `host/Busy`); an observer that reads slowly loses telemetry,
 counted, but never a flow's lifecycle events.
+
+## Gallery media tests
+
+The shared controls and Gallery tests use synthetic input for microphone
+capture and recorder gestures. The test runner does not open a microphone,
+including when invoked with `--include-ignored`. Check physical input and
+output devices interactively in the Gallery.
 
 ## Git workflow
 

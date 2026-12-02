@@ -13,13 +13,13 @@ fn typed_shortcuts_round_trip_and_report_collisions() {
         "Shift+Tab",
         "+",
     ] {
-        let binding = parse_shortcut(typed).expect(typed);
-        assert_eq!(parse_shortcut(&format_shortcut(binding)), Some(binding));
+        let binding = shortcut::parse(typed).expect(typed);
+        assert_eq!(shortcut::parse(&shortcut::format(binding)), Some(binding));
     }
-    assert_eq!(parse_shortcut("Ctrl+Alt"), None);
-    assert_eq!(parse_shortcut("Hyper+S"), None);
+    assert_eq!(shortcut::parse("Ctrl+Alt"), None);
+    assert_eq!(shortcut::parse("Hyper+S"), None);
     let keys = Keymap::default();
-    let save = parse_shortcut(&keys.label("save")).unwrap();
+    let save = shortcut::parse(&keys.label("save")).unwrap();
     assert_eq!(keys.conflict("duplicate", save), Some("save"));
     assert_eq!(keys.conflict("save", save), None);
 }
@@ -33,7 +33,7 @@ fn older_shortcuts_keep_their_binding_when_it_conflicts_with_a_new_default() {
     }));
     assert_eq!(keys.0["duplicate"], original("left-panel"));
     assert_eq!(keys.0["left-panel"], None);
-    assert_eq!(keys.0["arrange"], parse_shortcut("Command+3"));
+    assert_eq!(keys.0["arrange"], shortcut::parse("Command+3"));
     assert_eq!(keys.0["right-panel"], original("right-panel"));
 }
 
@@ -45,8 +45,6 @@ fn panel_and_group_shortcuts_work_from_the_editor() {
     let first = editor.add_node(&mut host, intrinsic::WHOLE_NUMBER).unwrap();
     let second = editor.add_node(&mut host, intrinsic::WHOLE_NUMBER).unwrap();
     editor.canvas.select_many(&[first, second]);
-    editor.panels.properties = false;
-    editor.panels.packages = true;
     let ctx = egui::Context::default();
     let mut press = |editor: &mut Editor, action| {
         let binding = original(action).unwrap();
@@ -77,9 +75,9 @@ fn panel_and_group_shortcuts_work_from_the_editor() {
     press(&mut editor, "left-panel");
     assert!(editor.panels.nodes);
     press(&mut editor, "right-panel");
-    assert!(!editor.panels.properties && !editor.panels.packages);
+    assert!(!editor.panels.properties);
     press(&mut editor, "right-panel");
-    assert!(!editor.panels.properties && editor.panels.packages);
+    assert!(editor.panels.properties);
     press(&mut editor, "snap");
     assert!(!editor.canvas.snap);
     press(&mut editor, "ungroup");
@@ -128,8 +126,8 @@ fn recording_an_inline_shortcut_keeps_all_modifiers() {
     let edit = editor.shortcut_edit.as_ref().unwrap();
     assert!(!edit.recording);
     assert_eq!(
-        parse_shortcut(&edit.text),
-        Some(normalized(modifiers, Key::K))
+        shortcut::parse(&edit.text),
+        Some(shortcut::normalize(modifiers, Key::K))
     );
     assert_eq!(editor.canvas.keys.0["save"], original("save"));
 }
@@ -152,8 +150,8 @@ fn shortcut_search_matches_localized_groups_and_labels_together() {
     assert!(matches("portapapeles").is_none());
     assert!(editor.shortcut_search_rank("ejecucion").is_some());
     assert_eq!(
-        parse_shortcut("ctrl+mayús+intro"),
-        Some(normalized(
+        shortcut::parse("ctrl+mayús+intro"),
+        Some(shortcut::normalize(
             Modifiers::CTRL.plus(Modifiers::SHIFT),
             Key::Enter
         ))
@@ -192,12 +190,13 @@ fn inline_shortcut_edit_preserves_row_spacing() {
 
 #[test]
 fn recording_a_conflict_only_reassigns_after_explicit_confirmation() {
+    let (mut host, _) = Host::new(HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.settings_open = true;
     editor.settings_tab = crate::settings::Section::Shortcuts;
     editor.begin_shortcut_edit("duplicate", original("duplicate"));
     let context = egui::Context::default();
-    let frame = |editor: &mut Editor, events| {
+    let mut frame = |editor: &mut Editor, events| {
         let mut output = context.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -208,7 +207,7 @@ fn recording_a_conflict_only_reassigns_after_explicit_confirmation() {
                 ..Default::default()
             },
             |ui| {
-                let _ = editor.settings_window(ui.ctx());
+                let _ = editor.settings_window(ui.ctx(), &mut host);
             },
         );
         let shapes = std::mem::take(&mut output.shapes);
@@ -281,6 +280,26 @@ fn grid_preferences_round_trip_and_keep_defaults_for_old_settings() {
 }
 
 #[test]
+fn recent_comment_colors_round_trip_with_a_ten_color_cap() {
+    let colors: Vec<_> = (0..12).map(|index| format!("#{index:02x}0000")).collect();
+    let mut editor = Editor::new();
+    editor.restore_preferences(&serde_json::json!({
+        "version": 1,
+        "recent_comment_colors": [
+            colors[0].as_str(), colors[1].as_str(), colors[0].as_str(), "not-a-color",
+            colors[2].as_str(), colors[3].as_str(), colors[4].as_str(), colors[5].as_str(),
+            colors[6].as_str(), colors[7].as_str(), colors[8].as_str(), colors[9].as_str(),
+            colors[10].as_str()
+        ]
+    }));
+    assert_eq!(editor.recent_comment_colors, colors[..10]);
+
+    let mut restored = Editor::new();
+    restored.restore_preferences(&editor.preferences());
+    assert_eq!(restored.recent_comment_colors, editor.recent_comment_colors);
+}
+
+#[test]
 fn launch_restores_the_last_selected_tab_or_defaults_to_nodes() {
     use crate::Tab;
     let (mut host, _) = Host::new(HostOptions::default()).unwrap();
@@ -304,7 +323,6 @@ fn panel_visibility_round_trips_and_old_preferences_keep_defaults() {
     let mut editor = Editor::new();
     editor.panels.nodes = false;
     editor.panels.properties = false;
-    editor.panels.packages = true;
     editor.panels.log = true;
     let saved = editor.preferences();
 
@@ -312,14 +330,16 @@ fn panel_visibility_round_trips_and_old_preferences_keep_defaults() {
     restored.restore_preferences(&saved);
     assert!(!restored.panels.nodes);
     assert!(!restored.panels.properties);
-    assert!(restored.panels.packages);
     assert!(restored.panels.log);
 
     let mut old = Editor::new();
     old.restore_preferences(&serde_json::json!({"version": 1}));
     assert!(old.panels.nodes);
     assert!(old.panels.properties);
-    assert!(!old.panels.packages);
+    old.restore_preferences(
+        &serde_json::json!({"version": 1, "panels": {"properties": false, "packages": true}}),
+    );
+    assert!(old.panels.properties);
     assert!(!old.panels.log);
 }
 
@@ -342,7 +362,7 @@ fn live_recorder_shows_held_modifiers_and_keeps_control_with_special_keys() {
             },
         );
         let shown = result.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.text() == modifier_prefix(normalized_modifiers(mods))
+            egui::Shape::Text(text) if text.galley.text() == shortcut::modifier_prefix(shortcut::normalize_modifiers(mods))
         ));
         result.drop_without_applying_deltas();
         shown
@@ -365,8 +385,8 @@ fn live_recorder_shows_held_modifiers_and_keeps_control_with_special_keys() {
     let edit = editor.shortcut_edit.as_ref().unwrap();
     assert!(!edit.recording);
     assert_eq!(
-        parse_shortcut(&edit.text),
-        Some(normalized(mods, Key::PageUp))
+        shortcut::parse(&edit.text),
+        Some(shortcut::normalize(mods, Key::PageUp))
     );
     editor.begin_shortcut_edit("duplicate", original("duplicate"));
     frame(
@@ -382,8 +402,8 @@ fn live_recorder_shows_held_modifiers_and_keeps_control_with_special_keys() {
     let edit = editor.shortcut_edit.as_ref().unwrap();
     assert!(!edit.recording);
     assert_eq!(
-        parse_shortcut(&edit.text),
-        Some(normalized(Modifiers::COMMAND, Key::V))
+        shortcut::parse(&edit.text),
+        Some(shortcut::normalize(Modifiers::COMMAND, Key::V))
     );
 }
 
@@ -447,12 +467,10 @@ fn pure_values_remain_visible_when_the_graph_starts() {
 
 #[test]
 fn f1_opens_the_selected_first_party_node_in_the_configured_reference() {
-    let (mut host, _) = orange_host::Host::new(orange_host::HostOptions::default()).unwrap();
+    let (mut host, _) = Host::new(HostOptions::default()).unwrap();
     let mut editor = Editor::new();
     editor.open_untitled(&mut host, orange_host::new_document().unwrap());
-    let branch = editor
-        .add_node(&mut host, orange_host::intrinsic::BRANCH)
-        .unwrap();
+    let branch = editor.add_node(&mut host, intrinsic::BRANCH).unwrap();
     editor.canvas().select(Some(branch));
     // Without a reference to open, F1 does nothing.
     assert_eq!(editor.node_docs_url(&host), None);

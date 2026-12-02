@@ -155,8 +155,11 @@ reaches this computer and the local network over `http://` or `https://`:
 `localhost` and names under it, `.local` names, and address literals that are
 unspecified, loopback, private (10/8, 172.16/12, 192.168/16), shared (100.64/10),
 link-local or broadcast IPv4, or unspecified, loopback, unique-local `fc00::/7`,
-link-local or site-local IPv6, or IPv6 forms embedding such an IPv4 address
-(`orange_guest::is_local`, `is_local_address`). `http` alone reaches only public
+link-local or site-local IPv6, local-use NAT64 `64:ff9b:1::/48`, or IPv6 forms that
+carry such an IPv4 address: mapped, compatible, NAT64 `64:ff9b::/96` and 6to4
+`2002::/16`, which a gateway delivers to that IPv4 address (2026-12-02)
+(`orange_guest::is_local`, `is_local_address`). Multicast addresses are in neither
+reach. `http` alone reaches only public
 `https://` addresses: never a local name or literal, whatever the host list says, and
 the host list never limits `http-local`. The engine passes the client the request's
 `Reach` (2026-11-26), and the client connects only to resolved addresses that reach
@@ -245,10 +248,24 @@ start (ADR-03 amendment 2026-11-11), so an approval or revocation applies from t
 start. Graphs, exports and bundles still never hold secrets.
 
 
-Enabling and disabling (2026-11-12; `orange-host`): every package of a host, whatever
-its tier, can be switched off by ID and on again without removing it; the switch is
-saved beside the stored archives and applies from the next start (02, "Package
-switches"). The plugin interface revision in `orange_sdk::ABI` is 2 since
+Enabling and disabling (2026-11-12; `orange-host`): a package can be switched off by
+ID and on again without removing it, and the switch is saved beside the stored
+archives (`disabled.json`). Since 2026-11-26 `Host::set_enabled` applies to the
+running host the way uninstalling does (ADR-07). Disabling is refused while a
+running or paused graph uses nodes from any version of the package. Once disabled,
+the package's nodes cannot be placed or used in a new run.
+An installed package keeps its archive, files and grants; it leaves the registry as
+a removal does and is installed again from its archive when turned on. A native
+service package keeps its definitions as passive metadata, and its provider and
+connection adapters are withdrawn (`PackageStore::withdraw_host_provider`) and
+published again (`publish_host_provider`, which chooses it for new nodes only where
+no provider is chosen). A package another installed package depends on cannot be
+turned off. The base nodes (`org.orange.base`) and the host's clock nodes
+(`org.orange.clock`) are core: `set_enabled` refuses them, and a saved list naming
+them is ignored for them. Packages the application leaves out with
+`HostOptions::disabled_packages` are listed but cannot be switched, and an unknown ID
+is refused. `PackageInfo::switchable` says which packages have a switch; the editor
+shows one only for those. The plugin interface revision in `orange_sdk::ABI` is 2 since
 `ServicePackage` carries a display name and description, 3 since it carries an
 update source, 4 (2026-11-15) since `ConnectionAdapter` has `choices` and
 `Presentation` carries `connection_adapter`, and 5 (2026-11-15) since
@@ -269,7 +286,8 @@ the announced one. A feed is not signed: its authority is the `https://` origin 
 installed package named, and packages are installed at the user's own risk. The
 `orange` command has `packages`, `remove <id> <version>` and `updates [--apply]`.
 `Host::uninstall` removes a version from the registry and from the package directory;
-it is refused while another installed package depends on it.
+it is refused while a running or paused graph uses nodes from that exact version,
+or while another installed package depends on it.
 
 Session start (2026-11-11): the host calls `Session::start` on every connection of a
 flow once all of that flow's triggers are attached, at opening and after a live edit;
@@ -291,7 +309,10 @@ directory in name order and reports each result separately. The application pass
 the packages to `Host::with_services`, so a loaded plugin's nodes, triggers and
 connection kinds behave exactly like built-in ones and are listed by `Host::nodes` and
 `Host::packages`. The `orange` command takes `--plugins <dir>`.
-`app/crates/dev/orange-plugin-example` is a complete plugin with one node. Limits: the ABI
+`app/crates/dev/orange-plugin-example` is a complete plugin with one node, and
+`orange new plugin <package-id> <dir>` makes a new plugin crate like it, depending on
+`orange-sdk` at the running release's tag and starting from that release's toolchain
+file and lockfile, so it builds with the versions the ABI needs. Limits: the ABI
 text cannot detect different dependency versions or features, so a plugin must be
 built with the application's lockfile; a panic across an exported C ABI or a process
 abort ends the process. The host contains ordinary Rust unwinds at compilation,
@@ -448,7 +469,7 @@ Hot addition immediately publishes new contributions. **Hot replacement of runni
 
 Update sequence: stage new immutable version → dependency/API/authority validation → request only new grants → instantiate → atomic registry publication → optional explicit graph migration/rebind → old generation drains. State migration occurs only at a declared stopped/checkpoint boundary with schema/handle validation; arbitrary continuation stacks, raw pointers, sockets and audio callbacks do not migrate. New authority cannot be silently inherited from old grants.
 
-Disable/removal hides package from new bindings and records a tombstone, then offers **drain**, **cancel affected runs**, or **leave pinned until they stop**. App stays open. Revocation is immediate policy enforcement: cancel prohibited I/O, revoke handles, drop pending callbacks, and fault affected activations even if old code remains pinned. Generation checks reject stale handles/messages. Delete files only after instance/task/session/UI/resource barriers report zero references. Trusted worker kill may be necessary after deadline; host-owned leases still clean up. Statically linked bundled machine code cannot physically unload; disabling its registrations is logical removal, communicated as such.
+The host refuses disable/removal while a running or paused graph uses the affected package nodes. Once allowed, disable/removal hides the affected providers from new bindings and the app stays open. Revocation is immediate policy enforcement: cancel prohibited I/O, revoke handles, drop pending callbacks, and fault affected activations even if old code remains pinned. Generation checks reject stale handles/messages. Delete files only after instance/task/session/UI/resource barriers report zero references. Trusted worker kill may be necessary after deadline; host-owned leases still clean up. Statically linked bundled machine code cannot physically unload; disabling its registrations is logical removal, communicated as such.
 
 Rollback restores previous registry generation/default selections, reinstates old package availability and preserves old graph locks. It cannot undo already committed file/network effects or restore revoked credentials. Failed installer/migration leaves the previous registry usable. Crash journal records staged/committed generation and pending cleanup; restart selects the last fully committed generation and reports recoverable stale files, never executes a half-staged worker.
 

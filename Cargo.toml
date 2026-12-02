@@ -5,19 +5,23 @@ members = ["app/crates/*/*"]
 exclude = ["plugins"]
 
 [workspace.package]
-version = "0.1.0-preview.1"
+version = "0.2.0-preview"
 edition = "2024"
 rust-version = "1.97.1"
 publish = false
+license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 claxon = "=0.4.3"
 cpal = "=0.18.2"
-# Windows audio sessions and per-application capture (process loopback). The same
+# Windows audio sessions and per-application capture (process loopback), and Media
+# Foundation for camera capture and video decoding (orange-media). The same
 # version cpal uses, so no second copy is built.
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_Security",
     "Win32_Storage_FileSystem",
@@ -38,9 +42,12 @@ eframe-web = { package = "eframe", version = "=0.37.0", default-features = false
 wasm-bindgen = "=0.2.129"
 wasm-bindgen-futures = "=0.4.79"
 web-sys = "=0.3.106"
+js-sys = "=0.3.106"
 # Operating-system credential stores (orange-vault only).
 # The editor interface. Fonts are built in so the library draws without a system font;
 # the window uses wgpu, with AccessKit for screen readers.
+# Instant and SystemTime in a browser, where std has no clock. Already in the tree through egui.
+web-time = "=1.1.0"
 egui = { version = "=0.37.0", default-features = false, features = ["default_fonts"] }
 egui-lucide = "=0.2.0"
 egui-phosphor = "=0.14.0"
@@ -83,7 +90,7 @@ zeroize = "=1.9.1"
 # Wasmtime 48 LTS (supported 24 months); host-only (ADR-03). Default features off.
 webpki-roots = "=1.0.12"
 wat = "=1.263.0"
-wasmtime = { version = "=50.0.2", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime = { version = "=48", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -100,8 +107,34 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Optimised local runs of the editor (`cargo run --profile dev-fast`), e.g. for media
+# preview. Kept out of `dev`: optimising every dependency there made each CI test build
+# recompile ~480 crates at full optimisation (12 min on Linux, over 26 min on Windows).
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 1
+
+[profile.dev-fast.package."*"]
+opt-level = 3
+
 [profile.release]
 # Optimise across crate boundaries. Unwinding stays: the runtime catches a node's panic
 # rather than losing the process with it.
+opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# The whole test suite built as the release runs: optimised and without debug
+# assertions. Cross-crate optimisation is left out: it changes no behaviour, and with
+# it every test binary took most of an hour to build.
+[profile.qualify]
+inherits = "release"
+lto = false
+codegen-units = 16
+
+# The documentation's browser examples, built for size: every reader downloads them.
+[profile.docs-web]
+inherits = "release"
+opt-level = "z"
+lto = true
+strip = true

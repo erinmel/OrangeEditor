@@ -419,8 +419,23 @@ impl EqPlot<'_> {
                 } else {
                     theme.text_primary()
                 };
-                painter.circle_filled(at, 8.0, fill);
-                painter.circle_stroke(at, 8.0, Stroke::new(1.0, theme.accent_primary()));
+                if let Some(handle) = ui.ctx().read_response(response.id.with(index)) {
+                    let (_, edge) = crate::interaction_face(ui, &handle, fill, ink);
+                    let (hover, press) = crate::pointer_state(&handle);
+                    let fill = crate::emphasized_button_fill(fill, ink, hover, press);
+                    painter.circle(at, 8.0 + hover + press * 0.5, fill, edge);
+                    if crate::visible_focus(ui, &handle) {
+                        painter.circle_stroke(at, 12.0, theme.focus_ring);
+                    }
+                    let cursor = if handle.dragged() {
+                        egui::CursorIcon::Grabbing
+                    } else {
+                        egui::CursorIcon::Grab
+                    };
+                    handle.on_hover_and_drag_cursor(cursor);
+                } else {
+                    painter.circle_filled(at, 8.0, fill);
+                }
                 painter.text(
                     at,
                     Align2::CENTER_CENTER,
@@ -525,6 +540,10 @@ fn cached_curve(
         .points
         .iter()
         .map(|&(sin, cos)| Biquad::cascade_db(&filters, sin, cos));
+    #[expect(
+        clippy::expect_used,
+        reason = "the grid is built with its origin point, so it is never empty"
+    )]
     let mut previous = samples.next().expect("frequency grid includes its origin");
     let mut anchor_db = previous;
     let mut values = vec![(0, previous)];
