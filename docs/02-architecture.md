@@ -14,6 +14,8 @@ exercises this lifecycle. Use `orange-sdk` to provide node and connection servic
 These are the supported integration entry points. Pin the same OrangeEditor
 revision for all its Rust crates during the `0.x` series. Source compatibility
 is a goal for this surface, and planned breaking changes need a migration note.
+CI compares the public API of `orange-host`, `orange-sdk` and `orange-editor-ui` with
+the copy in `app/api`, so every change to it is reviewed.
 Internal compiler and runtime APIs, implementation crate re-exports, and Rust
 dynamic-library ABI are outside that promise. Versioned graph and package formats
 follow [12](12-graph-data-structures.md) and [04](04-expansion-plugins.md).
