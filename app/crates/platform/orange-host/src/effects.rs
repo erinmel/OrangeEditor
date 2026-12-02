@@ -51,6 +51,18 @@ struct Shared {
     max: usize,
     /// Most jobs waiting for a thread, across every flow of the host.
     max_waiting: usize,
+    /// No threads: each job runs when it is submitted, on the submitting thread.
+    inline: bool,
+}
+
+std::thread_local! {
+    static INLINE_JOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is running a job of an inline pool, so the job must not wait
+/// for its flow, which runs on this same thread.
+pub(crate) fn in_inline_job() -> bool {
+    INLINE_JOB.get()
 }
 
 /// The pool already holds as many waiting jobs as it may.
@@ -70,6 +82,18 @@ impl Pool {
     /// A pool that keeps `core` threads, grows to at most `max` while all are busy, and
     /// holds at most `max_waiting` jobs no thread has taken yet.
     pub(crate) fn new(core: usize, max: usize, max_waiting: usize) -> std::io::Result<Self> {
+        // Without threads, as in a browser, each job runs when a flow issues it.
+        let inline = core == 0 || cfg!(target_arch = "wasm32");
+        Self::build(core, max, max_waiting, inline)
+    }
+
+    /// Whether jobs run as they are submitted, on the submitting thread. Flows of such
+    /// a host are stepped by its owner instead of their own threads.
+    pub(crate) fn is_inline(&self) -> bool {
+        self.shared.inline
+    }
+
+    fn build(core: usize, max: usize, max_waiting: usize, inline: bool) -> std::io::Result<Self> {
         let (jobs, queue) = channel::<Job>();
         let core = core.max(1);
         let pool = Self {
@@ -81,11 +105,10 @@ impl Pool {
                 core,
                 max: max.max(core),
                 max_waiting: max_waiting.max(1),
+                inline,
             }),
         };
-        // A browser has no threads: there the host opens and draws graphs, and effect
-        // jobs wait in the queue without running.
-        if cfg!(target_arch = "wasm32") {
+        if inline {
             return Ok(pool);
         }
         for _ in 0..core {
@@ -107,6 +130,12 @@ impl Pool {
     /// with [`Busy`] when the host already has as many jobs waiting as it may hold. A
     /// job submitted after the workers are gone is dropped.
     pub(crate) fn submit(&self, job: impl FnOnce() + Send + 'static) -> Result<(), Busy> {
+        if self.shared.inline {
+            let outer = INLINE_JOB.replace(true);
+            let _ = guard(job);
+            INLINE_JOB.set(outer);
+            return Ok(());
+        }
         let permit = if let Some(count) = &self.in_flight {
             let limit = self.shared.max.div_ceil(2);
             let held = count.fetch_add(1, Ordering::Relaxed);

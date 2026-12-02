@@ -49,14 +49,25 @@ async function start(figure) {
     const example = await response.json();
     const graph = figure.dataset.empty ? {...example, nodes: [], edges: []} : only(example, keep);
     const select = figure.dataset.select && graph.nodes.find(node => node.name === figure.dataset.select)?.id;
+    const run = figure.querySelector('.graph-view-run');
+    const label = run.querySelector('.graph-view-run-label');
+    const note = figure.querySelector('.graph-view-note');
+    // The viewer says when the graph starts or stops, and why it could not start.
+    const ran = (running, problem) => {
+      run.setAttribute('aria-pressed', String(running));
+      label.textContent = running ? run.dataset.stop : run.dataset.run;
+      if (running) note.textContent = '';
+      else if (problem !== undefined) note.textContent = run.dataset.cannot + ' ' + problem;
+    };
     const view = await GraphView.start(canvas, JSON.stringify(graph), document.documentElement.lang,
-      appearance(), select || undefined, figure.dataset.panel || undefined);
+      appearance(), select || undefined, figure.dataset.panel || undefined, ran);
     views.add(view);
     frame.dataset.state = 'ready';
     status.textContent = '';
 
     const explore = figure.querySelector('.graph-view-explore');
     const reset = figure.querySelector('.graph-view-reset');
+    run.hidden = false;
     explore.hidden = false;
     reset.hidden = false;
     const engage = on => {
@@ -71,7 +82,19 @@ async function start(figure) {
     document.addEventListener('pointerdown', event => {
       if (!figure.contains(event.target)) engage(false);
     });
-    reset.addEventListener('click', () => view.reset());
+    run.addEventListener('click', () => {
+      if (run.getAttribute('aria-pressed') === 'true') {
+        view.halt();
+        return;
+      }
+      // Fire buttons are on the canvas, so it takes the pointer while the graph runs.
+      engage(true);
+      view.run();
+    });
+    reset.addEventListener('click', () => {
+      note.textContent = '';
+      view.reset();
+    });
     window.addEventListener('pagehide', event => {
       if (!event.persisted) view.stop();
     });

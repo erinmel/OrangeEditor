@@ -450,9 +450,7 @@ impl Host {
     /// check only that version, or `None` to check all versions.
     pub fn package_in_use(&self, id: &str, version: Option<&str>) -> bool {
         self.flows.values().any(|flow| {
-            flow.thread
-                .as_ref()
-                .is_some_and(|thread| !thread.is_finished())
+            flow.worker.running()
                 && flow.packages.iter().any(|(package, used_version)| {
                     package == id && version.is_none_or(|version| used_version == version)
                 })

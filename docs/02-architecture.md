@@ -44,9 +44,12 @@ The documentation's browser examples use `orange-docs-web`, a development crate
 that draws the shared controls and the editor's own canvas with eframe/WebGL on
 `wasm32-unknown-unknown`. It opens checked-in example graphs in an `orange-host`
 built without its default `wasmtime` feature: there the host has no Wasm engine,
-worker threads or files, so it opens, previews and draws graphs but runs no flow
-and loads no package component. `orange-sandbox` refuses every operation on such
-a target. Nothing a reader changes in a browser example is saved.
+threads or files. Each flow runs on the page's own thread instead: the viewer calls
+`Host::pump` every frame, which steps each flow until it has nothing ready, and
+effects run as they are issued. Readers run a graph and fire its manual entries;
+nodes that need a service package the browser host lacks, such as files, cannot
+run. No package component is loaded, and `orange-sandbox` refuses every operation
+on such a target. Nothing a reader changes in a browser example is saved.
 
 ## Layers
 
@@ -108,7 +111,9 @@ own; the Wasm guest interface (WIT) and its toolchain are in `sdk/`.
    whole document and compiles it to data and control plans.
 5. **Run.** The document becomes a *flow*: one run on its own thread, driven against the
    host's clock. Flows share nothing mutable, so pausing or faulting one never holds
-   another.
+   another. A host made with `effect_workers` at 0, and every host in a browser,
+   starts no threads: its owner calls `Host::pump` from its own loop, once a frame,
+   and each flow takes its turns there, with effects run as they are issued.
 
 ## The host
 

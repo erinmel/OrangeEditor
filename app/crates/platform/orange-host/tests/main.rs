@@ -13,6 +13,7 @@ mod live;
 mod local_types;
 mod organise;
 mod port_authority;
+mod pumped;
 mod replacements;
 mod search;
 mod streams;

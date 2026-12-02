@@ -3503,6 +3503,7 @@ name = "orange-docs-web"
 version = "0.1.1-preview"
 dependencies = [
  "eframe",
+ "js-sys",
  "orange-editor-ui",
  "orange-host",
  "orange-ui-controls",
