@@ -838,7 +838,7 @@ impl Editor {
                 types_tab::remember(&declared.types);
                 declared
             },
-            names: Names::of_document(host, draft.document()).without_ids(),
+            names: Names::of_document_without_ids(host, draft.document()),
             draft,
             node_indices: graph
                 .nodes
@@ -923,7 +923,7 @@ impl Editor {
         let Some(document) = &mut self.document else {
             return;
         };
-        document.names = Names::of_document(host, document.draft.document()).without_ids();
+        document.names = Names::of_document_without_ids(host, document.draft.document());
         let orange_host::AuthoringView {
             graph,
             failure_routes,
