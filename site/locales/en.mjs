@@ -8,6 +8,9 @@ export const ui = {
 };
 
 export const tutorial = {
+  'counter-variable': ["OrangeEditor with an empty canvas and Counter in Variables", "Counter is declared before any node uses it: an Int, starting at 0, kept while the graph runs."],
+  'counter-trigger': ["The Increment trigger selected in OrangeEditor", "Increment is an On manual trigger. Its name in Properties is the label you see on the card."],
+  'counter-decrement': ["Increment and Decrement triggers with their actions in OrangeEditor", "The second row mirrors the first: Decrement runs Subtract one, which takes one from Counter."],
   'counter-first-step': ['Increment and Add one cards connected in OrangeEditor', 'The execution wire runs from Increment to Add one.'],
   'counter-with-reset': ['Counter graph in OrangeEditor', 'Increment adds one, Decrement subtracts one, and Reset sets Counter to zero.'],
   'json-extraction': ['JSON extraction graph in OrangeEditor', 'The manual trigger runs the variable write. The JSON nodes supply the value through data wires.'],

@@ -190,6 +190,8 @@ fn open(host: &mut Host, graph: &str, language: &str, focus: &Focus) -> Editor {
     editor.set_language(language);
     editor.open_untitled(host, graph.to_owned());
     editor.canvas().select(focus.select);
+    // A reader explores the example; the graph never leaves the canvas.
+    editor.canvas().set_bounded(true);
     editor
 }
 

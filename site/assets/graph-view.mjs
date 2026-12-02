@@ -46,7 +46,8 @@ async function start(figure) {
     const [{GraphView}, response] = await Promise.all([load(), fetch(figure.dataset.graph)]);
     if (!response.ok) throw new Error(response.statusText);
     const keep = figure.dataset.keep ? figure.dataset.keep.split('|') : [];
-    const graph = only(await response.json(), keep);
+    const example = await response.json();
+    const graph = figure.dataset.empty ? {...example, nodes: [], edges: []} : only(example, keep);
     const select = figure.dataset.select && graph.nodes.find(node => node.name === figure.dataset.select)?.id;
     const view = await GraphView.start(canvas, JSON.stringify(graph), document.documentElement.lang,
       appearance(), select || undefined, figure.dataset.panel || undefined);

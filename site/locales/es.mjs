@@ -39,6 +39,9 @@ export const ui = {
 };
 
 export const tutorial = {
+  'counter-variable': ["OrangeEditor con el lienzo vacío y Counter en Variables", "Counter se declara antes de que lo use un nodo: un Int que empieza en 0 y se conserva mientras se ejecuta el grafo."],
+  'counter-trigger': ["El disparador Increment seleccionado en OrangeEditor", "Increment es un disparador Manual. Su nombre en Propiedades es la etiqueta que ves en la tarjeta."],
+  'counter-decrement': ["Los disparadores Increment y Decrement con sus acciones en OrangeEditor", "La segunda fila repite la primera: Decrement ejecuta Subtract one, que resta uno a Counter."],
   'counter-first-step': ['Tarjetas Increment y Add one conectadas en OrangeEditor', 'El cable de ejecución va de Increment a Add one.'],
   'counter-with-reset': ['Grafo del contador en OrangeEditor', 'Increment suma uno, Decrement resta uno y Reset vuelve a dejar Counter en cero.'],
   'json-extraction': ['Grafo de extracción de JSON en OrangeEditor', 'El disparador manual ejecuta la escritura de la variable. Los nodos JSON entregan el valor por los cables de datos.'],

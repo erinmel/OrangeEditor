@@ -165,7 +165,7 @@ for (const page of [tutorial, spanishTutorial]) {
 }
 // Each guide shows the editor views it was written around, in both languages.
 const pictures = {
-  'count-button-presses': ['counter-first-step', 'editor-counter-properties', 'editor-counter-variables', 'counter-with-reset', 'json-extraction'],
+  'count-button-presses': ['counter-variable', 'counter-trigger', 'counter-first-step', 'counter-decrement', 'editor-counter-properties', 'editor-counter-variables', 'counter-with-reset', 'json-extraction'],
   'repeat-with-a-loop': ['power-loop-start', 'power-with-count'],
   'run-a-graph-from-rust': ['counter-with-reset'],
   'call-an-http-api': ['editor-http-connections', 'http-with-failure-handling', 'http-with-bounded-retry'],
@@ -194,7 +194,9 @@ if (hasDemo) {
   assert.match(await read('assets/graph-view.mjs'), /import\('\.\/live\/orange_docs_web\.js'\)/);
   assert.match(await read('assets/live/' + demoAssets[0]), /class GraphView/);
 } else if (requireNativePreviews) {
-  for (const [slug, graphs] of Object.entries(pictures)) {
+  const stepsOnlyLive = ['counter-variable', 'counter-trigger', 'counter-decrement'];
+  for (const [slug, all] of Object.entries(pictures)) {
+    const graphs = all.filter(graph => !stepsOnlyLive.includes(graph));
     for (const language of ['en', 'es']) {
       const page = await read((language === 'es' ? 'es/' : '') + slug + '/index.html');
       for (const graph of graphs) {
