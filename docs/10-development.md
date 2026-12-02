@@ -27,6 +27,7 @@ cargo test --workspace --locked
 node tools/check-cargo-metadata.mjs          # core stays free of UI, engine and service crates
 node --test tools/*.test.mjs                 # repository scripts
 node tools/check-automation.mjs --offline    # acceptance suite; --network adds the socket checks
+node tools/public-api.mjs                    # embedding API matches app/api; --bless records it
 ```
 
 CI (`.github/workflows/checks.yml`) runs, in order: formatting, Clippy and rustdoc;
@@ -34,10 +35,23 @@ repository and workflow rules; `cargo-deny` for advisories, licenses and sources
 workspace tests (with `cargo nextest` and the `ci` profile in `.config/nextest.toml`,
 plus doctests) on Linux x64, Windows x64 and macOS ARM64 for pull requests, adding Linux
 ARM64 and Windows ARM64 on pushes, the weekly run and release validation; optimized
-behavior and embedding examples; and the Wasm guest probe built from `sdk/`. The
-required check is `rust`. Checks have no path filters. A crate with several integration
+behavior and embedding examples; the Wasm guest probe built from `sdk/`; and the public
+API check. The required check is `rust`. Checks have no path filters. A crate with several integration
 test files builds them as modules of one `tests/main.rs` binary, which keeps linking
 time down. Windows CI links with `rust-lld` from the Rust toolchain.
+
+The public API check lists every public item of `orange-host`, `orange-sdk` and
+`orange-editor-ui`, the [embedding surface](02-architecture.md#embedding-surface), and
+compares it with `app/api/<crate>.txt`. A pull request that changes that API records
+it with `node tools/public-api.mjs --bless`, so the change shows in review; a breaking
+one also needs a migration note in `CHANGELOG.md`. It needs
+`cargo install --locked cargo-public-api --version 0.53.0` and builds rustdoc JSON with
+the pinned toolchain (`RUSTC_BOOTSTRAP=1`) in `target/public-api`.
+
+Release binaries are built without their symbol table (`strip = "symbols"` in the
+`release` profile): the desktop app is about 17% smaller. A panic still reports its
+message and location, but backtrace frames are unnamed. The `qualify` profile keeps
+symbols, so release-mode test failures show named frames.
 
 Static analysis runs with Qodana (`qodana.yaml`). Run it from a clean copy of the
 repository, not the working checkout: its container rewrites the IDE settings in
