@@ -123,10 +123,6 @@ opt-level = 3
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-# Shipped binaries leave out the symbol table (the desktop app 69 MB to 58 MB on Linux).
-# A panic still prints its message and location; only backtrace frames lose their
-# names. Native plugins are unaffected: they export through the dynamic symbol table.
-strip = "symbols"
 
 # The whole test suite built as the release runs: optimised and without debug
 # assertions. Cross-crate optimisation is left out: it changes no behaviour, and with
@@ -135,8 +131,6 @@ strip = "symbols"
 inherits = "release"
 lto = false
 codegen-units = 16
-# Test failures keep named backtrace frames.
-strip = false
 
 # The documentation's browser examples, built for size: every reader downloads them.
 [profile.docs-web]

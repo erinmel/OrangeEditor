@@ -48,10 +48,8 @@ one also needs a migration note in `CHANGELOG.md`. It needs
 `cargo install --locked cargo-public-api --version 0.53.0` and builds rustdoc JSON with
 the pinned toolchain (`RUSTC_BOOTSTRAP=1`) in `target/public-api`.
 
-Release binaries are built without their symbol table (`strip = "symbols"` in the
-`release` profile): the desktop app is about 17% smaller. A panic still reports its
-message and location, but backtrace frames are unnamed. The `qualify` profile keeps
-symbols, so release-mode test failures show named frames.
+Release binaries keep their symbol table, so a backtrace from a shipped build names
+its functions; that costs about 11 MB on the Linux desktop app.
 
 Static analysis runs with Qodana (`qodana.yaml`). Run it from a clean copy of the
 repository, not the working checkout: its container rewrites the IDE settings in

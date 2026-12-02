@@ -32,8 +32,6 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Changed
 
-- Release binaries leave out the symbol table: the desktop app is 58 MB instead of
-  69 MB on Linux. Panic messages are unchanged; backtrace frames are unnamed.
 - CI checks the public API of `orange-host`, `orange-sdk` and `orange-editor-ui`
   against `app/api`, so each change to the embedding surface is visible in review.
 - Every public item of `orange-kernel` and `orange-sdk` is documented, and both
