@@ -29,6 +29,12 @@ notes explain the first-launch warnings on Windows and macOS.
   values change on the canvas.
 - `HostOptions::effect_workers` at 0 starts no threads: the application drives its
   flows with `Host::pump` from its own loop, as a game loop or a web page does.
+- Tutorials on conditions, JSON, time and events, and a garden automation that
+  combines them, each with a live graph per step; a how-to for MQTT; and a guide to
+  running graphs in a game loop with nodes that reach the program's own scene. All in
+  English and Spanish, with example graphs checked by host tests.
+- Guides quote code with `<!-- snippet: <file> <region> -->`, taken at build time from
+  examples that CI compiles and runs.
 
 ### Changed
 
@@ -60,6 +66,20 @@ notes explain the first-launch warnings on Windows and macOS.
   replaces the "Full camera resolution" checkbox.
 - Camera previews (`orange_ui_controls::media::CameraPreview`) start mirrored, so the
   picture moves like a mirror; set `mirrored` to `false` for the camera's own view.
+- Native plugins: the `orange-native` and `export_plugin!` docs state that a plugin
+  must not declare its own `#[global_allocator]`, since the application and the plugin
+  free each other's memory. `orange-native` now denies unsafe operations without an
+  `unsafe` block and unsafe blocks without a SAFETY note, like the other crates with
+  unsafe code. So does `orange-audio`.
+- CI also runs clippy on the Windows test leg, so Windows-only code (WASAPI capture,
+  Media Foundation, WIC, the screen color picker) is linted like the rest.
+
+### Security
+
+- A plugin with only the `http` grant can no longer reach the local network through
+  an IPv6 address a NAT64 or 6to4 gateway translates to a local IPv4 address (such as
+  `64:ff9b::7f00:1` for 127.0.0.1). Those addresses, and local-use NAT64
+  `64:ff9b:1::/48`, now count as local, and multicast addresses are in neither reach.
 
 ### Migration
 

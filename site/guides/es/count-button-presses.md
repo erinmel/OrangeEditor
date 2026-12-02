@@ -51,7 +51,7 @@ Conecta `Reset` a [**Escribir variable**](../nodes/core/set-variable/1/) y usa `
 
 <h2 id="what-you-built">Qué construiste</h2>
 
-Los disparadores inician el trabajo, los cables de ejecución ordenan los pasos y la variable guarda el estado entre pulsaciones. Consulta [datos y ejecución](../data-and-execution/) para ver cómo se combinan con los cables de datos, o sigue con [Repite una acción con un bucle](../repeat-with-a-loop/).
+Los disparadores inician el trabajo, los cables de ejecución ordenan los pasos y la variable guarda el estado entre pulsaciones. Consulta [datos y ejecución](../data-and-execution/) para ver cómo se combinan con los cables de datos, o sigue con [Toma decisiones con condiciones](../make-decisions/).
 
 <h2 id="try-a-graph-with-data-wires">Prueba un grafo con cables de datos</h2>
 

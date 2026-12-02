@@ -120,6 +120,7 @@ table { width: 100%; border-collapse: collapse; }
 .graph-figure figcaption { margin-top: .45rem; color: var(--muted); font-size: .875rem; }
 .graph-view { position: relative; block-size: clamp(18rem, 55vh, 32rem); border: 1px solid var(--line);
   border-radius: .55rem; overflow: hidden; background: var(--soft); }
+.graph-figure[data-tall] .graph-view { block-size: clamp(18rem, 85vh, 44rem); }
 .graph-view canvas { display: block; inline-size: 100%; block-size: 100%; outline: none; }
 /* The page keeps the pointer, so scrolling stays scrolling, until the reader engages. */
 .graph-view[data-engaged="false"] canvas { pointer-events: none; }
