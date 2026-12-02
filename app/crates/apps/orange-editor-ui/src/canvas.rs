@@ -377,7 +377,7 @@ enum PulseRoute {
 
 #[derive(Debug, Clone, Copy)]
 struct StepActivity {
-    time: std::time::Instant,
+    time: crate::clock::Instant,
     failed: bool,
     route: Option<PulseRoute>,
 }
@@ -454,6 +454,8 @@ pub struct Canvas {
     moving: bool,
     /// Show the whole graph at the next frame.
     fit: bool,
+    /// Panning and zooming keep the graph in view ([`Canvas::set_bounded`]).
+    bounded: bool,
     /// The zoom and origin the last fit chose. While the view is still exactly that,
     /// a resize (the window settling, a dock opening) fits again instead of keeping
     /// the center, so an untouched graph stays whole.
@@ -478,7 +480,7 @@ pub struct Canvas {
     pub(super) connection_profiles: HashMap<String, Vec<(String, String)>>,
     /// When each node of a running flow last took a step, and whether it failed.
     activity: HashMap<NodeId, StepActivity>,
-    entry_activity: BTreeMap<NodeId, BTreeMap<String, std::time::Instant>>,
+    entry_activity: BTreeMap<NodeId, BTreeMap<String, crate::clock::Instant>>,
     /// The latest value a running flow put on each output, as a person reads it.
     values: HashMap<NodeId, HashMap<String, PortSample>>,
     value_epoch: u64,
@@ -534,6 +536,7 @@ impl Default for Canvas {
             enums: Enums::new(),
             origin: Pos2::new(-40.0, -40.0),
             zoom: 1.0,
+            bounded: false,
             places: BTreeMap::new(),
             selection: BTreeSet::new(),
             selected: None,
@@ -1251,6 +1254,38 @@ impl Canvas {
         mesh
     }
 
+    /// Keeps the graph in view: panning stops before the graph leaves the canvas, and
+    /// zooming out stops at half the size that fits it. For a canvas a reader explores,
+    /// such as a documentation example, rather than one a person builds on.
+    pub fn set_bounded(&mut self, bounded: bool) {
+        self.bounded = bounded;
+    }
+
+    /// Applies [`set_bounded`](Self::set_bounded) to the current view.
+    fn keep_in_view(&mut self, graph: &GraphView) {
+        let Some(bounds) = self
+            .bounds(graph)
+            .into_iter()
+            .chain(self.comments.iter().map(|comment| {
+                Rect::from_min_size(Pos2::from(comment.at), Vec2::from(comment.size))
+            }))
+            .reduce(Rect::union)
+        else {
+            return;
+        };
+        let (fitted, _) = Self::frame(bounds, self.size);
+        let least = (fitted * 0.5).max(*ZOOM_RANGE.start());
+        if self.zoom < least {
+            self.zoom_at(least, self.size / 2.0);
+        }
+        // The view's center stays over the graph or within a quarter view of it.
+        let view = self.size / self.zoom;
+        let reach = bounds.expand2(view * 0.25);
+        let center = self.origin + view / 2.0;
+        let kept = center.clamp(reach.min, reach.max);
+        self.origin += kept - center;
+    }
+
     /// Shows the whole graph at the next frame.
     pub fn fit(&mut self) {
         self.fit = true;
@@ -1373,7 +1408,7 @@ impl Canvas {
         let _ = self.activity.insert(
             node,
             StepActivity {
-                time: std::time::Instant::now(),
+                time: crate::clock::Instant::now(),
                 failed,
                 route,
             },
@@ -1383,7 +1418,7 @@ impl Canvas {
     /// How brightly the way out `port` of `node` glows: 1 just as a step leaves through
     /// it, fading to nothing, wired or not.
     fn exit_glow(&self, geometry: &Geometry<'_>, node: NodeId, port: &str) -> f32 {
-        let fading = |time: std::time::Instant| {
+        let fading = |time: crate::clock::Instant| {
             (1.0 - time.elapsed().as_secs_f32() / PULSE_SECONDS).max(0.0)
         };
         let entry = self
@@ -1414,7 +1449,7 @@ impl Canvas {
         self.entry_activity
             .entry(node)
             .or_default()
-            .insert(port, std::time::Instant::now());
+            .insert(port, crate::clock::Instant::now());
     }
 
     /// A running flow put a value on an output: `short` shows beside the port, `full`
@@ -1876,6 +1911,9 @@ impl Canvas {
             } else if scroll != Vec2::ZERO {
                 self.origin -= scroll / self.zoom;
             }
+        }
+        if self.bounded {
+            self.keep_in_view(graph);
         }
 
         // A spawned subscriber rides under the pointer, centered on it, until a click.
@@ -4830,6 +4868,44 @@ mod tests {
         let [smaller_x, smaller_y] = draw(740.0, 570.0);
         assert!((smaller_x - x).abs() < 0.01);
         assert!((smaller_y - y).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_bounded_canvas_keeps_the_graph_in_view() {
+        let graph = graph();
+        let mut canvas = Canvas::new();
+        canvas.load(&graph);
+        canvas.set_bounded(true);
+        let context = egui::Context::default();
+        let draw = |canvas: &mut Canvas| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0))),
+                ..Default::default()
+            };
+            context
+                .run_ui(input, |ui| {
+                    let _ = canvas.show(ui, &graph, &[]);
+                })
+                .drop_without_applying_deltas();
+        };
+        draw(&mut canvas);
+        let bounds = canvas.bounds(&graph).unwrap();
+        // Panned far away and zoomed far out, the next frame brings the graph back.
+        canvas.origin = Pos2::new(50_000.0, -50_000.0);
+        canvas.zoom = *ZOOM_RANGE.start();
+        draw(&mut canvas);
+        let (fitted, _) = Canvas::frame(bounds, canvas.size);
+        assert!(canvas.zoom >= (fitted * 0.5).max(*ZOOM_RANGE.start()) - f32::EPSILON);
+        let view = Rect::from_min_size(canvas.origin, canvas.size / canvas.zoom);
+        assert!(
+            view.intersects(bounds),
+            "{view:?} should overlap {bounds:?}"
+        );
+        // An unbounded canvas goes wherever it is panned.
+        canvas.set_bounded(false);
+        canvas.origin = Pos2::new(50_000.0, -50_000.0);
+        draw(&mut canvas);
+        assert!(!Rect::from_min_size(canvas.origin, canvas.size / canvas.zoom).intersects(bounds));
     }
 
     #[test]

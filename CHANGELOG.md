@@ -17,6 +17,11 @@ notes explain the first-launch warnings on Windows and macOS.
 - `Names::of_document_without_ids` for front ends that show node names without ID endings.
 - Comments on the canvas, and a system status view in the desktop app (#217).
 - Unsigned stable releases: `unsigned_stable` in `.github/release.json`.
+- Tutorials show the example graphs in the editor's own canvas, live in the browser:
+  readers pan, zoom and select cards to read Properties, in the page's theme.
+- `orange-host` and `orange-guest` have a default `wasmtime` feature. Without it the
+  host builds for the browser (`wasm32-unknown-unknown`): it opens and draws graphs
+  but loads no Wasm package component and runs no flow.
 
 ### Changed
 

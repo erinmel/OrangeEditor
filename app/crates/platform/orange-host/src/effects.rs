@@ -83,6 +83,11 @@ impl Pool {
                 max_waiting: max_waiting.max(1),
             }),
         };
+        // A browser has no threads: there the host opens and draws graphs, and effect
+        // jobs wait in the queue without running.
+        if cfg!(target_arch = "wasm32") {
+            return Ok(pool);
+        }
         for _ in 0..core {
             pool.shared.counts().threads += 1;
             pool.spawn()?;

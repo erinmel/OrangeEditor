@@ -116,6 +116,24 @@ table { width: 100%; border-collapse: collapse; }
 }
 :root:is([data-theme="dark"], [data-theme="contrast"]) .native-preview .native-light { display: none; }
 :root:is([data-theme="dark"], [data-theme="contrast"]) .native-preview .native-dark { display: block; }
+.graph-figure { margin: 1.25rem 0; }
+.graph-figure figcaption { margin-top: .45rem; color: var(--muted); font-size: .875rem; }
+.graph-view { position: relative; block-size: clamp(18rem, 55vh, 32rem); border: 1px solid var(--line);
+  border-radius: .55rem; overflow: hidden; background: var(--soft); }
+.graph-view canvas { display: block; inline-size: 100%; block-size: 100%; outline: none; }
+/* The page keeps the pointer, so scrolling stays scrolling, until the reader engages. */
+.graph-view[data-engaged="false"] canvas { pointer-events: none; }
+.graph-view[data-engaged="true"] { border-color: var(--accent); }
+.graph-view-tools { display: flex; gap: .5rem; margin-top: .5rem; }
+.graph-view-tools button:not([hidden]) { display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .7rem;
+  border: 1px solid var(--line); border-radius: .45rem; background: var(--panel); color: var(--text);
+  font: inherit; font-size: .875rem; cursor: pointer; }
+.graph-view-tools button:hover { border-color: var(--control-border); }
+.graph-view-tools [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.graph-view-reset { margin-inline-start: auto; }
+.graph-view-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0;
+  padding: 1rem; text-align: center; color: var(--muted); pointer-events: none; }
+.graph-view-status:empty { display: none; }
 .port-diagram summary { cursor: pointer; color: var(--accent); }
 .port-diagram .node-stage { max-inline-size: 36rem; margin-top: .5rem; }
 .node-stage {

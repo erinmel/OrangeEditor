@@ -9,6 +9,8 @@ const icons = {
   'chevron-down': '<path d="m6 9 6 6 6-6" />',
   'globe': '<circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15.3 15.3 0 0 1 0 20 15.3 15.3 0 0 1 0-20" />',
   'palette': '<path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 1.1-2.5 1.5 1.5 0 0 1 1.1-2.5H17a4 4 0 0 0 4-4 9 9 0 0 0-9-9Z" /><circle cx="7.5" cy="12" r=".5" /><circle cx="10" cy="7.5" r=".5" /><circle cx="15" cy="7.5" r=".5" /><circle cx="17" cy="11" r=".5" />',
+  'move': '<path d="M12 2v20" /><path d="m15 19-3 3-3-3" /><path d="m19 9 3 3-3 3" /><path d="M2 12h20" /><path d="m5 9-3 3 3 3" /><path d="m9 5 3-3 3 3" />',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" />',
 };
 
 export function icon(name) {

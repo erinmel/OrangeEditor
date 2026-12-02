@@ -14,9 +14,16 @@ Deja abiertos **Nodos** y **Propiedades**.
 
 En **Variables**, crea `Counter` con tipo **Entero** y valor inicial `0`. Elige el ámbito de ejecución para que el contador conserve su valor entre activaciones y vuelva a cero al iniciar otra ejecución.
 
+El editor tiene ahora el lienzo vacío y una variable:
+
+<!-- tutorial-graph: counter-variable counter-with-reset -->
+
 <h2 id="add-the-first-button">Añade el primer botón</h2>
 
 1. Añade [**Manual**](../nodes/core/on-manual/1/) y ponle el nombre `Increment`.
+
+<!-- tutorial-graph: counter-trigger counter-with-reset -->
+
 2. Abre el grupo **Variables** en **Nodos** y añade [**Incrementar contador**](../nodes/core/increment-counter/1/). Llámalo `Add one` y, en **Propiedades**, elige `Counter` como variable. Su **Paso** es `1`, así que cada ejecución suma uno.
 3. Conecta la [**Salida**](../nodes/core/on-manual/1/#port-then) del disparador con la [**Entrada**](../nodes/core/increment-counter/1/#port-in) de la acción.
 
@@ -34,7 +41,11 @@ Revisa **Problemas** y pulsa **Ejecutar**. Dispara `Increment` tres veces. En **
 
 <h2 id="add-the-other-two-buttons">Añade los otros dos botones</h2>
 
-Detén el grafo. Conecta un disparador `Decrement` a [**Decrementar contador**](../nodes/core/decrement-counter/1/), llamado `Subtract one`, con la variable `Counter`. Conecta `Reset` a [**Escribir variable**](../nodes/core/set-variable/1/) y usa `0`. Las dos acciones usan `Counter`. Ejecuta el grafo, dispara `Increment` tres veces y luego `Decrement` y `Reset`. Comprueba los valores `3`, `2` y `0`. Guarda tu grafo.
+Detén el grafo. Conecta un disparador `Decrement` a [**Decrementar contador**](../nodes/core/decrement-counter/1/), llamado `Subtract one`, con la variable `Counter`.
+
+<!-- tutorial-graph: counter-decrement counter-with-reset -->
+
+Conecta `Reset` a [**Escribir variable**](../nodes/core/set-variable/1/) y usa `0`. Las dos acciones usan `Counter`. Ejecuta el grafo, dispara `Increment` tres veces y luego `Decrement` y `Reset`. Comprueba los valores `3`, `2` y `0`. Guarda tu grafo.
 
 <!-- tutorial-graph: counter-with-reset -->
 

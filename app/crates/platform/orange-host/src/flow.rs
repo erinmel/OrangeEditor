@@ -3,6 +3,7 @@
 //! Everything else reaches the run through its bounded mailbox or through a read-only
 //! query the thread executes between turns, so a run needs no lock and two flows never
 //! wait on each other.
+use crate::clock::Instant;
 use crate::effects::Pool;
 use crate::services::ServiceEffect;
 use crate::state::{self, Kept};
@@ -30,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Longest sleep of an idle flow. Every sender wakes the thread, so this bounds only
 /// the cost of a wake-up lost to a bug, not responsiveness.
