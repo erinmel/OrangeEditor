@@ -38,6 +38,11 @@ notes explain the first-launch warnings on Windows and macOS.
 - Every bundled operation family declares its nodes in one table
   (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
 - Release qualification of the desktop package on Linux, Windows and macOS (#210–#213).
+- Native plugins: the `orange-native` and `export_plugin!` docs state that a plugin
+  must not declare its own `#[global_allocator]`, since the application and the plugin
+  free each other's memory. `orange-native` now denies unsafe operations without an
+  `unsafe` block and unsafe blocks without a SAFETY note, like the other crates with
+  unsafe code.
 
 ### Migration
 
