@@ -11,7 +11,7 @@ orange-host = { git = "https://github.com/erinmel/OrangeEditor.git", rev = "@rev
 <li>Consume <code>FlowEvent</code> updates by flow ID. Stop the flow with <code>StopMode::Graceful</code> when appropriate and close it when finished.</li>
 </ol>
 <pre><code>cargo run -p orange-host --example attach --locked</code></pre>
-<p>The <a href="@source/app/crates/platform/orange-host/examples/attach.rs">complete attach example</a> checks a graph, fires a manual entry, waits for its variable update, and closes the flow. In a GUI, drain events without blocking the UI thread.</p>
+<p>The <a href="@source/app/crates/platform/orange-host/examples/attach.rs">complete attach example</a> checks a graph, fires a manual entry, waits for its variable update, and closes the flow. In a GUI, drain events without blocking the UI thread. To run graphs on your own thread, once per frame, and give them nodes that reach your program, see <a href="../game-loop/">Run graphs in a game loop</a>.</p>
 <h2 id="application-responsibilities">Decide what the application owns</h2>
 <p>The host manages drafts, validation, executing flows, and package bindings. Your application owns the file picker, persistence locations, OS credentials and authorization policy, services you expose, and application commands. Use <a href="../egui/">the egui integration</a> for the supplied editor or draw a front end using the same host.</p>
 <p>See the <a href="@source/docs/02-architecture.md#embedding-surface">embedding contract</a> and <a href="../api/orange_host/">orange-host Rustdoc</a>.</p>

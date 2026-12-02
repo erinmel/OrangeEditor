@@ -29,6 +29,12 @@ notes explain the first-launch warnings on Windows and macOS.
   values change on the canvas.
 - `HostOptions::effect_workers` at 0 starts no threads: the application drives its
   flows with `Host::pump` from its own loop, as a game loop or a web page does.
+- Tutorials on conditions, JSON, time and events, and a garden automation that
+  combines them, each with a live graph per step; a how-to for MQTT; and a guide to
+  running graphs in a game loop with nodes that reach the program's own scene. All in
+  English and Spanish, with example graphs checked by host tests.
+- Guides quote code with `<!-- snippet: <file> <region> -->`, taken at build time from
+  examples that CI compiles and runs.
 
 ### Changed
 

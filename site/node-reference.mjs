@@ -19,7 +19,11 @@ const exampleSlugs = [
   "http-with-bounded-retry",
   "file-change-journal",
   "shared-score",
-  "quiet-mic-gate"
+  "quiet-mic-gate",
+  "thermostat-with-branch",
+  "weather-from-json",
+  "plant-watering",
+  "mqtt-garden"
 ];
 
 

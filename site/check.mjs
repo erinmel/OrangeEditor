@@ -166,7 +166,12 @@ for (const page of [tutorial, spanishTutorial]) {
 // Each guide shows the editor views it was written around, in both languages.
 const pictures = {
   'count-button-presses': ['counter-variable', 'counter-trigger', 'counter-first-step', 'counter-decrement', 'editor-counter-properties', 'editor-counter-variables', 'counter-with-reset', 'json-extraction'],
+  'make-decisions': ['thermostat-buttons', 'thermostat-condition', 'thermostat-with-branch'],
   'repeat-with-a-loop': ['power-loop-start', 'power-with-count'],
+  'read-json': ['weather-parse', 'weather-from-json'],
+  'time-and-events': ['watchdog-event', 'idle-watchdog'],
+  'automate-a-garden': ['garden-sensor', 'garden-timer', 'garden-decision', 'plant-watering'],
+  'mqtt': ['mqtt-garden'],
   'run-a-graph-from-rust': ['counter-with-reset'],
   'call-an-http-api': ['editor-http-connections', 'http-with-failure-handling', 'http-with-bounded-retry'],
   'react-to-file-changes': ['editor-file-trigger', 'file-change-journal'],
@@ -198,7 +203,10 @@ if (hasDemo) {
   assert.match(glue, /class GraphView/);
   assert.match(glue, /\bhalt\(\)/);
 } else if (requireNativePreviews) {
-  const stepsOnlyLive = ['counter-variable', 'counter-trigger', 'counter-decrement'];
+  // Steps written for the live viewer, which the native exporter does not picture.
+  const stepsOnlyLive = ['counter-variable', 'counter-trigger', 'counter-decrement', 'thermostat-buttons',
+    'thermostat-condition', 'thermostat-with-branch', 'weather-parse', 'weather-from-json', 'watchdog-event',
+    'idle-watchdog', 'garden-sensor', 'garden-timer', 'garden-decision', 'plant-watering', 'mqtt-garden'];
   for (const [slug, all] of Object.entries(pictures)) {
     const graphs = all.filter(graph => !stepsOnlyLive.includes(graph));
     for (const language of ['en', 'es']) {
@@ -213,7 +221,7 @@ if (hasDemo) {
   }
 }
 assert.match(spanishTutorial, /rel="prev" href="\.\.\/getting-started\//);
-assert.match(spanishTutorial, /rel="next" href="\.\.\/repeat-with-a-loop\//);
+assert.match(spanishTutorial, /rel="next" href="\.\.\/make-decisions\//);
 for (const page of [loopTutorial, spanishLoop]) {
   assert.match(page, /nodes\/core\/count\/1\/#port-body/);
   assert.match(page, /<code>power = 81<\/code>/);
@@ -221,6 +229,12 @@ for (const page of [loopTutorial, spanishLoop]) {
 for (const page of [await read('run-a-graph-from-rust/index.html'), await read('es/run-a-graph-from-rust/index.html')]) {
   assert.match(page, /examples\/run_counter\.rs/);
   assert.match(page, /Counter = Some\(I64\(3\)\)/);
+}
+for (const page of [await read('game-loop/index.html'), await read('es/game-loop/index.html')]) {
+  // Guides quote compiled examples through snippet markers; none may survive the build.
+  assert.doesNotMatch(page, /snippet:/);
+  assert.match(page, />key_pressed\(/);
+  assert.match(page, /with_effect_workers\(/);
 }
 assert.match(branchPage, /Boolean that chooses the branch/);
 assert.match(branchPage, /<ul class="port-legend">/);

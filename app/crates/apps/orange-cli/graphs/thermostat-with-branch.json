@@ -1,0 +1,348 @@
+{
+  "format": "orange.graph",
+  "format_version": 1,
+  "graph_id": "90000000-0000-4000-8000-000000000010",
+  "revision": 0,
+  "package_lock": [
+    {
+      "id": "org.orange.math",
+      "version": "0.0.0",
+      "content_digest": "sha256:0a1d2c40b01100d64c99e21dc4a47e9bb2925539aa5d97b9521296b254cb0a52"
+    }
+  ],
+  "type_lock": [],
+  "variables": [
+    {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Temperature",
+      "type": "core/i64@1",
+      "scope": "run",
+      "init": {
+        "type": "core/i64@1",
+        "value": "20"
+      },
+      "persistent": false,
+      "conflict": "reject"
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Heating",
+      "type": "core/bool@1",
+      "scope": "run",
+      "init": {
+        "type": "core/bool@1",
+        "value": false
+      },
+      "persistent": false,
+      "conflict": "reject"
+    }
+  ],
+  "events": [],
+  "signatures": {
+    "sha256:107ed631642b47e4cdac1ab6d0ce85f2e5eae45cc0684deea170febabc5499da": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "a",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "b",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/bool@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:22d731478fcd0931909c43238f5e5dd25535e3b23197b62074a0502cd81633a8": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "a",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T"
+        },
+        {
+          "port_id": "b",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/bool@1",
+          "source": "computed"
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "definition_id": "core/on-manual",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "activation": {
+        "mode": "queue",
+        "capacity": 16,
+        "overflow": "fault",
+        "on_fault": "continue",
+        "order": 0
+      },
+      "name": "Warmer"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "definition_id": "core/increment-counter",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "name": "Add a degree"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "definition_id": "core/on-manual",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "activation": {
+        "mode": "queue",
+        "capacity": 16,
+        "overflow": "fault",
+        "on_fault": "continue",
+        "order": 0
+      },
+      "name": "Colder"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "definition_id": "core/decrement-counter",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "name": "Take a degree"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000005",
+      "definition_id": "core/get-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "name": "Read temperature"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000006",
+      "definition_id": "org.orange.math/less",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "type_args": {
+        "T": "core/i64@1"
+      },
+      "provider": {
+        "package": "org.orange.math",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:107ed631642b47e4cdac1ab6d0ce85f2e5eae45cc0684deea170febabc5499da",
+      "inputs": {
+        "b": {
+          "type": "core/i64@1",
+          "value": "19"
+        }
+      },
+      "name": "Below 19?"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000007",
+      "definition_id": "core/branch",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "name": "Too cold?"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000008",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000002"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/bool@1",
+          "value": true
+        }
+      },
+      "name": "Heating on"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000009",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000002"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/bool@1",
+          "value": false
+        }
+      },
+      "name": "Heating off"
+    }
+  ],
+  "edges": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000001",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000002",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000002",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000003",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000004",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000003",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000002",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000004",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000004",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000005",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000005",
+        "port": "value"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000006",
+        "port": "a"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000006",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000006",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "condition"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000007",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "true"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000008",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "false"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000009",
+        "port": "in"
+      }
+    }
+  ],
+  "functions": [],
+  "exports": [],
+  "editor": {
+    "nodes": {
+      "10000000-0000-4000-8000-000000000001": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000002": {
+        "x": 300.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000003": {
+        "x": 0.0,
+        "y": 240.0
+      },
+      "10000000-0000-4000-8000-000000000004": {
+        "x": 300.0,
+        "y": 240.0
+      },
+      "10000000-0000-4000-8000-000000000005": {
+        "x": 0.0,
+        "y": 480.0
+      },
+      "10000000-0000-4000-8000-000000000006": {
+        "x": 300.0,
+        "y": 480.0
+      },
+      "10000000-0000-4000-8000-000000000007": {
+        "x": 600.0,
+        "y": 120.0
+      },
+      "10000000-0000-4000-8000-000000000008": {
+        "x": 600.0,
+        "y": 360.0
+      },
+      "10000000-0000-4000-8000-000000000009": {
+        "x": 600.0,
+        "y": 600.0
+      }
+    }
+  }
+}

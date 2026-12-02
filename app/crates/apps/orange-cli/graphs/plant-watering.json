@@ -1,0 +1,710 @@
+{
+  "format": "orange.graph",
+  "format_version": 1,
+  "graph_id": "90000000-0000-4000-8000-000000000012",
+  "revision": 0,
+  "package_lock": [
+    {
+      "id": "org.orange.json",
+      "version": "0.0.0",
+      "content_digest": "sha256:0a1d2c40b01100d64c99e21dc4a47e9bb2925539aa5d97b9521296b254cb0a52"
+    },
+    {
+      "id": "org.orange.math",
+      "version": "0.0.0",
+      "content_digest": "sha256:0a1d2c40b01100d64c99e21dc4a47e9bb2925539aa5d97b9521296b254cb0a52"
+    }
+  ],
+  "type_lock": [],
+  "variables": [
+    {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Sensor reading",
+      "type": "core/string@1",
+      "scope": "run",
+      "persistent": false,
+      "conflict": "reject",
+      "init": {
+        "type": "core/string@1",
+        "value": "{\"sensor\": \"bed-1\", \"moisture\": 45}"
+      }
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000002",
+      "name": "Moisture",
+      "type": "core/i64@1",
+      "scope": "run",
+      "init": {
+        "type": "core/i64@1",
+        "value": "45"
+      },
+      "persistent": false,
+      "conflict": "reject"
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000003",
+      "name": "Pump on",
+      "type": "core/bool@1",
+      "scope": "run",
+      "init": {
+        "type": "core/bool@1",
+        "value": false
+      },
+      "persistent": false,
+      "conflict": "reject"
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000004",
+      "name": "Waterings",
+      "type": "core/i64@1",
+      "scope": "run",
+      "init": {
+        "type": "core/i64@1",
+        "value": "0"
+      },
+      "persistent": false,
+      "conflict": "reject"
+    },
+    {
+      "id": "20000000-0000-4000-8000-000000000005",
+      "name": "Pulses",
+      "type": "core/i64@1",
+      "scope": "run",
+      "init": {
+        "type": "core/i64@1",
+        "value": "0"
+      },
+      "persistent": false,
+      "conflict": "reject"
+    }
+  ],
+  "events": [],
+  "signatures": {
+    "sha256:107ed631642b47e4cdac1ab6d0ce85f2e5eae45cc0684deea170febabc5499da": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "a",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "b",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/bool@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:22d731478fcd0931909c43238f5e5dd25535e3b23197b62074a0502cd81633a8": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "a",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T"
+        },
+        {
+          "port_id": "b",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/bool@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:6e3e6e0e69c26886ced3ba4e714c535a5788d417e45f02405c6ae624f210e149": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "text",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/json@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:cbaaedaa6f1e3fc48648c70931c272d25ef3e805d4939134191e5a98c8f1f3ce": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "value",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/json@1"
+        },
+        {
+          "port_id": "path",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1"
+        },
+        {
+          "port_id": "fallback",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/i64@1",
+          "source": "computed"
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "definition_id": "core/on-manual",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "activation": {
+        "mode": "queue",
+        "capacity": 16,
+        "overflow": "fault",
+        "on_fault": "continue",
+        "order": 0
+      },
+      "name": "Soil dries out"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/string@1",
+          "value": "{\"sensor\": \"bed-1\", \"moisture\": 18}"
+        }
+      },
+      "name": "Report dry soil"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "definition_id": "core/on-manual",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "activation": {
+        "mode": "queue",
+        "capacity": 16,
+        "overflow": "fault",
+        "on_fault": "continue",
+        "order": 0
+      },
+      "name": "Rain falls"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/string@1",
+          "value": "{\"sensor\": \"bed-1\", \"moisture\": 70}"
+        }
+      },
+      "name": "Report wet soil"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000005",
+      "definition_id": "core/on-timer",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "interval": "1000000000",
+        "first": "after-interval",
+        "missed": "coalesce"
+      },
+      "activation": {
+        "mode": "queue",
+        "capacity": 16,
+        "overflow": "fault",
+        "on_fault": "continue",
+        "order": 0
+      },
+      "name": "Every second"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000006",
+      "definition_id": "core/get-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "name": "Sensor JSON"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000007",
+      "definition_id": "org.orange.json/parse",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "provider": {
+        "package": "org.orange.json",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:6e3e6e0e69c26886ced3ba4e714c535a5788d417e45f02405c6ae624f210e149",
+      "name": "Parse reading"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000008",
+      "definition_id": "org.orange.json/read-int",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "provider": {
+        "package": "org.orange.json",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:cbaaedaa6f1e3fc48648c70931c272d25ef3e805d4939134191e5a98c8f1f3ce",
+      "inputs": {
+        "fallback": {
+          "type": "core/i64@1",
+          "value": "100"
+        },
+        "path": {
+          "type": "core/string@1",
+          "value": "moisture"
+        }
+      },
+      "name": "Moisture level"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000009",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000002"
+      },
+      "name": "Keep moisture"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000a",
+      "definition_id": "org.orange.math/less",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "type_args": {
+        "T": "core/i64@1"
+      },
+      "provider": {
+        "package": "org.orange.math",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:107ed631642b47e4cdac1ab6d0ce85f2e5eae45cc0684deea170febabc5499da",
+      "inputs": {
+        "b": {
+          "type": "core/i64@1",
+          "value": "30"
+        }
+      },
+      "name": "Below 30?"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000b",
+      "definition_id": "core/branch",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "name": "Too dry?"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000c",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000003"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/bool@1",
+          "value": true
+        }
+      },
+      "name": "Pump on"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000d",
+      "definition_id": "core/increment-counter",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000004"
+      },
+      "name": "Count a watering"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000e",
+      "definition_id": "core/for-range",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "max_iterations": 1000
+      },
+      "inputs": {
+        "end": {
+          "type": "core/i64@1",
+          "value": "3"
+        },
+        "start": {
+          "type": "core/i64@1",
+          "value": "0"
+        }
+      },
+      "name": "Water in 3 pulses"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000f",
+      "definition_id": "core/increment-counter",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000005"
+      },
+      "name": "One pulse"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000010",
+      "definition_id": "core/wait",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "inputs": {
+        "duration": {
+          "type": "core/duration@1",
+          "value": "200000000"
+        }
+      },
+      "name": "Let it soak"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000011",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000003"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/bool@1",
+          "value": false
+        }
+      },
+      "name": "Pump off"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000012",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000003"
+      },
+      "inputs": {
+        "value": {
+          "type": "core/bool@1",
+          "value": false
+        }
+      },
+      "name": "Pump stays off"
+    }
+  ],
+  "edges": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000001",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000002",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000002",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000003",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000004",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000003",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000006",
+        "port": "value"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "text"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000004",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "value"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000005",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000005",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000009",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000006",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000009",
+        "port": "value"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000007",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000009",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000b",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000008",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000a",
+        "port": "a"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000009",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000a",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000b",
+        "port": "condition"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000a",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000b",
+        "port": "true"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000c",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000b",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000c",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000d",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000c",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000d",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000e",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000d",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000e",
+        "port": "body"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000f",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000e",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000f",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000010",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000f",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000e",
+        "port": "completed"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000011",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000010",
+      "from": {
+        "node": "10000000-0000-4000-8000-00000000000b",
+        "port": "false"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000012",
+        "port": "in"
+      }
+    }
+  ],
+  "functions": [],
+  "exports": [],
+  "editor": {
+    "nodes": {
+      "10000000-0000-4000-8000-000000000001": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000002": {
+        "x": 300.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000003": {
+        "x": 0.0,
+        "y": 280.0
+      },
+      "10000000-0000-4000-8000-000000000004": {
+        "x": 300.0,
+        "y": 280.0
+      },
+      "10000000-0000-4000-8000-000000000005": {
+        "x": 600.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000006": {
+        "x": 0.0,
+        "y": 560.0
+      },
+      "10000000-0000-4000-8000-000000000007": {
+        "x": 0.0,
+        "y": 720.0
+      },
+      "10000000-0000-4000-8000-000000000008": {
+        "x": 300.0,
+        "y": 560.0
+      },
+      "10000000-0000-4000-8000-000000000009": {
+        "x": 600.0,
+        "y": 170.0
+      },
+      "10000000-0000-4000-8000-00000000000a": {
+        "x": 300.0,
+        "y": 820.0
+      },
+      "10000000-0000-4000-8000-00000000000b": {
+        "x": 600.0,
+        "y": 440.0
+      },
+      "10000000-0000-4000-8000-00000000000c": {
+        "x": 0.0,
+        "y": 1060.0
+      },
+      "10000000-0000-4000-8000-00000000000d": {
+        "x": 300.0,
+        "y": 1060.0
+      },
+      "10000000-0000-4000-8000-00000000000e": {
+        "x": 600.0,
+        "y": 1060.0
+      },
+      "10000000-0000-4000-8000-00000000000f": {
+        "x": 0.0,
+        "y": 1320.0
+      },
+      "10000000-0000-4000-8000-000000000010": {
+        "x": 300.0,
+        "y": 1320.0
+      },
+      "10000000-0000-4000-8000-000000000011": {
+        "x": 600.0,
+        "y": 1320.0
+      },
+      "10000000-0000-4000-8000-000000000012": {
+        "x": 600.0,
+        "y": 660.0
+      }
+    }
+  }
+}

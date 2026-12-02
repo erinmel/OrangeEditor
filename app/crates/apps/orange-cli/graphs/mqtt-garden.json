@@ -1,0 +1,680 @@
+{
+  "format": "orange.graph",
+  "format_version": 1,
+  "graph_id": "90000000-0000-4000-8000-000000000013",
+  "revision": 0,
+  "package_lock": [
+    {
+      "id": "org.orange.net",
+      "version": "0.0.0",
+      "content_digest": "sha256:f264fc68eb4ef10354ff58109a95740e364b438b95d21ce98dc3dca121efbfb3"
+    },
+    {
+      "id": "org.orange.collections",
+      "version": "0.0.0",
+      "content_digest": "sha256:0a1d2c40b01100d64c99e21dc4a47e9bb2925539aa5d97b9521296b254cb0a52"
+    },
+    {
+      "id": "org.orange.json",
+      "version": "0.0.0",
+      "content_digest": "sha256:0a1d2c40b01100d64c99e21dc4a47e9bb2925539aa5d97b9521296b254cb0a52"
+    },
+    {
+      "id": "org.orange.math",
+      "version": "0.0.0",
+      "content_digest": "sha256:0a1d2c40b01100d64c99e21dc4a47e9bb2925539aa5d97b9521296b254cb0a52"
+    }
+  ],
+  "type_lock": [],
+  "variables": [
+    {
+      "id": "20000000-0000-4000-8000-000000000001",
+      "name": "Moisture",
+      "type": "core/i64@1",
+      "scope": "run",
+      "init": {
+        "type": "core/i64@1",
+        "value": "100"
+      },
+      "persistent": false,
+      "conflict": "reject"
+    }
+  ],
+  "events": [],
+  "connections": [
+    {
+      "id": "40000000-0000-4000-8000-000000000001",
+      "name": "Local broker",
+      "adapter": "org.orange.net/mqtt",
+      "scope": "graph",
+      "settings": {
+        "url": "mqtt://127.0.0.1:1883",
+        "topics": [
+          "garden/bed-1/moisture"
+        ]
+      }
+    }
+  ],
+  "signatures": {
+    "sha256:0c242c1dc5024e5bc50a22adf48138f3119bc8ba2a5f84eae9f063ca5fa546c8": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "items",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/list@1<core/string@1>"
+        },
+        {
+          "port_id": "index",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/u64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/option@1<core/string@1>",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:107ed631642b47e4cdac1ab6d0ce85f2e5eae45cc0684deea170febabc5499da": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "a",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "b",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/bool@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:22d731478fcd0931909c43238f5e5dd25535e3b23197b62074a0502cd81633a8": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "a",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T"
+        },
+        {
+          "port_id": "b",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/bool@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:2dd88af6559ca6bcfc74e204cbbba6dbd16d25b2fe6de2eabe5e435f6663dd48": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "value",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/option@1<$T>"
+        },
+        {
+          "port_id": "fallback",
+          "direction": "input",
+          "kind": "data",
+          "type": "$T",
+          "lazy": true
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "$T",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:5d21767b2201beabebe55063d6baa7f74885e69b048d90e44aeb8a1e993dba4b": {
+      "kind": "async",
+      "suspends": "always",
+      "ports": [
+        {
+          "port_id": "topic",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1"
+        },
+        {
+          "port_id": "text",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1"
+        },
+        {
+          "port_id": "retain",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/bool@1"
+        }
+      ]
+    },
+    "sha256:6e3e6e0e69c26886ced3ba4e714c535a5788d417e45f02405c6ae624f210e149": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "text",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/json@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:8db1dd1def71724a8bf36a76c6114b43cfd4d90f58e098706e607a6dca0d28d5": {
+      "kind": "entry",
+      "ports": [
+        {
+          "port_id": "topic",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1",
+          "default": {
+            "type": "core/string@1",
+            "value": ""
+          }
+        },
+        {
+          "port_id": "payload",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/list@1<core/string@1>",
+          "source": "payload"
+        }
+      ]
+    },
+    "sha256:bc2f0fa3c74bda9d214110bcd5b2e18410835ddc7bf3aa478aaf9a2a97fa628d": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "value",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/option@1<core/string@1>"
+        },
+        {
+          "port_id": "fallback",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1",
+          "lazy": true
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/string@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:cbaaedaa6f1e3fc48648c70931c272d25ef3e805d4939134191e5a98c8f1f3ce": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "value",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/json@1"
+        },
+        {
+          "port_id": "path",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/string@1"
+        },
+        {
+          "port_id": "fallback",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/i64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/i64@1",
+          "source": "computed"
+        }
+      ]
+    },
+    "sha256:e24bfc42a7d3afce5ea7cd25ac909a1853170003d1036c19bb9c271f3395e6f4": {
+      "kind": "pure",
+      "ports": [
+        {
+          "port_id": "items",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/list@1<$T>"
+        },
+        {
+          "port_id": "index",
+          "direction": "input",
+          "kind": "data",
+          "type": "core/u64@1"
+        },
+        {
+          "port_id": "result",
+          "direction": "output",
+          "kind": "data",
+          "type": "core/option@1<$T>",
+          "source": "computed"
+        }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "definition_id": "org.orange.net/mqtt-message",
+      "definition_version": 2,
+      "config_version": 1,
+      "config": {
+        "connection": "40000000-0000-4000-8000-000000000001"
+      },
+      "provider": {
+        "package": "org.orange.net",
+        "version": "0.0.0",
+        "id": "native"
+      },
+      "signature": "sha256:8db1dd1def71724a8bf36a76c6114b43cfd4d90f58e098706e607a6dca0d28d5",
+      "inputs": {
+        "topic": {
+          "type": "core/string@1",
+          "value": "garden/bed-1/moisture"
+        }
+      },
+      "activation": {
+        "mode": "queue",
+        "capacity": 16,
+        "overflow": "fault",
+        "on_fault": "continue",
+        "order": 0
+      },
+      "name": "Sensor message"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "definition_id": "org.orange.collections/list-get",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "type_args": {
+        "T": "core/string@1"
+      },
+      "provider": {
+        "package": "org.orange.collections",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:0c242c1dc5024e5bc50a22adf48138f3119bc8ba2a5f84eae9f063ca5fa546c8",
+      "inputs": {
+        "index": {
+          "type": "core/u64@1",
+          "value": "1"
+        }
+      },
+      "name": "Message text"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "definition_id": "core/coalesce",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "type_args": {
+        "T": "core/string@1"
+      },
+      "signature": "sha256:bc2f0fa3c74bda9d214110bcd5b2e18410835ddc7bf3aa478aaf9a2a97fa628d",
+      "inputs": {
+        "fallback": {
+          "type": "core/string@1",
+          "value": "{}"
+        }
+      },
+      "name": "Text or empty"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "definition_id": "org.orange.json/parse",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "provider": {
+        "package": "org.orange.json",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:6e3e6e0e69c26886ced3ba4e714c535a5788d417e45f02405c6ae624f210e149",
+      "name": "Parse reading"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000005",
+      "definition_id": "org.orange.json/read-int",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "provider": {
+        "package": "org.orange.json",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:cbaaedaa6f1e3fc48648c70931c272d25ef3e805d4939134191e5a98c8f1f3ce",
+      "inputs": {
+        "fallback": {
+          "type": "core/i64@1",
+          "value": "100"
+        },
+        "path": {
+          "type": "core/string@1",
+          "value": "moisture"
+        }
+      },
+      "name": "Moisture level"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000006",
+      "definition_id": "core/set-variable",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "variable": "20000000-0000-4000-8000-000000000001"
+      },
+      "name": "Keep moisture"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000007",
+      "definition_id": "org.orange.math/less",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "type_args": {
+        "T": "core/i64@1"
+      },
+      "provider": {
+        "package": "org.orange.math",
+        "version": "0.0.0",
+        "id": "native-v1"
+      },
+      "signature": "sha256:107ed631642b47e4cdac1ab6d0ce85f2e5eae45cc0684deea170febabc5499da",
+      "inputs": {
+        "b": {
+          "type": "core/i64@1",
+          "value": "30"
+        }
+      },
+      "name": "Below 30?"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000008",
+      "definition_id": "core/branch",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {},
+      "name": "Too dry?"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000009",
+      "definition_id": "org.orange.net/mqtt-publish",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "connection": "40000000-0000-4000-8000-000000000001"
+      },
+      "provider": {
+        "package": "org.orange.net",
+        "version": "0.0.0",
+        "id": "native"
+      },
+      "signature": "sha256:5d21767b2201beabebe55063d6baa7f74885e69b048d90e44aeb8a1e993dba4b",
+      "inputs": {
+        "retain": {
+          "type": "core/bool@1",
+          "value": false
+        },
+        "text": {
+          "type": "core/string@1",
+          "value": "on"
+        },
+        "topic": {
+          "type": "core/string@1",
+          "value": "garden/bed-1/pump"
+        }
+      },
+      "name": "Pump on"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000a",
+      "definition_id": "org.orange.net/mqtt-publish",
+      "definition_version": 1,
+      "config_version": 1,
+      "config": {
+        "connection": "40000000-0000-4000-8000-000000000001"
+      },
+      "provider": {
+        "package": "org.orange.net",
+        "version": "0.0.0",
+        "id": "native"
+      },
+      "signature": "sha256:5d21767b2201beabebe55063d6baa7f74885e69b048d90e44aeb8a1e993dba4b",
+      "inputs": {
+        "retain": {
+          "type": "core/bool@1",
+          "value": false
+        },
+        "text": {
+          "type": "core/string@1",
+          "value": "off"
+        },
+        "topic": {
+          "type": "core/string@1",
+          "value": "garden/bed-1/pump"
+        }
+      },
+      "name": "Pump off"
+    }
+  ],
+  "edges": [
+    {
+      "id": "30000000-0000-4000-8000-000000000001",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000001",
+        "port": "payload"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000002",
+        "port": "items"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000002",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000002",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000003",
+        "port": "value"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000003",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000003",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000004",
+        "port": "text"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000004",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000004",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000005",
+        "port": "value"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000005",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000001",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000006",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000006",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000005",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000006",
+        "port": "value"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000007",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000005",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "a"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000008",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000006",
+        "port": "then"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-000000000009",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000007",
+        "port": "result"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "condition"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000a",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "true"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-000000000009",
+        "port": "in"
+      }
+    },
+    {
+      "id": "30000000-0000-4000-8000-00000000000b",
+      "from": {
+        "node": "10000000-0000-4000-8000-000000000008",
+        "port": "false"
+      },
+      "to": {
+        "node": "10000000-0000-4000-8000-00000000000a",
+        "port": "in"
+      }
+    }
+  ],
+  "functions": [],
+  "exports": [],
+  "editor": {
+    "nodes": {
+      "10000000-0000-4000-8000-000000000001": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000002": {
+        "x": 0.0,
+        "y": 200.0
+      },
+      "10000000-0000-4000-8000-000000000003": {
+        "x": 0.0,
+        "y": 360.0
+      },
+      "10000000-0000-4000-8000-000000000004": {
+        "x": 0.0,
+        "y": 540.0
+      },
+      "10000000-0000-4000-8000-000000000005": {
+        "x": 300.0,
+        "y": 240.0
+      },
+      "10000000-0000-4000-8000-000000000006": {
+        "x": 300.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000007": {
+        "x": 300.0,
+        "y": 480.0
+      },
+      "10000000-0000-4000-8000-000000000008": {
+        "x": 600.0,
+        "y": 0.0
+      },
+      "10000000-0000-4000-8000-000000000009": {
+        "x": 600.0,
+        "y": 240.0
+      },
+      "10000000-0000-4000-8000-00000000000a": {
+        "x": 600.0,
+        "y": 480.0
+      }
+    }
+  }
+}
