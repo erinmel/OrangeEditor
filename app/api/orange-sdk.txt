@@ -1,0 +1,393 @@
+pub mod orange_sdk
+pub use orange_sdk::BUILT_IN_PACKAGE_VERSION
+pub use orange_sdk::DefinitionError
+pub use orange_sdk::DefinitionRef
+pub use orange_sdk::EffectLease
+pub use orange_sdk::FaultText
+pub use orange_sdk::JsonText
+pub use orange_sdk::KernelFault
+pub use orange_sdk::ListRepr
+pub use orange_sdk::MapRepr
+pub use orange_sdk::NodeDefinition
+pub use orange_sdk::PortKey
+pub use orange_sdk::Presentation
+pub use orange_sdk::RecordRepr
+pub use orange_sdk::Replacement
+pub use orange_sdk::TextRef
+pub use orange_sdk::Value
+pub macro orange_sdk::export_plugin!
+pub enum orange_sdk::EmitError
+pub orange_sdk::EmitError::Busy
+pub orange_sdk::EmitError::Closed
+impl core::clone::Clone for orange_sdk::EmitError
+pub fn orange_sdk::EmitError::clone(&self) -> orange_sdk::EmitError
+impl core::cmp::Eq for orange_sdk::EmitError
+impl core::cmp::PartialEq for orange_sdk::EmitError
+pub fn orange_sdk::EmitError::eq(&self, &orange_sdk::EmitError) -> bool
+impl core::fmt::Debug for orange_sdk::EmitError
+pub fn orange_sdk::EmitError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_sdk::EmitError
+impl core::marker::StructuralPartialEq for orange_sdk::EmitError
+pub enum orange_sdk::Message
+pub orange_sdk::Message::Binary(alloc::sync::Arc<[u8]>)
+pub orange_sdk::Message::Text(alloc::sync::Arc<str>)
+impl core::clone::Clone for orange_sdk::Message
+pub fn orange_sdk::Message::clone(&self) -> orange_sdk::Message
+impl core::cmp::Eq for orange_sdk::Message
+impl core::cmp::PartialEq for orange_sdk::Message
+pub fn orange_sdk::Message::eq(&self, &orange_sdk::Message) -> bool
+impl core::fmt::Debug for orange_sdk::Message
+pub fn orange_sdk::Message::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::Message
+#[non_exhaustive] pub enum orange_sdk::MessageError
+pub orange_sdk::MessageError::Full
+pub orange_sdk::MessageError::TooLarge
+pub orange_sdk::MessageError::Unsupported
+impl core::clone::Clone for orange_sdk::MessageError
+pub fn orange_sdk::MessageError::clone(&self) -> orange_sdk::MessageError
+impl core::cmp::Eq for orange_sdk::MessageError
+impl core::cmp::PartialEq for orange_sdk::MessageError
+pub fn orange_sdk::MessageError::eq(&self, &orange_sdk::MessageError) -> bool
+impl core::error::Error for orange_sdk::MessageError
+impl core::fmt::Debug for orange_sdk::MessageError
+pub fn orange_sdk::MessageError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for orange_sdk::MessageError
+pub fn orange_sdk::MessageError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_sdk::MessageError
+impl core::marker::StructuralPartialEq for orange_sdk::MessageError
+#[non_exhaustive] pub enum orange_sdk::SecretError
+pub orange_sdk::SecretError::InvalidName
+pub orange_sdk::SecretError::InvalidSecret
+pub orange_sdk::SecretError::NotFound
+pub orange_sdk::SecretError::Unavailable(&'static str)
+impl core::clone::Clone for orange_sdk::SecretError
+pub fn orange_sdk::SecretError::clone(&self) -> orange_sdk::SecretError
+impl core::cmp::Eq for orange_sdk::SecretError
+impl core::cmp::PartialEq for orange_sdk::SecretError
+pub fn orange_sdk::SecretError::eq(&self, &orange_sdk::SecretError) -> bool
+impl core::error::Error for orange_sdk::SecretError
+impl core::fmt::Debug for orange_sdk::SecretError
+pub fn orange_sdk::SecretError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for orange_sdk::SecretError
+pub fn orange_sdk::SecretError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::SecretError
+pub enum orange_sdk::TypeDecl
+pub orange_sdk::TypeDecl::Enum
+pub orange_sdk::TypeDecl::Enum::name: alloc::string::String
+pub orange_sdk::TypeDecl::Enum::variants: alloc::vec::Vec<(alloc::string::String, core::option::Option<alloc::string::String>)>
+pub orange_sdk::TypeDecl::Record
+pub orange_sdk::TypeDecl::Record::fields: alloc::vec::Vec<(alloc::string::String, alloc::string::String, bool)>
+pub orange_sdk::TypeDecl::Record::name: alloc::string::String
+impl core::clone::Clone for orange_sdk::TypeDecl
+pub fn orange_sdk::TypeDecl::clone(&self) -> orange_sdk::TypeDecl
+impl core::cmp::Eq for orange_sdk::TypeDecl
+impl core::cmp::PartialEq for orange_sdk::TypeDecl
+pub fn orange_sdk::TypeDecl::eq(&self, &orange_sdk::TypeDecl) -> bool
+impl core::fmt::Debug for orange_sdk::TypeDecl
+pub fn orange_sdk::TypeDecl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::TypeDecl
+pub struct orange_sdk::AdapterAbout
+pub orange_sdk::AdapterAbout::label: alloc::string::String
+pub orange_sdk::AdapterAbout::purpose: alloc::string::String
+impl core::clone::Clone for orange_sdk::AdapterAbout
+pub fn orange_sdk::AdapterAbout::clone(&self) -> orange_sdk::AdapterAbout
+impl core::cmp::Eq for orange_sdk::AdapterAbout
+impl core::cmp::PartialEq for orange_sdk::AdapterAbout
+pub fn orange_sdk::AdapterAbout::eq(&self, &orange_sdk::AdapterAbout) -> bool
+impl core::default::Default for orange_sdk::AdapterAbout
+pub fn orange_sdk::AdapterAbout::default() -> orange_sdk::AdapterAbout
+impl core::fmt::Debug for orange_sdk::AdapterAbout
+pub fn orange_sdk::AdapterAbout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::AdapterAbout
+pub struct orange_sdk::Arguments(_, _)
+impl orange_sdk::Arguments
+pub fn orange_sdk::Arguments::get(&self, &str) -> core::option::Option<&orange_model::value::Value>
+pub fn orange_sdk::Arguments::is_empty(&self) -> bool
+pub fn orange_sdk::Arguments::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &orange_model::value::Value)>
+pub fn orange_sdk::Arguments::new(alloc::vec::Vec<(alloc::string::String, orange_model::value::Value)>) -> Self
+pub fn orange_sdk::Arguments::run_id(&self) -> u64
+pub fn orange_sdk::Arguments::with_run_id(self, u64) -> Self
+impl core::clone::Clone for orange_sdk::Arguments
+pub fn orange_sdk::Arguments::clone(&self) -> orange_sdk::Arguments
+impl core::cmp::PartialEq for orange_sdk::Arguments
+pub fn orange_sdk::Arguments::eq(&self, &orange_sdk::Arguments) -> bool
+impl core::default::Default for orange_sdk::Arguments
+pub fn orange_sdk::Arguments::default() -> orange_sdk::Arguments
+impl core::fmt::Debug for orange_sdk::Arguments
+pub fn orange_sdk::Arguments::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::Arguments
+pub struct orange_sdk::Call<'a>
+pub orange_sdk::Call::inputs: &'a [orange_model::value::Value]
+pub orange_sdk::Call::lease: &'a orange_runtime::run::effects::EffectLease
+pub orange_sdk::Call::session: core::option::Option<&'a dyn orange_sdk::Session>
+impl core::fmt::Debug for orange_sdk::Call<'_>
+pub fn orange_sdk::Call<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::Control(_)
+impl orange_sdk::Control
+pub fn orange_sdk::Control::caption(self, &str, &str) -> Self
+pub fn orange_sdk::Control::dial() -> Self
+pub fn orange_sdk::Control::dropdown() -> Self
+pub fn orange_sdk::Control::knob(self, &str) -> Self
+pub fn orange_sdk::Control::log(self) -> Self
+pub fn orange_sdk::Control::marks(self, &[f64]) -> Self
+pub fn orange_sdk::Control::notch(self, &str) -> Self
+pub fn orange_sdk::Control::number(self) -> Self
+pub fn orange_sdk::Control::precision(self, u8) -> Self
+pub fn orange_sdk::Control::range(self, f64, f64) -> Self
+pub fn orange_sdk::Control::segmented() -> Self
+pub fn orange_sdk::Control::slider() -> Self
+pub fn orange_sdk::Control::step(self, f64) -> Self
+pub fn orange_sdk::Control::stepper() -> Self
+pub fn orange_sdk::Control::toggle() -> Self
+pub fn orange_sdk::Control::unit(self, &str) -> Self
+impl core::clone::Clone for orange_sdk::Control
+pub fn orange_sdk::Control::clone(&self) -> orange_sdk::Control
+impl core::cmp::PartialEq for orange_sdk::Control
+pub fn orange_sdk::Control::eq(&self, &orange_sdk::Control) -> bool
+impl core::fmt::Debug for orange_sdk::Control
+pub fn orange_sdk::Control::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::Control
+pub struct orange_sdk::Definition
+impl orange_sdk::Definition
+pub fn orange_sdk::Definition::build(self) -> alloc::string::String
+pub fn orange_sdk::Definition::category(self, &str, &str) -> Self
+pub fn orange_sdk::Definition::connection(self) -> Self
+pub fn orange_sdk::Definition::description(self, &str) -> Self
+pub fn orange_sdk::Definition::entry(&str, &str, &str) -> Self
+pub fn orange_sdk::Definition::hidden(self) -> Self
+pub fn orange_sdk::Definition::input(self, &str, &str) -> Self
+pub fn orange_sdk::Definition::input_control(self, &str, orange_sdk::Control) -> Self
+pub fn orange_sdk::Definition::input_default(self, &str, &str, serde_json::value::Value) -> Self
+pub fn orange_sdk::Definition::keywords(self, &str) -> Self
+pub fn orange_sdk::Definition::layout(self, orange_sdk::Layout) -> Self
+pub fn orange_sdk::Definition::live(self, &str, &str) -> Self
+pub fn orange_sdk::Definition::node(&str, &str, &str) -> Self
+pub fn orange_sdk::Definition::output(self, &str, &str) -> Self
+pub fn orange_sdk::Definition::path_input(self, &str, bool, &[&str]) -> Self
+pub fn orange_sdk::Definition::payload(self, &str) -> Self
+pub fn orange_sdk::Definition::port_description(self, &str, &str) -> Self
+pub fn orange_sdk::Definition::read(&str, &str, &str) -> Self
+pub fn orange_sdk::Definition::replaces(self, &str, u32, &[(&str, &str)]) -> Self
+pub fn orange_sdk::Definition::save_path_input(self, &str, &[&str]) -> Self
+pub fn orange_sdk::Definition::setting(self, &str, serde_json::value::Value) -> Self
+pub fn orange_sdk::Definition::setting_control(self, &str, orange_sdk::Control) -> Self
+pub fn orange_sdk::Definition::source_outputs(self, &str, core::option::Option<&str>, u16) -> Self
+pub fn orange_sdk::Definition::then_label(self, &str) -> Self
+pub fn orange_sdk::Definition::uses(self, &str) -> Self
+pub fn orange_sdk::Definition::variadic_input(self, &str, &str, u16) -> Self
+pub fn orange_sdk::Definition::variadic_input_default(self, &str, &str, u16, serde_json::value::Value) -> Self
+pub fn orange_sdk::Definition::version(self, u32) -> Self
+impl core::clone::Clone for orange_sdk::Definition
+pub fn orange_sdk::Definition::clone(&self) -> orange_sdk::Definition
+impl core::fmt::Debug for orange_sdk::Definition
+pub fn orange_sdk::Definition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::Emitter
+impl orange_sdk::Emitter
+pub fn orange_sdk::Emitter::emit(&self, core::option::Option<orange_model::value::Value>) -> core::result::Result<(), orange_sdk::EmitError>
+pub fn orange_sdk::Emitter::emit_on(&self, &orange_model::id::PortKey) -> core::result::Result<(), orange_sdk::EmitError>
+pub fn orange_sdk::Emitter::fault(&self, orange_kernel::kernel::KernelFault) -> core::result::Result<(), orange_sdk::EmitError>
+pub fn orange_sdk::Emitter::new(impl core::ops::function::Fn(core::option::Option<orange_model::value::Value>) -> core::result::Result<(), orange_sdk::EmitError> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn orange_sdk::Emitter::publish(&self, &orange_model::id::PortKey, core::option::Option<orange_model::value::Value>) -> core::result::Result<(), orange_sdk::EmitError>
+pub fn orange_sdk::Emitter::with_faults(impl core::ops::function::Fn(core::option::Option<orange_model::value::Value>) -> core::result::Result<(), orange_sdk::EmitError> + core::marker::Send + core::marker::Sync + 'static, impl core::ops::function::Fn(orange_kernel::kernel::KernelFault) -> core::result::Result<(), orange_sdk::EmitError> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn orange_sdk::Emitter::with_outputs(self, impl core::ops::function::Fn(&orange_model::id::PortKey) -> core::result::Result<(), orange_sdk::EmitError> + core::marker::Send + core::marker::Sync + 'static, impl core::ops::function::Fn(&orange_model::id::PortKey, core::option::Option<orange_model::value::Value>) -> core::result::Result<(), orange_sdk::EmitError> + core::marker::Send + core::marker::Sync + 'static) -> Self
+impl core::clone::Clone for orange_sdk::Emitter
+pub fn orange_sdk::Emitter::clone(&self) -> orange_sdk::Emitter
+impl core::fmt::Debug for orange_sdk::Emitter
+pub fn orange_sdk::Emitter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::Layout
+impl orange_sdk::Layout
+pub fn orange_sdk::Layout::advanced(self, &[&str]) -> Self
+pub fn orange_sdk::Layout::aside(self, &[&str]) -> Self
+pub fn orange_sdk::Layout::aside_row(self, &[&str]) -> Self
+pub fn orange_sdk::Layout::body(self, &[&str]) -> Self
+pub fn orange_sdk::Layout::body_row(self, &[&str]) -> Self
+pub fn orange_sdk::Layout::header(self, &[&str]) -> Self
+pub fn orange_sdk::Layout::new() -> Self
+pub fn orange_sdk::Layout::visual(self, &str) -> Self
+impl core::clone::Clone for orange_sdk::Layout
+pub fn orange_sdk::Layout::clone(&self) -> orange_sdk::Layout
+impl core::cmp::PartialEq for orange_sdk::Layout
+pub fn orange_sdk::Layout::eq(&self, &orange_sdk::Layout) -> bool
+impl core::default::Default for orange_sdk::Layout
+pub fn orange_sdk::Layout::default() -> orange_sdk::Layout
+impl core::fmt::Debug for orange_sdk::Layout
+pub fn orange_sdk::Layout::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::Layout
+pub struct orange_sdk::Lifecycle
+impl orange_sdk::Lifecycle
+pub fn orange_sdk::Lifecycle::new() -> Self
+pub fn orange_sdk::Lifecycle::rest(&self, core::time::Duration) -> bool
+pub fn orange_sdk::Lifecycle::start(&self)
+pub fn orange_sdk::Lifecycle::started(&self) -> bool
+pub fn orange_sdk::Lifecycle::stop(&self)
+pub fn orange_sdk::Lifecycle::stopped(&self) -> bool
+pub fn orange_sdk::Lifecycle::wait_started(&self) -> bool
+impl core::default::Default for orange_sdk::Lifecycle
+pub fn orange_sdk::Lifecycle::default() -> orange_sdk::Lifecycle
+impl core::fmt::Debug for orange_sdk::Lifecycle
+pub fn orange_sdk::Lifecycle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::Listeners<T>
+impl<T: core::marker::Send + 'static> orange_sdk::Listeners<T>
+pub fn orange_sdk::Listeners<T>::emit(&self, impl core::ops::function::Fn(&T) -> core::option::Option<orange_model::value::Value>)
+pub fn orange_sdk::Listeners<T>::emitters(&self) -> alloc::vec::Vec<orange_sdk::Emitter>
+pub fn orange_sdk::Listeners<T>::listen<S: core::marker::Send + core::marker::Sync + 'static>(alloc::sync::Arc<S>, fn(&S) -> &Self, T, orange_sdk::Emitter) -> alloc::boxed::Box<dyn core::marker::Send>
+pub fn orange_sdk::Listeners<T>::new() -> Self
+impl<T> core::default::Default for orange_sdk::Listeners<T>
+pub fn orange_sdk::Listeners<T>::default() -> Self
+impl<T> core::fmt::Debug for orange_sdk::Listeners<T>
+pub fn orange_sdk::Listeners<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::Publisher(_)
+impl orange_sdk::Publisher
+pub fn orange_sdk::Publisher::new(impl core::ops::function::Fn(orange_model::value::Value) -> core::result::Result<(), orange_sdk::EmitError> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn orange_sdk::Publisher::publish(&self, orange_model::value::Value) -> core::result::Result<(), orange_sdk::EmitError>
+impl core::clone::Clone for orange_sdk::Publisher
+pub fn orange_sdk::Publisher::clone(&self) -> orange_sdk::Publisher
+impl core::fmt::Debug for orange_sdk::Publisher
+pub fn orange_sdk::Publisher::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::Renew(_)
+impl orange_sdk::Renew
+pub fn orange_sdk::Renew::keep(&self, &str, &str, &str) -> core::result::Result<(), orange_sdk::SecretError>
+pub fn orange_sdk::Renew::new(impl core::ops::function::Fn(&str, &str, &str) -> core::result::Result<(), orange_sdk::SecretError> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn orange_sdk::Renew::none() -> Self
+impl core::clone::Clone for orange_sdk::Renew
+pub fn orange_sdk::Renew::clone(&self) -> orange_sdk::Renew
+impl core::default::Default for orange_sdk::Renew
+pub fn orange_sdk::Renew::default() -> orange_sdk::Renew
+impl core::fmt::Debug for orange_sdk::Renew
+pub fn orange_sdk::Renew::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::ServicePackage
+impl orange_sdk::ServicePackage
+pub fn orange_sdk::ServicePackage::about(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn orange_sdk::ServicePackage::adapter(self, impl core::convert::Into<alloc::string::String>, impl orange_sdk::ConnectionAdapter) -> Self
+pub fn orange_sdk::ServicePackage::adapters(&self) -> &[(alloc::string::String, alloc::sync::Arc<dyn orange_sdk::ConnectionAdapter>)]
+pub fn orange_sdk::ServicePackage::catalogs(&self) -> &[(alloc::string::String, alloc::string::String)]
+pub fn orange_sdk::ServicePackage::declare(self, orange_sdk::TypeDecl) -> Self
+pub fn orange_sdk::ServicePackage::description(&self) -> core::option::Option<&str>
+pub fn orange_sdk::ServicePackage::enumeration(self, &str, &[(&str, core::option::Option<&str>)]) -> Self
+pub fn orange_sdk::ServicePackage::id(&self) -> &str
+pub fn orange_sdk::ServicePackage::live(self, &str, impl orange_sdk::LiveSource) -> core::result::Result<Self, orange_model::catalog::codec::DefinitionError>
+pub fn orange_sdk::ServicePackage::lives(&self) -> &[(orange_model::catalog::definition::NodeDefinition, alloc::sync::Arc<dyn orange_sdk::LiveSource>)]
+pub fn orange_sdk::ServicePackage::messages(self, &str, &str) -> Self
+pub fn orange_sdk::ServicePackage::name(&self) -> core::option::Option<&str>
+pub fn orange_sdk::ServicePackage::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn orange_sdk::ServicePackage::node(self, &str, impl orange_sdk::ServiceNode) -> core::result::Result<Self, orange_model::catalog::codec::DefinitionError>
+pub fn orange_sdk::ServicePackage::nodes(&self) -> &[(orange_model::catalog::definition::NodeDefinition, alloc::sync::Arc<dyn orange_sdk::ServiceNode>)]
+pub fn orange_sdk::ServicePackage::presentations(&self) -> &[(orange_model::document::node::DefinitionRef, orange_model::catalog::codec::Presentation)]
+pub fn orange_sdk::ServicePackage::record(self, &str, &[(&str, &str)]) -> Self
+pub fn orange_sdk::ServicePackage::replacements(&self) -> &[orange_model::replace::Replacement]
+pub fn orange_sdk::ServicePackage::source(self, &str, impl orange_sdk::ServiceSource) -> core::result::Result<Self, orange_model::catalog::codec::DefinitionError>
+pub fn orange_sdk::ServicePackage::sources(&self) -> &[(orange_model::catalog::definition::NodeDefinition, alloc::sync::Arc<dyn orange_sdk::ServiceSource>)]
+pub fn orange_sdk::ServicePackage::stream(self, &str, impl orange_sdk::ServiceStream) -> core::result::Result<Self, orange_model::catalog::codec::DefinitionError>
+pub fn orange_sdk::ServicePackage::types(&self) -> &[orange_sdk::TypeDecl]
+pub fn orange_sdk::ServicePackage::update(self, impl core::convert::Into<alloc::string::String>, core::option::Option<&str>) -> Self
+pub fn orange_sdk::ServicePackage::update_source(&self) -> core::option::Option<(&str, core::option::Option<&str>)>
+pub fn orange_sdk::ServicePackage::version(&self) -> &str
+pub fn orange_sdk::ServicePackage::with_catalogs(self, &[(&str, &str)]) -> Self
+impl core::fmt::Debug for orange_sdk::ServicePackage
+pub fn orange_sdk::ServicePackage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_sdk::SettingChoices
+pub orange_sdk::SettingChoices::labels: alloc::vec::Vec<alloc::string::String>
+pub orange_sdk::SettingChoices::problem: core::option::Option<alloc::string::String>
+pub orange_sdk::SettingChoices::setting: alloc::string::String
+pub orange_sdk::SettingChoices::unset: alloc::string::String
+pub orange_sdk::SettingChoices::values: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for orange_sdk::SettingChoices
+pub fn orange_sdk::SettingChoices::clone(&self) -> orange_sdk::SettingChoices
+impl core::cmp::Eq for orange_sdk::SettingChoices
+impl core::cmp::PartialEq for orange_sdk::SettingChoices
+pub fn orange_sdk::SettingChoices::eq(&self, &orange_sdk::SettingChoices) -> bool
+impl core::fmt::Debug for orange_sdk::SettingChoices
+pub fn orange_sdk::SettingChoices::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::SettingChoices
+pub struct orange_sdk::SettingField
+pub orange_sdk::SettingField::default: core::option::Option<f64>
+pub orange_sdk::SettingField::help: alloc::string::String
+pub orange_sdk::SettingField::label: alloc::string::String
+pub orange_sdk::SettingField::max: f64
+pub orange_sdk::SettingField::min: f64
+pub orange_sdk::SettingField::setting: alloc::string::String
+pub orange_sdk::SettingField::unit: alloc::string::String
+pub orange_sdk::SettingField::whole: bool
+impl core::clone::Clone for orange_sdk::SettingField
+pub fn orange_sdk::SettingField::clone(&self) -> orange_sdk::SettingField
+impl core::cmp::PartialEq for orange_sdk::SettingField
+pub fn orange_sdk::SettingField::eq(&self, &orange_sdk::SettingField) -> bool
+impl core::fmt::Debug for orange_sdk::SettingField
+pub fn orange_sdk::SettingField::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::SettingField
+pub struct orange_sdk::SettingText
+pub orange_sdk::SettingText::help: alloc::string::String
+pub orange_sdk::SettingText::hint: alloc::string::String
+pub orange_sdk::SettingText::label: alloc::string::String
+pub orange_sdk::SettingText::list: bool
+pub orange_sdk::SettingText::required: bool
+pub orange_sdk::SettingText::secret: bool
+pub orange_sdk::SettingText::setting: alloc::string::String
+impl core::clone::Clone for orange_sdk::SettingText
+pub fn orange_sdk::SettingText::clone(&self) -> orange_sdk::SettingText
+impl core::cmp::Eq for orange_sdk::SettingText
+impl core::cmp::PartialEq for orange_sdk::SettingText
+pub fn orange_sdk::SettingText::eq(&self, &orange_sdk::SettingText) -> bool
+impl core::default::Default for orange_sdk::SettingText
+pub fn orange_sdk::SettingText::default() -> orange_sdk::SettingText
+impl core::fmt::Debug for orange_sdk::SettingText
+pub fn orange_sdk::SettingText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::SettingText
+pub struct orange_sdk::SettingToggle
+pub orange_sdk::SettingToggle::default: bool
+pub orange_sdk::SettingToggle::help: alloc::string::String
+pub orange_sdk::SettingToggle::label: alloc::string::String
+pub orange_sdk::SettingToggle::setting: alloc::string::String
+impl core::clone::Clone for orange_sdk::SettingToggle
+pub fn orange_sdk::SettingToggle::clone(&self) -> orange_sdk::SettingToggle
+impl core::cmp::Eq for orange_sdk::SettingToggle
+impl core::cmp::PartialEq for orange_sdk::SettingToggle
+pub fn orange_sdk::SettingToggle::eq(&self, &orange_sdk::SettingToggle) -> bool
+impl core::default::Default for orange_sdk::SettingToggle
+pub fn orange_sdk::SettingToggle::default() -> orange_sdk::SettingToggle
+impl core::fmt::Debug for orange_sdk::SettingToggle
+pub fn orange_sdk::SettingToggle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_sdk::SettingToggle
+pub const orange_sdk::ABI: &core::ffi::c_str::CStr
+pub const orange_sdk::ABI_SYMBOL: &str
+pub const orange_sdk::PACKAGE_SYMBOL: &str
+pub const orange_sdk::SECRET_PREFIX: &str
+pub const orange_sdk::SERVICE_PROVIDER: &str
+pub const orange_sdk::TARGET: &str
+pub trait orange_sdk::ConnectionAdapter: core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::ConnectionAdapter::about(&self) -> orange_sdk::AdapterAbout
+pub fn orange_sdk::ConnectionAdapter::choices(&self) -> alloc::vec::Vec<orange_sdk::SettingChoices>
+pub fn orange_sdk::ConnectionAdapter::fields(&self) -> alloc::vec::Vec<orange_sdk::SettingField>
+pub fn orange_sdk::ConnectionAdapter::open(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::sync::Arc<dyn orange_sdk::Session>, alloc::string::String>
+pub fn orange_sdk::ConnectionAdapter::open_renewing(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, orange_sdk::Renew) -> core::result::Result<alloc::sync::Arc<dyn orange_sdk::Session>, alloc::string::String>
+pub fn orange_sdk::ConnectionAdapter::probe(&self, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::option::Option<core::result::Result<alloc::boxed::Box<dyn orange_sdk::Probe>, alloc::string::String>>
+pub fn orange_sdk::ConnectionAdapter::probes(&self) -> bool
+pub fn orange_sdk::ConnectionAdapter::renewal_field(&self) -> core::option::Option<&'static str>
+pub fn orange_sdk::ConnectionAdapter::texts(&self) -> alloc::vec::Vec<orange_sdk::SettingText>
+pub fn orange_sdk::ConnectionAdapter::toggles(&self) -> alloc::vec::Vec<orange_sdk::SettingToggle>
+pub trait orange_sdk::Items: core::marker::Send + 'static
+pub fn orange_sdk::Items::next(&mut self) -> core::option::Option<core::result::Result<orange_model::value::Value, orange_kernel::kernel::KernelFault>>
+impl<I> orange_sdk::Items for I where I: core::iter::traits::iterator::Iterator<Item = core::result::Result<orange_model::value::Value, orange_kernel::kernel::KernelFault>> + core::marker::Send + 'static
+pub fn I::next(&mut self) -> core::option::Option<core::result::Result<orange_model::value::Value, orange_kernel::kernel::KernelFault>>
+pub trait orange_sdk::LiveSource: core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::LiveSource::start(&self, core::option::Option<alloc::sync::Arc<dyn orange_sdk::Session>>, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &orange_sdk::Arguments, orange_sdk::Publisher) -> core::result::Result<alloc::boxed::Box<dyn core::marker::Send>, alloc::string::String>
+pub trait orange_sdk::Probe: core::marker::Send + 'static
+pub fn orange_sdk::Probe::read(&self) -> core::result::Result<f64, alloc::string::String>
+pub trait orange_sdk::SecretStore: core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::SecretStore::get(&self, &str) -> core::result::Result<alloc::string::String, orange_sdk::SecretError>
+pub fn orange_sdk::SecretStore::replace(&self, &str, &str) -> core::result::Result<(), orange_sdk::SecretError>
+pub trait orange_sdk::ServiceNode: core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::ServiceNode::items(&self, &orange_sdk::Call<'_>) -> core::option::Option<core::result::Result<alloc::boxed::Box<dyn orange_sdk::Items>, orange_kernel::kernel::KernelFault>>
+pub fn orange_sdk::ServiceNode::run(&self, &orange_sdk::Call<'_>) -> core::result::Result<alloc::vec::Vec<orange_model::value::Value>, orange_kernel::kernel::KernelFault>
+pub trait orange_sdk::ServiceSource: core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::ServiceSource::start(&self, core::option::Option<alloc::sync::Arc<dyn orange_sdk::Session>>, orange_sdk::Emitter) -> core::result::Result<alloc::boxed::Box<dyn core::marker::Send>, alloc::string::String>
+pub fn orange_sdk::ServiceSource::start_with(&self, core::option::Option<alloc::sync::Arc<dyn orange_sdk::Session>>, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, orange_sdk::Emitter) -> core::result::Result<alloc::boxed::Box<dyn core::marker::Send>, alloc::string::String>
+pub fn orange_sdk::ServiceSource::start_with_arguments(&self, core::option::Option<alloc::sync::Arc<dyn orange_sdk::Session>>, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &orange_sdk::Arguments, orange_sdk::Emitter) -> core::result::Result<alloc::boxed::Box<dyn core::marker::Send>, alloc::string::String>
+pub trait orange_sdk::ServiceStream: core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::ServiceStream::open(&self, &orange_sdk::Call<'_>) -> core::result::Result<alloc::boxed::Box<dyn orange_sdk::Items>, orange_kernel::kernel::KernelFault>
+pub trait orange_sdk::Session: core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn orange_sdk::Session::as_any(&self) -> &dyn core::any::Any
+pub fn orange_sdk::Session::listen_messages(&self, orange_sdk::Emitter) -> core::result::Result<alloc::boxed::Box<dyn core::marker::Send>, orange_sdk::MessageError>
+pub fn orange_sdk::Session::send_message(&self, orange_sdk::Message) -> core::result::Result<(), orange_sdk::MessageError>
+pub fn orange_sdk::Session::start(&self)
+pub fn orange_sdk::is_secret_name(&str) -> bool

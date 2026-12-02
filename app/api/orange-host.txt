@@ -1,0 +1,1312 @@
+pub mod orange_host
+pub use orange_host::About
+pub use orange_host::AdapterAbout
+pub use orange_host::BUILT_IN_PACKAGE_VERSION
+pub use orange_host::Call
+pub use orange_host::ConnectionAdapter
+pub use orange_host::ConnectionId
+pub use orange_host::ConnectionScope
+pub use orange_host::ControlOutcome
+pub use orange_host::DefinitionRef
+pub use orange_host::Diagnostic
+pub use orange_host::EdgeId
+pub use orange_host::EditStats
+pub use orange_host::EffectLease
+pub use orange_host::EmitError
+pub use orange_host::Emitter
+pub use orange_host::EventDecl
+pub use orange_host::EventDeclId
+pub use orange_host::EventTiming
+pub use orange_host::FaultText
+pub use orange_host::FeedError
+pub use orange_host::FieldDecl
+pub use orange_host::Grants
+pub use orange_host::GraphId
+pub use orange_host::GuestLimits
+pub use orange_host::HEAVY_COMPUTE_FACTOR
+pub use orange_host::HttpClient
+pub use orange_host::HttpRequest
+pub use orange_host::HttpResponse
+pub use orange_host::Items
+pub use orange_host::KernelFault
+pub use orange_host::Literal
+pub use orange_host::LiteralPayload
+pub use orange_host::LocalTypeDecl
+pub use orange_host::NodeDefinition
+pub use orange_host::NodeId
+pub use orange_host::PackageId
+pub use orange_host::PackageKey
+pub use orange_host::PackageManifest
+pub use orange_host::PathInput
+pub use orange_host::PortDirection
+pub use orange_host::PortKey
+pub use orange_host::Presentation
+pub use orange_host::Probe
+pub use orange_host::ProviderKey
+pub use orange_host::RGBA_TYPE
+pub use orange_host::Reach
+pub use orange_host::ReferenceKind
+pub use orange_host::RefusedReason
+pub use orange_host::Release
+pub use orange_host::Renew
+pub use orange_host::RunError
+pub use orange_host::RunEvent
+pub use orange_host::RunOptions
+pub use orange_host::RunState
+pub use orange_host::SECRET_PREFIX
+pub use orange_host::SERVICE_PROVIDER
+pub use orange_host::SecretError
+pub use orange_host::SecretStore
+pub use orange_host::ServiceNode
+pub use orange_host::ServicePackage
+pub use orange_host::ServiceSource
+pub use orange_host::ServiceStream
+pub use orange_host::Session
+pub use orange_host::SessionWork
+pub use orange_host::SettingChoices
+pub use orange_host::SettingField
+pub use orange_host::SettingText
+pub use orange_host::SettingToggle
+pub use orange_host::Severity
+pub use orange_host::StopMode
+pub use orange_host::TARGET
+pub use orange_host::TextRef
+pub use orange_host::TypeDecl
+pub use orange_host::TypeDeclId
+pub use orange_host::TypeExpr
+pub use orange_host::TypeShape
+pub use orange_host::UpdateFeed
+pub use orange_host::UpdateSource
+pub use orange_host::Value
+pub use orange_host::VarScope
+pub use orange_host::VariableId
+pub use orange_host::VariantDecl
+pub use orange_host::controls
+pub use orange_host::intrinsic
+pub use orange_host::is_local
+pub use orange_host::is_local_address
+pub use orange_host::is_secret_name
+pub use orange_host::parse_rgba_hex
+pub use orange_host::rgba_hex
+pub mod orange_host::i18n
+pub enum orange_host::i18n::Arg<'a>
+pub orange_host::i18n::Arg::Number(f64)
+pub orange_host::i18n::Arg::Text(alloc::borrow::Cow<'a, str>)
+impl core::convert::From<alloc::string::String> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(alloc::string::String) -> Self
+impl core::convert::From<f64> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(f64) -> Self
+impl core::convert::From<i32> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(i32) -> Self
+impl core::convert::From<i64> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(i64) -> Self
+impl core::convert::From<u32> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(u32) -> Self
+impl core::convert::From<u64> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(u64) -> Self
+impl core::convert::From<usize> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(usize) -> Self
+impl<'a> core::clone::Clone for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::clone(&self) -> orange_host::i18n::Arg<'a>
+impl<'a> core::cmp::PartialEq for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::eq(&self, &orange_host::i18n::Arg<'a>) -> bool
+impl<'a> core::convert::From<&'a str> for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::from(&'a str) -> Self
+impl<'a> core::fmt::Debug for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for orange_host::i18n::Arg<'a>
+pub struct orange_host::i18n::CatalogError
+pub orange_host::i18n::CatalogError::line: usize
+pub orange_host::i18n::CatalogError::reason: alloc::string::String
+impl core::clone::Clone for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::clone(&self) -> orange_host::i18n::CatalogError
+impl core::cmp::Eq for orange_host::i18n::CatalogError
+impl core::cmp::PartialEq for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::eq(&self, &orange_host::i18n::CatalogError) -> bool
+impl core::error::Error for orange_host::i18n::CatalogError
+impl core::fmt::Debug for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::i18n::CatalogError
+pub struct orange_host::i18n::Catalogs
+impl orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::add(&mut self, &str, &str) -> core::result::Result<(), orange_host::i18n::CatalogError>
+pub fn orange_host::i18n::Catalogs::add_pseudo(&mut self)
+pub fn orange_host::i18n::Catalogs::format(&self, &str, &str, &[(&str, orange_host::i18n::Arg<'_>)]) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+pub fn orange_host::i18n::Catalogs::from_sources(&[(&str, &str)]) -> core::result::Result<Self, (alloc::string::String, orange_host::i18n::CatalogError)>
+pub fn orange_host::i18n::Catalogs::has(&self, &str, &str) -> bool
+pub fn orange_host::i18n::Catalogs::ids(&self, &str) -> alloc::vec::Vec<&str>
+pub fn orange_host::i18n::Catalogs::languages(&self) -> alloc::vec::Vec<(&str, alloc::borrow::Cow<'_, str>)>
+pub fn orange_host::i18n::Catalogs::localized_message(&self, &str, &str) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+pub fn orange_host::i18n::Catalogs::message(&self, &str, &str) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+impl orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::aliases(&self, &str, &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn orange_host::i18n::Catalogs::built_in() -> &'static Self
+impl core::clone::Clone for orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::clone(&self) -> orange_host::i18n::Catalogs
+impl core::default::Default for orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::default() -> orange_host::i18n::Catalogs
+impl core::fmt::Debug for orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const orange_host::i18n::PSEUDO_LANGUAGE: &str
+pub const orange_host::i18n::SOURCE_LANGUAGE: &str
+pub fn orange_host::i18n::canonical_locale(&str) -> core::option::Option<alloc::string::String>
+pub mod orange_host::preset
+pub const orange_host::preset::DEADBAND: &str
+pub const orange_host::preset::DECREMENT: &str
+pub const orange_host::preset::FALLING_EDGE: &str
+pub const orange_host::preset::GUARD: &str
+pub const orange_host::preset::INCREMENT: &str
+pub const orange_host::preset::PREFIX: &str
+pub const orange_host::preset::RISING_EDGE: &str
+pub const orange_host::preset::SIGNAL: &str
+pub const orange_host::preset::WATCHDOG: &str
+pub const orange_host::preset::WIRELESS_PULSE: &str
+pub const orange_host::preset::WIRELESS_VALUE: &str
+pub fn orange_host::preset::is_preset(&str) -> bool
+pub enum orange_host::Arg<'a>
+pub orange_host::Arg::Number(f64)
+pub orange_host::Arg::Text(alloc::borrow::Cow<'a, str>)
+impl core::convert::From<alloc::string::String> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(alloc::string::String) -> Self
+impl core::convert::From<f64> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(f64) -> Self
+impl core::convert::From<i32> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(i32) -> Self
+impl core::convert::From<i64> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(i64) -> Self
+impl core::convert::From<u32> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(u32) -> Self
+impl core::convert::From<u64> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(u64) -> Self
+impl core::convert::From<usize> for orange_host::i18n::Arg<'_>
+pub fn orange_host::i18n::Arg<'_>::from(usize) -> Self
+impl<'a> core::clone::Clone for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::clone(&self) -> orange_host::i18n::Arg<'a>
+impl<'a> core::cmp::PartialEq for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::eq(&self, &orange_host::i18n::Arg<'a>) -> bool
+impl<'a> core::convert::From<&'a str> for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::from(&'a str) -> Self
+impl<'a> core::fmt::Debug for orange_host::i18n::Arg<'a>
+pub fn orange_host::i18n::Arg<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for orange_host::i18n::Arg<'a>
+pub enum orange_host::Connected
+pub orange_host::Connected::Choose(alloc::vec::Vec<orange_host::Conversion>)
+pub orange_host::Connected::Converted(orange_model::id::NodeId)
+pub orange_host::Connected::Wired
+impl core::clone::Clone for orange_host::Connected
+pub fn orange_host::Connected::clone(&self) -> orange_host::Connected
+impl core::cmp::Eq for orange_host::Connected
+impl core::cmp::PartialEq for orange_host::Connected
+pub fn orange_host::Connected::eq(&self, &orange_host::Connected) -> bool
+impl core::fmt::Debug for orange_host::Connected
+pub fn orange_host::Connected::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Connected
+#[non_exhaustive] pub enum orange_host::FlowEvent
+pub orange_host::FlowEvent::Fault(orange_runtime::run::RunError)
+pub orange_host::FlowEvent::Finished
+pub orange_host::FlowEvent::Node(orange_runtime::run::RunEvent)
+pub orange_host::FlowEvent::Ports(alloc::vec::Vec<(orange_model::id::NodeId, orange_model::id::PortKey, orange_model::value::Value)>)
+pub orange_host::FlowEvent::PortsCleared(alloc::vec::Vec<(orange_model::id::NodeId, orange_model::id::PortKey)>)
+pub orange_host::FlowEvent::Refused(orange_runtime::driver::RefusedReason)
+pub orange_host::FlowEvent::SourceFault
+pub orange_host::FlowEvent::SourceFault::fault: orange_kernel::kernel::KernelFault
+pub orange_host::FlowEvent::SourceFault::node: orange_model::id::NodeId
+pub orange_host::FlowEvent::SourceRefused
+pub orange_host::FlowEvent::SourceRefused::node: orange_model::id::NodeId
+pub orange_host::FlowEvent::SourceRefused::reason: alloc::string::String
+pub orange_host::FlowEvent::State(orange_runtime::run::RunState)
+pub orange_host::FlowEvent::TraceLost(u64)
+pub orange_host::FlowEvent::Updated
+pub orange_host::FlowEvent::Updated::kept_variables: usize
+pub orange_host::FlowEvent::Updated::reset_variables: usize
+pub orange_host::FlowEvent::Variables(alloc::vec::Vec<(orange_model::id::VariableId, core::option::Option<orange_model::value::Value>)>)
+impl core::clone::Clone for orange_host::FlowEvent
+pub fn orange_host::FlowEvent::clone(&self) -> orange_host::FlowEvent
+impl core::fmt::Debug for orange_host::FlowEvent
+pub fn orange_host::FlowEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum orange_host::HostError
+pub orange_host::HostError::Archive(alloc::string::String)
+pub orange_host::HostError::Busy
+pub orange_host::HostError::Compile(orange_compiler::error::CompileError)
+pub orange_host::HostError::Connection(alloc::string::String, alloc::string::String)
+pub orange_host::HostError::Definition(alloc::string::String)
+pub orange_host::HostError::Document(alloc::string::String)
+pub orange_host::HostError::FlowEnded
+pub orange_host::HostError::Graph(alloc::string::String, alloc::string::String)
+pub orange_host::HostError::GraphInvalid(alloc::string::String, alloc::vec::Vec<orange_model::validation::diagnostic::Diagnostic>)
+pub orange_host::HostError::Guest(orange_guest::nodes::GuestLoadError)
+pub orange_host::HostError::Install(alloc::string::String)
+pub orange_host::HostError::Invalid(alloc::vec::Vec<orange_model::validation::diagnostic::Diagnostic>)
+pub orange_host::HostError::MissingDefinition(alloc::string::String)
+pub orange_host::HostError::Run(orange_runtime::run::RunError)
+pub orange_host::HostError::Source(orange_model::id::NodeId, alloc::string::String)
+pub orange_host::HostError::Start(alloc::string::String)
+pub orange_host::HostError::State(alloc::string::String)
+pub orange_host::HostError::Storage(alloc::string::String)
+pub orange_host::HostError::Switch(alloc::string::String)
+pub orange_host::HostError::Uninstall(alloc::string::String)
+pub orange_host::HostError::UnknownEvent
+pub orange_host::HostError::UnknownFlow
+pub orange_host::HostError::Variable(alloc::string::String)
+pub orange_host::HostError::Workspace(alloc::string::String)
+impl core::convert::From<orange_compiler::error::CompileError> for orange_host::HostError
+pub fn orange_host::HostError::from(orange_compiler::error::CompileError) -> Self
+impl core::convert::From<orange_guest::nodes::GuestLoadError> for orange_host::HostError
+pub fn orange_host::HostError::from(orange_guest::nodes::GuestLoadError) -> Self
+impl core::convert::From<orange_runtime::run::RunError> for orange_host::HostError
+pub fn orange_host::HostError::from(orange_runtime::run::RunError) -> Self
+impl core::error::Error for orange_host::HostError
+pub fn orange_host::HostError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for orange_host::HostError
+pub fn orange_host::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for orange_host::HostError
+pub fn orange_host::HostError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum orange_host::InputState
+pub orange_host::InputState::Default
+pub orange_host::InputState::ImplicitNone
+pub orange_host::InputState::Literal
+pub orange_host::InputState::Required
+pub orange_host::InputState::Wired
+pub orange_host::InputState::Wired::shadowed: bool
+impl core::clone::Clone for orange_host::InputState
+pub fn orange_host::InputState::clone(&self) -> orange_host::InputState
+impl core::cmp::Eq for orange_host::InputState
+impl core::cmp::PartialEq for orange_host::InputState
+pub fn orange_host::InputState::eq(&self, &orange_host::InputState) -> bool
+impl core::fmt::Debug for orange_host::InputState
+pub fn orange_host::InputState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::InputState
+impl core::marker::StructuralPartialEq for orange_host::InputState
+pub enum orange_host::LiteralEditor
+pub orange_host::LiteralEditor::Option
+pub orange_host::LiteralEditor::Option::some: bool
+pub orange_host::LiteralEditor::Plain
+pub orange_host::LiteralEditor::Structured
+pub orange_host::LiteralEditor::Unavailable
+impl core::clone::Clone for orange_host::LiteralEditor
+pub fn orange_host::LiteralEditor::clone(&self) -> orange_host::LiteralEditor
+impl core::cmp::Eq for orange_host::LiteralEditor
+impl core::cmp::PartialEq for orange_host::LiteralEditor
+pub fn orange_host::LiteralEditor::eq(&self, &orange_host::LiteralEditor) -> bool
+impl core::fmt::Debug for orange_host::LiteralEditor
+pub fn orange_host::LiteralEditor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::LiteralEditor
+impl core::marker::StructuralPartialEq for orange_host::LiteralEditor
+#[non_exhaustive] pub enum orange_host::Match
+pub orange_host::Match::Alias
+pub orange_host::Match::AliasExact
+pub orange_host::Match::Concept
+pub orange_host::Match::Description
+pub orange_host::Match::Exact
+pub orange_host::Match::NameStart
+pub orange_host::Match::Typo
+pub orange_host::Match::WordStart
+impl core::clone::Clone for orange_host::Match
+pub fn orange_host::Match::clone(&self) -> orange_host::Match
+impl core::cmp::Eq for orange_host::Match
+impl core::cmp::Ord for orange_host::Match
+pub fn orange_host::Match::cmp(&self, &orange_host::Match) -> core::cmp::Ordering
+impl core::cmp::PartialEq for orange_host::Match
+pub fn orange_host::Match::eq(&self, &orange_host::Match) -> bool
+impl core::cmp::PartialOrd for orange_host::Match
+pub fn orange_host::Match::partial_cmp(&self, &orange_host::Match) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for orange_host::Match
+pub fn orange_host::Match::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for orange_host::Match
+pub fn orange_host::Match::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for orange_host::Match
+impl core::marker::StructuralPartialEq for orange_host::Match
+#[non_exhaustive] pub enum orange_host::PackageKind
+pub orange_host::PackageKind::Base
+pub orange_host::PackageKind::Installed
+pub orange_host::PackageKind::Native
+impl core::clone::Clone for orange_host::PackageKind
+pub fn orange_host::PackageKind::clone(&self) -> orange_host::PackageKind
+impl core::cmp::Eq for orange_host::PackageKind
+impl core::cmp::PartialEq for orange_host::PackageKind
+pub fn orange_host::PackageKind::eq(&self, &orange_host::PackageKind) -> bool
+impl core::fmt::Debug for orange_host::PackageKind
+pub fn orange_host::PackageKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::PackageKind
+impl core::marker::StructuralPartialEq for orange_host::PackageKind
+pub enum orange_host::ServiceOperation
+pub orange_host::ServiceOperation::Effect
+pub orange_host::ServiceOperation::Entry
+pub orange_host::ServiceOperation::LiveValue
+impl core::clone::Clone for orange_host::ServiceOperation
+pub fn orange_host::ServiceOperation::clone(&self) -> orange_host::ServiceOperation
+impl core::cmp::Eq for orange_host::ServiceOperation
+impl core::cmp::PartialEq for orange_host::ServiceOperation
+pub fn orange_host::ServiceOperation::eq(&self, &orange_host::ServiceOperation) -> bool
+impl core::fmt::Debug for orange_host::ServiceOperation
+pub fn orange_host::ServiceOperation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::ServiceOperation
+impl core::marker::StructuralPartialEq for orange_host::ServiceOperation
+pub struct orange_host::AdapterInfo
+pub orange_host::AdapterInfo::id: alloc::string::String
+pub orange_host::AdapterInfo::label: alloc::string::String
+pub orange_host::AdapterInfo::purpose: alloc::string::String
+impl core::clone::Clone for orange_host::AdapterInfo
+pub fn orange_host::AdapterInfo::clone(&self) -> orange_host::AdapterInfo
+impl core::cmp::Eq for orange_host::AdapterInfo
+impl core::cmp::PartialEq for orange_host::AdapterInfo
+pub fn orange_host::AdapterInfo::eq(&self, &orange_host::AdapterInfo) -> bool
+impl core::fmt::Debug for orange_host::AdapterInfo
+pub fn orange_host::AdapterInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::AdapterInfo
+pub struct orange_host::AuthoringView
+pub orange_host::AuthoringView::failure_routes: std::collections::hash::map::HashMap<orange_model::id::NodeId, orange_host::FailureRoutes>
+pub orange_host::AuthoringView::graph: orange_host::GraphView
+pub orange_host::AuthoringView::port_details: std::collections::hash::map::HashMap<orange_model::id::NodeId, alloc::sync::Arc<[orange_host::PortDetails]>>
+impl core::clone::Clone for orange_host::AuthoringView
+pub fn orange_host::AuthoringView::clone(&self) -> orange_host::AuthoringView
+impl core::cmp::PartialEq for orange_host::AuthoringView
+pub fn orange_host::AuthoringView::eq(&self, &orange_host::AuthoringView) -> bool
+impl core::default::Default for orange_host::AuthoringView
+pub fn orange_host::AuthoringView::default() -> orange_host::AuthoringView
+impl core::fmt::Debug for orange_host::AuthoringView
+pub fn orange_host::AuthoringView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::AuthoringView
+pub struct orange_host::Bundle
+pub orange_host::Bundle::document: alloc::string::String
+pub orange_host::Bundle::packages: alloc::vec::Vec<alloc::vec::Vec<u8>>
+impl orange_host::Bundle
+pub fn orange_host::Bundle::from_bytes(&[u8]) -> core::result::Result<Self, orange_host::HostError>
+pub fn orange_host::Bundle::to_bytes(&self) -> alloc::vec::Vec<u8>
+impl core::clone::Clone for orange_host::Bundle
+pub fn orange_host::Bundle::clone(&self) -> orange_host::Bundle
+impl core::cmp::Eq for orange_host::Bundle
+impl core::cmp::PartialEq for orange_host::Bundle
+pub fn orange_host::Bundle::eq(&self, &orange_host::Bundle) -> bool
+impl core::fmt::Debug for orange_host::Bundle
+pub fn orange_host::Bundle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Bundle
+pub struct orange_host::CanvasComment
+pub orange_host::CanvasComment::at: [f32; 2]
+pub orange_host::CanvasComment::color: alloc::string::String
+pub orange_host::CanvasComment::icon: alloc::string::String
+pub orange_host::CanvasComment::id: alloc::string::String
+pub orange_host::CanvasComment::size: [f32; 2]
+pub orange_host::CanvasComment::text: alloc::string::String
+pub orange_host::CanvasComment::title: core::option::Option<alloc::string::String>
+impl orange_host::CanvasComment
+pub const orange_host::CanvasComment::DEFAULT_COLOR: &str
+pub const orange_host::CanvasComment::DEFAULT_SIZE: [f32; 2]
+pub const orange_host::CanvasComment::MAX_SIZE: [f32; 2]
+pub const orange_host::CanvasComment::MIN_SIZE: [f32; 2]
+impl core::clone::Clone for orange_host::CanvasComment
+pub fn orange_host::CanvasComment::clone(&self) -> orange_host::CanvasComment
+impl core::cmp::PartialEq for orange_host::CanvasComment
+pub fn orange_host::CanvasComment::eq(&self, &orange_host::CanvasComment) -> bool
+impl core::fmt::Debug for orange_host::CanvasComment
+pub fn orange_host::CanvasComment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::CanvasComment
+pub struct orange_host::CatalogError
+pub orange_host::CatalogError::line: usize
+pub orange_host::CatalogError::reason: alloc::string::String
+impl core::clone::Clone for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::clone(&self) -> orange_host::i18n::CatalogError
+impl core::cmp::Eq for orange_host::i18n::CatalogError
+impl core::cmp::PartialEq for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::eq(&self, &orange_host::i18n::CatalogError) -> bool
+impl core::error::Error for orange_host::i18n::CatalogError
+impl core::fmt::Debug for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for orange_host::i18n::CatalogError
+pub fn orange_host::i18n::CatalogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::i18n::CatalogError
+pub struct orange_host::Catalogs
+impl orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::add(&mut self, &str, &str) -> core::result::Result<(), orange_host::i18n::CatalogError>
+pub fn orange_host::i18n::Catalogs::add_pseudo(&mut self)
+pub fn orange_host::i18n::Catalogs::format(&self, &str, &str, &[(&str, orange_host::i18n::Arg<'_>)]) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+pub fn orange_host::i18n::Catalogs::from_sources(&[(&str, &str)]) -> core::result::Result<Self, (alloc::string::String, orange_host::i18n::CatalogError)>
+pub fn orange_host::i18n::Catalogs::has(&self, &str, &str) -> bool
+pub fn orange_host::i18n::Catalogs::ids(&self, &str) -> alloc::vec::Vec<&str>
+pub fn orange_host::i18n::Catalogs::languages(&self) -> alloc::vec::Vec<(&str, alloc::borrow::Cow<'_, str>)>
+pub fn orange_host::i18n::Catalogs::localized_message(&self, &str, &str) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+pub fn orange_host::i18n::Catalogs::message(&self, &str, &str) -> core::option::Option<alloc::borrow::Cow<'_, str>>
+impl orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::aliases(&self, &str, &str) -> alloc::vec::Vec<alloc::string::String>
+pub fn orange_host::i18n::Catalogs::built_in() -> &'static Self
+impl core::clone::Clone for orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::clone(&self) -> orange_host::i18n::Catalogs
+impl core::default::Default for orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::default() -> orange_host::i18n::Catalogs
+impl core::fmt::Debug for orange_host::i18n::Catalogs
+pub fn orange_host::i18n::Catalogs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::Connection
+pub orange_host::Connection::adapter: alloc::string::String
+pub orange_host::Connection::id: core::option::Option<alloc::string::String>
+pub orange_host::Connection::name: alloc::string::String
+pub orange_host::Connection::scope: orange_model::document::declaration::ConnectionScope
+pub orange_host::Connection::settings: serde_json::value::Value
+impl core::clone::Clone for orange_host::Connection
+pub fn orange_host::Connection::clone(&self) -> orange_host::Connection
+impl core::cmp::PartialEq for orange_host::Connection
+pub fn orange_host::Connection::eq(&self, &orange_host::Connection) -> bool
+impl core::fmt::Debug for orange_host::Connection
+pub fn orange_host::Connection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Connection
+pub struct orange_host::ConnectionRequest<'a>
+pub orange_host::ConnectionRequest::adapter: &'a str
+pub orange_host::ConnectionRequest::graph: orange_model::id::GraphId
+pub orange_host::ConnectionRequest::id: orange_model::id::ConnectionId
+pub orange_host::ConnectionRequest::scope: orange_model::document::declaration::ConnectionScope
+pub orange_host::ConnectionRequest::settings: &'a serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+impl<'a> core::clone::Clone for orange_host::ConnectionRequest<'a>
+pub fn orange_host::ConnectionRequest<'a>::clone(&self) -> orange_host::ConnectionRequest<'a>
+impl<'a> core::fmt::Debug for orange_host::ConnectionRequest<'a>
+pub fn orange_host::ConnectionRequest<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for orange_host::ConnectionRequest<'a>
+pub struct orange_host::Conversion
+pub orange_host::Conversion::checked: bool
+pub orange_host::Conversion::from: alloc::string::String
+pub orange_host::Conversion::lossy: bool
+pub orange_host::Conversion::options: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub orange_host::Conversion::to: alloc::string::String
+impl orange_host::Conversion
+pub fn orange_host::Conversion::id(&self) -> &str
+impl core::clone::Clone for orange_host::Conversion
+pub fn orange_host::Conversion::clone(&self) -> orange_host::Conversion
+impl core::cmp::Eq for orange_host::Conversion
+impl core::cmp::PartialEq for orange_host::Conversion
+pub fn orange_host::Conversion::eq(&self, &orange_host::Conversion) -> bool
+impl core::fmt::Debug for orange_host::Conversion
+pub fn orange_host::Conversion::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Conversion
+pub struct orange_host::Declarations
+pub orange_host::Declarations::connections: alloc::vec::Vec<orange_host::Connection>
+pub orange_host::Declarations::events: alloc::vec::Vec<orange_model::document::declaration::EventDecl>
+pub orange_host::Declarations::types: alloc::vec::Vec<orange_model::document::declaration::LocalTypeDecl>
+pub orange_host::Declarations::variables: alloc::vec::Vec<orange_host::Variable>
+impl core::clone::Clone for orange_host::Declarations
+pub fn orange_host::Declarations::clone(&self) -> orange_host::Declarations
+impl core::cmp::PartialEq for orange_host::Declarations
+pub fn orange_host::Declarations::eq(&self, &orange_host::Declarations) -> bool
+impl core::default::Default for orange_host::Declarations
+pub fn orange_host::Declarations::default() -> orange_host::Declarations
+impl core::fmt::Debug for orange_host::Declarations
+pub fn orange_host::Declarations::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Declarations
+pub struct orange_host::Draft
+impl orange_host::Draft
+pub fn orange_host::Draft::add_comment(&mut self, [f32; 2], &str) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Draft::comments(&self) -> impl core::iter::traits::iterator::Iterator<Item = orange_host::CanvasComment> + '_
+pub fn orange_host::Draft::duplicate_comment(&mut self, &orange_host::CanvasComment, [f32; 2]) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Draft::group(&mut self, &[orange_model::id::NodeId], &str) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Draft::groups(&self) -> alloc::vec::Vec<orange_host::Group>
+pub fn orange_host::Draft::remove_comment(&mut self, &str) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::set_group(&mut self, &orange_host::Group) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::ungroup(&mut self, &str) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::update_comment(&mut self, &orange_host::CanvasComment) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::update_comments(&mut self, &[orange_host::CanvasComment]) -> core::result::Result<bool, orange_host::HostError>
+impl orange_host::Draft
+pub fn orange_host::Draft::analysis_work(&self) -> core::option::Option<&orange_model::validation::session::EditStats>
+pub fn orange_host::Draft::can_undo(&self) -> (bool, bool)
+pub fn orange_host::Draft::document(&self) -> &orange_model::document::graph::GraphDocument
+pub fn orange_host::Draft::opened(&self) -> &orange_host::OpenReport
+pub fn orange_host::Draft::place(&mut self, &[(orange_model::id::NodeId, [f32; 2])]) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::place_with_comments(&mut self, &[(orange_model::id::NodeId, [f32; 2])], &[orange_host::CanvasComment]) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::redo(&mut self) -> bool
+pub fn orange_host::Draft::text(&self) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Draft::text_of(&self, impl core::ops::function::Fn(orange_model::id::NodeId) -> bool) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Draft::undo(&mut self) -> bool
+impl orange_host::Draft
+pub fn orange_host::Draft::set_wire_waypoint(&mut self, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>, core::option::Option<[f32; 2]>) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Draft::wire_waypoints(&self) -> impl core::iter::traits::iterator::Iterator<Item = (orange_host::WireEnds, [f32; 2])> + '_
+impl core::fmt::Debug for orange_host::Draft
+pub fn orange_host::Draft::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::EnumChoice
+pub orange_host::EnumChoice::id: alloc::string::String
+pub orange_host::EnumChoice::literal: alloc::string::String
+pub orange_host::EnumChoice::name: alloc::string::String
+pub orange_host::EnumChoice::payload: bool
+impl core::clone::Clone for orange_host::EnumChoice
+pub fn orange_host::EnumChoice::clone(&self) -> orange_host::EnumChoice
+impl core::cmp::Eq for orange_host::EnumChoice
+impl core::cmp::PartialEq for orange_host::EnumChoice
+pub fn orange_host::EnumChoice::eq(&self, &orange_host::EnumChoice) -> bool
+impl core::fmt::Debug for orange_host::EnumChoice
+pub fn orange_host::EnumChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::EnumChoice
+pub struct orange_host::Events
+impl orange_host::Events
+pub fn orange_host::Events::recv(&self) -> core::result::Result<orange_host::HostEvent, std::sync::mpsc::RecvError>
+pub fn orange_host::Events::recv_timeout(&self, core::time::Duration) -> core::result::Result<orange_host::HostEvent, std::sync::mpsc::RecvTimeoutError>
+pub fn orange_host::Events::try_iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = orange_host::HostEvent> + '_
+pub fn orange_host::Events::try_recv(&self) -> core::result::Result<orange_host::HostEvent, std::sync::mpsc::TryRecvError>
+impl core::convert::From<std::sync::mpsc::Receiver<orange_host::HostEvent>> for orange_host::Events
+pub fn orange_host::Events::from(std::sync::mpsc::Receiver<orange_host::HostEvent>) -> Self
+impl core::fmt::Debug for orange_host::Events
+pub fn orange_host::Events::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::Extraction
+pub orange_host::Extraction::inputs: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub orange_host::Extraction::kind: alloc::string::String
+pub orange_host::Extraction::outputs: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+impl core::clone::Clone for orange_host::Extraction
+pub fn orange_host::Extraction::clone(&self) -> orange_host::Extraction
+impl core::cmp::Eq for orange_host::Extraction
+impl core::cmp::PartialEq for orange_host::Extraction
+pub fn orange_host::Extraction::eq(&self, &orange_host::Extraction) -> bool
+impl core::fmt::Debug for orange_host::Extraction
+pub fn orange_host::Extraction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Extraction
+pub struct orange_host::FailureRoutes(_)
+impl orange_host::FailureRoutes
+pub fn orange_host::FailureRoutes::contains(self, &str) -> bool
+impl core::clone::Clone for orange_host::FailureRoutes
+pub fn orange_host::FailureRoutes::clone(&self) -> orange_host::FailureRoutes
+impl core::cmp::Eq for orange_host::FailureRoutes
+impl core::cmp::PartialEq for orange_host::FailureRoutes
+pub fn orange_host::FailureRoutes::eq(&self, &orange_host::FailureRoutes) -> bool
+impl core::default::Default for orange_host::FailureRoutes
+pub fn orange_host::FailureRoutes::default() -> orange_host::FailureRoutes
+impl core::fmt::Debug for orange_host::FailureRoutes
+pub fn orange_host::FailureRoutes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::FailureRoutes
+impl core::marker::StructuralPartialEq for orange_host::FailureRoutes
+pub struct orange_host::FlowId(_)
+impl core::clone::Clone for orange_host::FlowId
+pub fn orange_host::FlowId::clone(&self) -> orange_host::FlowId
+impl core::cmp::Eq for orange_host::FlowId
+impl core::cmp::Ord for orange_host::FlowId
+pub fn orange_host::FlowId::cmp(&self, &orange_host::FlowId) -> core::cmp::Ordering
+impl core::cmp::PartialEq for orange_host::FlowId
+pub fn orange_host::FlowId::eq(&self, &orange_host::FlowId) -> bool
+impl core::cmp::PartialOrd for orange_host::FlowId
+pub fn orange_host::FlowId::partial_cmp(&self, &orange_host::FlowId) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for orange_host::FlowId
+pub fn orange_host::FlowId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for orange_host::FlowId
+pub fn orange_host::FlowId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for orange_host::FlowId
+pub fn orange_host::FlowId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for orange_host::FlowId
+impl core::marker::StructuralPartialEq for orange_host::FlowId
+pub struct orange_host::FlowInfo
+pub orange_host::FlowInfo::events: alloc::vec::Vec<orange_model::id::EventDeclId>
+pub orange_host::FlowInfo::graph: orange_model::id::GraphId
+pub orange_host::FlowInfo::manual_entries: alloc::vec::Vec<(orange_model::id::NodeId, bool)>
+impl core::clone::Clone for orange_host::FlowInfo
+pub fn orange_host::FlowInfo::clone(&self) -> orange_host::FlowInfo
+impl core::fmt::Debug for orange_host::FlowInfo
+pub fn orange_host::FlowInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::ForEachModeImpact
+pub orange_host::ForEachModeImpact::body_wires: usize
+pub orange_host::ForEachModeImpact::items_literal: bool
+pub orange_host::ForEachModeImpact::items_wire: bool
+pub orange_host::ForEachModeImpact::mode: &'static str
+pub orange_host::ForEachModeImpact::type_pins: bool
+impl orange_host::ForEachModeImpact
+pub fn orange_host::ForEachModeImpact::is_empty(&self) -> bool
+impl core::clone::Clone for orange_host::ForEachModeImpact
+pub fn orange_host::ForEachModeImpact::clone(&self) -> orange_host::ForEachModeImpact
+impl core::cmp::Eq for orange_host::ForEachModeImpact
+impl core::cmp::PartialEq for orange_host::ForEachModeImpact
+pub fn orange_host::ForEachModeImpact::eq(&self, &orange_host::ForEachModeImpact) -> bool
+impl core::fmt::Debug for orange_host::ForEachModeImpact
+pub fn orange_host::ForEachModeImpact::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::ForEachModeImpact
+pub struct orange_host::Found
+pub orange_host::Found::category: alloc::string::String
+pub orange_host::Found::definition: alloc::string::String
+pub orange_host::Found::label: alloc::string::String
+pub orange_host::Found::matched: core::option::Option<orange_host::Match>
+pub orange_host::Found::package: alloc::string::String
+pub orange_host::Found::purpose: alloc::string::String
+impl core::clone::Clone for orange_host::Found
+pub fn orange_host::Found::clone(&self) -> orange_host::Found
+impl core::cmp::Eq for orange_host::Found
+impl core::cmp::PartialEq for orange_host::Found
+pub fn orange_host::Found::eq(&self, &orange_host::Found) -> bool
+impl core::fmt::Debug for orange_host::Found
+pub fn orange_host::Found::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Found
+pub struct orange_host::FunctionPackagePreview
+pub orange_host::FunctionPackagePreview::connection_adapter: core::option::Option<alloc::string::String>
+pub orange_host::FunctionPackagePreview::dependencies: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub orange_host::FunctionPackagePreview::inputs: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub orange_host::FunctionPackagePreview::kind: alloc::string::String
+pub orange_host::FunctionPackagePreview::outputs: alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+impl core::clone::Clone for orange_host::FunctionPackagePreview
+pub fn orange_host::FunctionPackagePreview::clone(&self) -> orange_host::FunctionPackagePreview
+impl core::cmp::Eq for orange_host::FunctionPackagePreview
+impl core::cmp::PartialEq for orange_host::FunctionPackagePreview
+pub fn orange_host::FunctionPackagePreview::eq(&self, &orange_host::FunctionPackagePreview) -> bool
+impl core::fmt::Debug for orange_host::FunctionPackagePreview
+pub fn orange_host::FunctionPackagePreview::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::FunctionPackagePreview
+pub struct orange_host::Giver
+pub orange_host::Giver::definition: alloc::string::String
+pub orange_host::Giver::label: alloc::string::String
+pub orange_host::Giver::output: alloc::string::String
+impl core::clone::Clone for orange_host::Giver
+pub fn orange_host::Giver::clone(&self) -> orange_host::Giver
+impl core::cmp::Eq for orange_host::Giver
+impl core::cmp::PartialEq for orange_host::Giver
+pub fn orange_host::Giver::eq(&self, &orange_host::Giver) -> bool
+impl core::fmt::Debug for orange_host::Giver
+pub fn orange_host::Giver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Giver
+pub struct orange_host::GraphView
+pub orange_host::GraphView::nodes: alloc::vec::Vec<alloc::sync::Arc<orange_host::NodeView>>
+pub orange_host::GraphView::wires: alloc::vec::Vec<orange_host::WireView>
+impl core::clone::Clone for orange_host::GraphView
+pub fn orange_host::GraphView::clone(&self) -> orange_host::GraphView
+impl core::cmp::PartialEq for orange_host::GraphView
+pub fn orange_host::GraphView::eq(&self, &orange_host::GraphView) -> bool
+impl core::default::Default for orange_host::GraphView
+pub fn orange_host::GraphView::default() -> orange_host::GraphView
+impl core::fmt::Debug for orange_host::GraphView
+pub fn orange_host::GraphView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::GraphView
+pub struct orange_host::Group
+pub orange_host::Group::collapsed: bool
+pub orange_host::Group::color: [u8; 3]
+pub orange_host::Group::comments: alloc::vec::Vec<alloc::string::String>
+pub orange_host::Group::id: alloc::string::String
+pub orange_host::Group::name: alloc::string::String
+pub orange_host::Group::nodes: alloc::vec::Vec<orange_model::id::NodeId>
+impl core::clone::Clone for orange_host::Group
+pub fn orange_host::Group::clone(&self) -> orange_host::Group
+impl core::cmp::Eq for orange_host::Group
+impl core::cmp::PartialEq for orange_host::Group
+pub fn orange_host::Group::eq(&self, &orange_host::Group) -> bool
+impl core::fmt::Debug for orange_host::Group
+pub fn orange_host::Group::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Group
+pub struct orange_host::Host
+impl orange_host::Host
+pub fn orange_host::Host::access(&self, &orange_packages::manifest::PackageKey) -> core::option::Option<&orange_host::PackageAccess>
+pub fn orange_host::Host::archive_key(&self, &[u8]) -> core::result::Result<orange_packages::manifest::PackageKey, orange_host::HostError>
+pub fn orange_host::Host::install(&mut self, &[u8], orange_guest::grants::Grants) -> core::result::Result<orange_packages::manifest::PackageKey, orange_host::HostError>
+pub fn orange_host::Host::install_release(&mut self, &[u8], orange_guest::grants::Grants, &str) -> core::result::Result<orange_packages::manifest::PackageKey, orange_host::HostError>
+pub fn orange_host::Host::install_with(&mut self, &[u8], orange_host::PackageAccess) -> core::result::Result<orange_packages::manifest::PackageKey, orange_host::HostError>
+pub fn orange_host::Host::not_restored(&self) -> &[(alloc::string::String, orange_host::HostError)]
+pub fn orange_host::Host::package_in_use(&self, &str, core::option::Option<&str>) -> bool
+pub fn orange_host::Host::packages(&self) -> impl core::iter::traits::iterator::Iterator<Item = orange_host::PackageInfo<'_>>
+pub fn orange_host::Host::permissions(&self, &[u8]) -> core::result::Result<orange_guest::grants::Grants, orange_host::HostError>
+pub fn orange_host::Host::requested_grants(&self, &orange_packages::manifest::PackageKey) -> core::option::Option<orange_guest::grants::Grants>
+pub fn orange_host::Host::set_access(&mut self, &orange_packages::manifest::PackageKey, orange_host::PackageAccess) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::set_enabled(&mut self, &str, bool) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::uninstall(&mut self, &orange_packages::manifest::PackageKey) -> core::result::Result<(), orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::adapter_choices(&self, &str) -> alloc::vec::Vec<orange_sdk::SettingChoices>
+pub fn orange_host::Host::adapter_fields(&self, &str) -> alloc::vec::Vec<orange_sdk::SettingField>
+pub fn orange_host::Host::adapter_list(&self) -> alloc::vec::Vec<orange_host::AdapterInfo>
+pub fn orange_host::Host::adapter_probes(&self, &str) -> bool
+pub fn orange_host::Host::adapter_texts(&self, &str) -> alloc::vec::Vec<orange_sdk::SettingText>
+pub fn orange_host::Host::adapter_toggles(&self, &str) -> alloc::vec::Vec<orange_sdk::SettingToggle>
+pub fn orange_host::Host::adapters(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn orange_host::Host::choose_type(&self, &mut orange_host::Draft, orange_model::id::NodeId, &str, core::option::Option<&str>) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::connection_label(&self, &str) -> core::option::Option<alloc::string::String>
+pub fn orange_host::Host::connection_users(&self, &orange_host::Draft, &str) -> alloc::vec::Vec<orange_model::id::NodeId>
+pub fn orange_host::Host::declarations(&self, &orange_host::Draft) -> orange_host::Declarations
+pub fn orange_host::Host::declare_connection(&self, &mut orange_host::Draft, &orange_host::Connection) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Host::declare_connection_for(&self, &mut orange_host::Draft, orange_model::id::NodeId, &orange_host::Connection, &[(alloc::string::String, alloc::string::String)]) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Host::declare_connection_with_secrets(&self, &mut orange_host::Draft, &orange_host::Connection, &[(alloc::string::String, alloc::string::String)]) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Host::declare_run_event_for(&self, &mut orange_host::Draft, orange_model::id::NodeId, &str, core::option::Option<orange_model::id::TypeExpr>) -> core::result::Result<orange_model::id::EventDeclId, orange_host::HostError>
+pub fn orange_host::Host::declare_type(&self, &mut orange_host::Draft, orange_model::document::declaration::LocalTypeDecl) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::declare_variable(&self, &mut orange_host::Draft, &orange_host::Variable) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Host::new_type_id(&self, &orange_host::Draft) -> core::result::Result<orange_model::id::TypeDeclId, orange_host::HostError>
+pub fn orange_host::Host::probe(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::option::Option<core::result::Result<alloc::boxed::Box<dyn orange_sdk::Probe>, alloc::string::String>>
+pub fn orange_host::Host::remove_connection(&self, &mut orange_host::Draft, &str) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::remove_type(&self, &mut orange_host::Draft, orange_model::id::TypeDeclId) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::remove_variable(&self, &mut orange_host::Draft, &str) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::rename_event(&self, &mut orange_host::Draft, orange_model::id::EventDeclId, &str) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::test_connection(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
+impl orange_host::Host
+pub fn orange_host::Host::add_audio_band(&self, &mut orange_host::Draft, orange_model::id::NodeId, [u32; 2]) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::add_enum_cases(&self, &mut orange_host::Draft, orange_model::id::NodeId) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::add_port(&self, &mut orange_host::Draft, orange_model::id::NodeId, &str) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Host::change_audio_band(&self, &mut orange_host::Draft, orange_model::id::NodeId, u16, core::option::Option<serde_json::value::Value>) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::move_audio_band(&self, &mut orange_host::Draft, orange_model::id::NodeId, u16, usize) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::remove_port(&self, &mut orange_host::Draft, orange_host::PortEnd<'_>) -> core::result::Result<bool, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::add_catalog(&mut self, &str, &str) -> core::result::Result<(), orange_host::i18n::CatalogError>
+pub fn orange_host::Host::catalogs(&self) -> &orange_host::i18n::Catalogs
+pub fn orange_host::Host::category_in(&self, &orange_host::NodeInfo<'_>, &str) -> alloc::string::String
+pub fn orange_host::Host::concepts_of(&self, &orange_host::NodeInfo<'_>) -> alloc::vec::Vec<&'static str>
+pub fn orange_host::Host::label_in(&self, &orange_host::NodeInfo<'_>, &str) -> alloc::string::String
+pub fn orange_host::Host::offered_nodes(&self) -> impl core::iter::traits::iterator::Iterator<Item = orange_host::NodeInfo<'_>>
+pub fn orange_host::Host::outcome_names(&self, &str) -> alloc::vec::Vec<(alloc::string::String, (alloc::string::String, alloc::string::String))>
+pub fn orange_host::Host::port_help_all_in(&self, &str, &str) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn orange_host::Host::port_help_in(&self, &str, &str, &str) -> core::option::Option<alloc::string::String>
+pub fn orange_host::Host::port_names(&self, &str) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
+pub fn orange_host::Host::purpose_in(&self, &orange_host::NodeInfo<'_>, &str) -> alloc::string::String
+pub fn orange_host::Host::ranked_search_nodes(&self, &str, &str) -> alloc::vec::Vec<(orange_host::Found, core::option::Option<orange_host::SearchRank>)>
+pub fn orange_host::Host::search_nodes(&self, &str, &str) -> alloc::vec::Vec<orange_host::Found>
+pub fn orange_host::Host::search_revision(&self) -> (u64, u64)
+pub fn orange_host::Host::text_in<'a>(&'a self, &'a orange_model::catalog::codec::TextRef, &str) -> alloc::borrow::Cow<'a, str>
+impl orange_host::Host
+pub fn orange_host::Host::add_conversion(&self, &mut orange_host::Draft, &orange_host::Conversion, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::connect_through(&self, &mut orange_host::Draft, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>, core::option::Option<&orange_host::Conversion>) -> core::result::Result<orange_host::Connected, orange_host::HostError>
+pub fn orange_host::Host::conversion_preview(&self, &orange_host::Draft, &orange_host::Conversion) -> core::result::Result<orange_host::NodeView, orange_host::HostError>
+pub fn orange_host::Host::conversions(&self) -> alloc::vec::Vec<orange_host::Conversion>
+pub fn orange_host::Host::splice_conversion(&self, &mut orange_host::Draft, orange_model::id::EdgeId, &orange_host::Conversion, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::splice_conversions(&self, &orange_host::Draft, orange_model::id::EdgeId) -> alloc::vec::Vec<orange_host::Conversion>
+pub fn orange_host::Host::splice_edge(&orange_host::Draft, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>) -> core::option::Option<orange_model::id::EdgeId>
+impl orange_host::Host
+pub fn orange_host::Host::add_function_node(&self, &mut orange_host::Draft, &str, &str, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::add_node(&self, &mut orange_host::Draft, &str, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::add_signal_receiver(&self, &mut orange_host::Draft, orange_model::id::NodeId, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::add_signal_sender(&self, &mut orange_host::Draft, orange_model::id::NodeId, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::connect(&self, &mut orange_host::Draft, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::disconnect(&self, &mut orange_host::Draft, orange_host::PortEnd<'_>, bool) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::for_each_mode_impact(&self, &orange_host::Draft, orange_model::id::NodeId, &str) -> core::option::Option<orange_host::ForEachModeImpact>
+pub fn orange_host::Host::for_each_wire_impact(&self, &orange_host::Draft, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>) -> core::option::Option<orange_host::ForEachModeImpact>
+pub fn orange_host::Host::place_loop(&self, &mut orange_host::Draft, &str, [f32; 2], [f32; 2]) -> core::result::Result<core::option::Option<[orange_model::id::NodeId; 2]>, orange_host::HostError>
+pub fn orange_host::Host::record_omissions(&self, &orange_host::Draft, orange_model::id::NodeId) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, bool>
+pub fn orange_host::Host::remove_nodes(&self, &mut orange_host::Draft, &[orange_model::id::NodeId]) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::search_function_nodes(&self, &orange_host::Draft, &str, &str, &str) -> alloc::vec::Vec<orange_host::Found>
+pub fn orange_host::Host::set_config(&self, &mut orange_host::Draft, orange_model::id::NodeId, &serde_json::value::Value) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::set_input(&self, &mut orange_host::Draft, orange_host::PortEnd<'_>, core::option::Option<&str>) -> core::result::Result<bool, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::add_node_into_wire(&self, &mut orange_host::Draft, &str, [f32; 2], orange_host::PortEnd<'_>, orange_host::PortEnd<'_>) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::disconnect_wire(&self, &mut orange_host::Draft, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::grouped<T>(&self, &mut orange_host::Draft, impl core::ops::function::FnOnce(&Self, &mut orange_host::Draft) -> core::result::Result<T, orange_host::HostError>) -> core::result::Result<T, orange_host::HostError>
+pub fn orange_host::Host::insert_into_wire(&self, &mut orange_host::Draft, orange_model::id::NodeId, orange_host::PortEnd<'_>, orange_host::PortEnd<'_>) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::placement_preview(&self, &orange_host::Draft, &str) -> core::result::Result<orange_host::NodeView, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::approve_connection_credentials(&self, &orange_host::Draft, &str) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::approve_connection_credentials_for_session(&self, &orange_host::Draft, &str) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::credential_available(&self, &str) -> core::result::Result<bool, orange_sdk::SecretError>
+impl orange_host::Host
+pub fn orange_host::Host::bind(&self, &str) -> core::result::Result<alloc::string::String, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::check(&self, &str) -> core::result::Result<alloc::vec::Vec<orange_model::validation::diagnostic::Diagnostic>, orange_host::HostError>
+pub fn orange_host::Host::events_dropped(&self) -> u64
+pub fn orange_host::Host::export(&self, &str) -> core::result::Result<(orange_host::Bundle, alloc::vec::Vec<orange_host::Requirement>), orange_host::HostError>
+pub fn orange_host::Host::new(orange_host::HostOptions) -> core::result::Result<(Self, orange_host::Events), orange_host::HostError>
+pub fn orange_host::Host::registry(&self) -> &alloc::sync::Arc<orange_model::catalog::snapshot::RegistrySnapshot>
+pub fn orange_host::Host::registry_for(&self, &orange_model::document::graph::GraphDocument) -> alloc::sync::Arc<orange_model::catalog::snapshot::RegistrySnapshot>
+pub fn orange_host::Host::requirements(&self, &str) -> core::result::Result<alloc::vec::Vec<orange_host::Requirement>, orange_host::HostError>
+pub fn orange_host::Host::share_connection(&mut self, orange_model::id::ConnectionId, impl core::convert::Into<alloc::string::String>, serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::with_services(orange_host::HostOptions, alloc::vec::Vec<orange_sdk::ServicePackage>) -> core::result::Result<(Self, orange_host::Events), orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::close(&mut self, orange_host::FlowId) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::emit(&self, orange_host::FlowId, orange_model::id::EventDeclId, orange_model::value::Value) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::fire_manual_literal(&self, &orange_host::ManualPayload, &orange_model::document::literal::Literal) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::flows(&self) -> impl core::iter::traits::iterator::Iterator<Item = orange_host::FlowId> + '_
+pub fn orange_host::Host::info(&self, orange_host::FlowId) -> core::option::Option<&orange_host::FlowInfo>
+pub fn orange_host::Host::inspect<T: core::marker::Send + 'static>(&self, orange_host::FlowId, impl core::ops::function::FnOnce(&orange_runtime::run::Run) -> T + core::marker::Send + 'static) -> core::result::Result<T, orange_host::HostError>
+pub fn orange_host::Host::manual_payload(&self, orange_host::FlowId, orange_model::id::NodeId) -> core::option::Option<orange_host::ManualPayload>
+pub fn orange_host::Host::nodes(&self) -> impl core::iter::traits::iterator::Iterator<Item = orange_host::NodeInfo<'_>>
+pub fn orange_host::Host::observe(&self, orange_host::FlowId, bool) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::open(&mut self, &str) -> core::result::Result<orange_host::FlowId, orange_host::HostError>
+pub fn orange_host::Host::pause(&self, orange_host::FlowId) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::pump(&mut self) -> core::option::Option<core::time::Duration>
+pub fn orange_host::Host::resume(&self, orange_host::FlowId) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::state(&self, orange_host::FlowId) -> core::option::Option<orange_runtime::run::RunState>
+pub fn orange_host::Host::stop(&self, orange_host::FlowId, orange_runtime::run::StopMode) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::trigger(&self, orange_host::FlowId, orange_model::id::NodeId, core::option::Option<orange_model::value::Value>) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::update(&mut self, orange_host::FlowId, &str) -> core::result::Result<orange_host::Updated, orange_host::HostError>
+pub fn orange_host::Host::variable_value(&self, orange_host::FlowId, orange_model::id::VariableId) -> core::result::Result<core::option::Option<orange_model::value::Value>, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::copy(&self, &orange_host::Draft, &[orange_model::id::NodeId]) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::Host::paste(&self, &mut orange_host::Draft, &str, [f32; 2]) -> core::result::Result<alloc::vec::Vec<orange_model::id::NodeId>, orange_host::HostError>
+pub fn orange_host::Host::paste_into_function(&self, &mut orange_host::Draft, &str, &str, [f32; 2]) -> core::result::Result<alloc::vec::Vec<orange_model::id::NodeId>, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::diagnostics(&self, &mut orange_host::Draft) -> core::result::Result<alloc::vec::Vec<orange_model::validation::diagnostic::Diagnostic>, orange_host::HostError>
+pub fn orange_host::Host::draft(&self, &str) -> core::result::Result<orange_host::Draft, orange_host::HostError>
+pub fn orange_host::Host::problems(&self, &mut orange_host::Draft) -> core::result::Result<alloc::vec::Vec<orange_model::validation::diagnostic::Diagnostic>, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::draft_authoring_view(&self, &orange_host::Draft) -> core::result::Result<orange_host::AuthoringView, orange_host::HostError>
+pub fn orange_host::Host::draft_authoring_view_in(&self, &orange_host::Draft, &str) -> core::result::Result<orange_host::AuthoringView, orange_host::HostError>
+pub fn orange_host::Host::draft_view(&self, &orange_host::Draft) -> core::result::Result<orange_host::GraphView, orange_host::HostError>
+pub fn orange_host::Host::function_authoring_view(&self, &orange_host::Draft, &str, &str) -> core::option::Option<(alloc::string::String, orange_host::AuthoringView)>
+pub fn orange_host::Host::view(&self, &str) -> core::result::Result<orange_host::GraphView, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::entry_timing(&self, &orange_host::Draft, orange_model::id::NodeId) -> core::option::Option<core::option::Option<orange_model::document::node::EventTiming>>
+pub fn orange_host::Host::rename_node(&self, &mut orange_host::Draft, orange_model::id::NodeId, &str) -> core::result::Result<bool, orange_host::HostError>
+pub fn orange_host::Host::set_entry_timing(&self, &mut orange_host::Draft, orange_model::id::NodeId, core::option::Option<orange_model::document::node::EventTiming>) -> core::result::Result<bool, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::enum_choices(&self, &orange_host::Draft, &str) -> core::option::Option<alloc::vec::Vec<orange_host::EnumChoice>>
+pub fn orange_host::Host::record_fields(&self, &orange_host::Draft, &str) -> core::option::Option<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
+impl orange_host::Host
+pub fn orange_host::Host::expand_function(&self, &mut orange_host::Draft, orange_model::id::NodeId, [f32; 2]) -> core::result::Result<alloc::vec::Vec<orange_model::id::NodeId>, orange_host::HostError>
+pub fn orange_host::Host::extract(&self, &mut orange_host::Draft, &[orange_model::id::NodeId], &str, [f32; 2]) -> core::result::Result<orange_model::id::NodeId, orange_host::HostError>
+pub fn orange_host::Host::extraction(&self, &orange_host::Draft, &[orange_model::id::NodeId]) -> core::result::Result<orange_host::Extraction, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::export_function_package(&self, &str, &str, &orange_host::Publish<'_>) -> core::result::Result<alloc::vec::Vec<u8>, orange_host::HostError>
+pub fn orange_host::Host::function_package_preview(&self, &str, &str) -> core::result::Result<orange_host::FunctionPackagePreview, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::givers(&self, &orange_host::Draft, (orange_model::id::NodeId, &str)) -> alloc::vec::Vec<orange_host::Giver>
+pub fn orange_host::Host::output_givers(&self, &orange_host::Draft, &orange_host::GraphView, orange_host::PortEnd<'_>) -> std::collections::hash::map::HashMap<orange_model::id::NodeId, alloc::vec::Vec<alloc::string::String>>
+pub fn orange_host::Host::splice_takers(&self, &orange_host::Draft, (orange_model::id::NodeId, &str), (orange_model::id::NodeId, &str)) -> alloc::vec::Vec<orange_host::SpliceSuggestion>
+pub fn orange_host::Host::takers(&self, &orange_host::Draft, (orange_model::id::NodeId, &str)) -> alloc::vec::Vec<orange_host::Suggestion>
+impl orange_host::Host
+pub fn orange_host::Host::preview(&mut self, &str, &[(orange_model::id::NodeId, orange_model::id::PortKey)]) -> core::result::Result<alloc::vec::Vec<orange_host::Previewed>, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::set_input_literals<'a>(&self, &mut orange_host::Draft, impl core::iter::traits::collect::IntoIterator<Item = ((orange_model::id::NodeId, &'a str), orange_model::document::literal::Literal)>) -> core::result::Result<bool, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::set_shared_variable(&self, orange_model::id::VariableId, &orange_model::value::Value) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::set_variable(&self, orange_host::FlowId, orange_model::id::VariableId, orange_model::value::Value) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::share_variables(&mut self, &str) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::shared_variable(&self, orange_model::id::VariableId) -> core::option::Option<orange_model::value::Value>
+pub fn orange_host::Host::shared_variables(&self) -> alloc::vec::Vec<(orange_model::id::VariableId, core::option::Option<orange_model::value::Value>)>
+pub fn orange_host::Host::shared_writes(&self) -> u64
+pub fn orange_host::Host::store_variable(&self, core::option::Option<orange_model::id::GraphId>, orange_model::id::VariableId, orange_model::document::literal::Literal) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::Host::stored_variables(&self, core::option::Option<orange_model::id::GraphId>) -> core::result::Result<alloc::vec::Vec<orange_host::StoredVariable>, orange_host::HostError>
+pub fn orange_host::Host::value_from_json(&self, &str) -> core::result::Result<orange_model::value::Value, orange_host::HostError>
+pub fn orange_host::Host::value_in(&self, &orange_model::document::graph::GraphDocument, &orange_model::document::literal::Literal) -> core::result::Result<orange_model::value::Value, orange_host::HostError>
+pub fn orange_host::Host::value_of(&self, &orange_model::document::literal::Literal) -> core::result::Result<orange_model::value::Value, orange_host::HostError>
+impl orange_host::Host
+pub fn orange_host::Host::wire_of(&self, &orange_host::Draft, &orange_model::validation::diagnostic::Diagnostic) -> core::option::Option<((orange_model::id::NodeId, alloc::string::String), (orange_model::id::NodeId, alloc::string::String))>
+impl core::fmt::Debug for orange_host::Host
+pub fn orange_host::Host::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for orange_host::Host
+pub fn orange_host::Host::drop(&mut self)
+pub struct orange_host::HostEvent
+pub orange_host::HostEvent::flow: orange_host::FlowId
+pub orange_host::HostEvent::kind: orange_host::FlowEvent
+impl core::clone::Clone for orange_host::HostEvent
+pub fn orange_host::HostEvent::clone(&self) -> orange_host::HostEvent
+impl core::fmt::Debug for orange_host::HostEvent
+pub fn orange_host::HostEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct orange_host::HostOptions
+pub orange_host::HostOptions::base_nodes: bool
+pub orange_host::HostOptions::connection_authorizer: core::option::Option<alloc::sync::Arc<dyn orange_host::ConnectionAuthorizer>>
+pub orange_host::HostOptions::disabled_packages: alloc::collections::btree::set::BTreeSet<alloc::string::String>
+pub orange_host::HostOptions::effect_workers: usize
+pub orange_host::HostOptions::event_capacity: usize
+pub orange_host::HostOptions::guest: orange_guest::GuestLimits
+pub orange_host::HostOptions::inbox_capacity: usize
+pub orange_host::HostOptions::max_effect_workers: usize
+pub orange_host::HostOptions::max_queued_effects: usize
+pub orange_host::HostOptions::package_dir: core::option::Option<std::path::PathBuf>
+pub orange_host::HostOptions::plugin_data_dir: core::option::Option<std::path::PathBuf>
+pub orange_host::HostOptions::plugin_data_quota: core::option::Option<u64>
+pub orange_host::HostOptions::plugin_http: core::option::Option<alloc::sync::Arc<dyn orange_guest::access::HttpClient>>
+pub orange_host::HostOptions::plugin_http_hosts: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub orange_host::HostOptions::run: orange_runtime::run::RunOptions
+pub orange_host::HostOptions::secrets: core::option::Option<alloc::sync::Arc<dyn orange_sdk::SecretStore>>
+pub orange_host::HostOptions::state_dir: core::option::Option<std::path::PathBuf>
+pub orange_host::HostOptions::turn_budget: usize
+pub orange_host::HostOptions::turn_inputs: usize
+impl orange_host::HostOptions
+pub fn orange_host::HostOptions::with_base_nodes(self, bool) -> Self
+pub fn orange_host::HostOptions::with_connection_authorizer(self, core::option::Option<alloc::sync::Arc<dyn orange_host::ConnectionAuthorizer>>) -> Self
+pub fn orange_host::HostOptions::with_disabled_packages(self, alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> Self
+pub fn orange_host::HostOptions::with_effect_workers(self, usize) -> Self
+pub fn orange_host::HostOptions::with_event_capacity(self, usize) -> Self
+pub fn orange_host::HostOptions::with_guest(self, orange_guest::GuestLimits) -> Self
+pub fn orange_host::HostOptions::with_inbox_capacity(self, usize) -> Self
+pub fn orange_host::HostOptions::with_max_effect_workers(self, usize) -> Self
+pub fn orange_host::HostOptions::with_max_queued_effects(self, usize) -> Self
+pub fn orange_host::HostOptions::with_package_dir(self, core::option::Option<std::path::PathBuf>) -> Self
+pub fn orange_host::HostOptions::with_plugin_data_dir(self, core::option::Option<std::path::PathBuf>) -> Self
+pub fn orange_host::HostOptions::with_plugin_data_quota(self, core::option::Option<u64>) -> Self
+pub fn orange_host::HostOptions::with_plugin_http(self, core::option::Option<alloc::sync::Arc<dyn orange_guest::access::HttpClient>>) -> Self
+pub fn orange_host::HostOptions::with_plugin_http_hosts(self, core::option::Option<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn orange_host::HostOptions::with_run(self, orange_runtime::run::RunOptions) -> Self
+pub fn orange_host::HostOptions::with_secrets(self, core::option::Option<alloc::sync::Arc<dyn orange_sdk::SecretStore>>) -> Self
+pub fn orange_host::HostOptions::with_state_dir(self, core::option::Option<std::path::PathBuf>) -> Self
+pub fn orange_host::HostOptions::with_turn_budget(self, usize) -> Self
+pub fn orange_host::HostOptions::with_turn_inputs(self, usize) -> Self
+impl core::clone::Clone for orange_host::HostOptions
+pub fn orange_host::HostOptions::clone(&self) -> orange_host::HostOptions
+impl core::default::Default for orange_host::HostOptions
+pub fn orange_host::HostOptions::default() -> Self
+impl core::fmt::Debug for orange_host::HostOptions
+pub fn orange_host::HostOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::ManualPayload
+pub orange_host::ManualPayload::editor: orange_host::LiteralEditor
+pub orange_host::ManualPayload::ty: orange_model::id::TypeExpr
+impl core::clone::Clone for orange_host::ManualPayload
+pub fn orange_host::ManualPayload::clone(&self) -> orange_host::ManualPayload
+impl core::fmt::Debug for orange_host::ManualPayload
+pub fn orange_host::ManualPayload::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::MissingPackage
+pub orange_host::MissingPackage::package: alloc::string::String
+pub orange_host::MissingPackage::version: alloc::string::String
+impl core::clone::Clone for orange_host::MissingPackage
+pub fn orange_host::MissingPackage::clone(&self) -> orange_host::MissingPackage
+impl core::cmp::Eq for orange_host::MissingPackage
+impl core::cmp::PartialEq for orange_host::MissingPackage
+pub fn orange_host::MissingPackage::eq(&self, &orange_host::MissingPackage) -> bool
+impl core::fmt::Debug for orange_host::MissingPackage
+pub fn orange_host::MissingPackage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::MissingPackage
+pub struct orange_host::Names
+impl orange_host::Names
+pub fn orange_host::Names::called(&self, &orange_model::id::NodeId) -> alloc::string::String
+pub fn orange_host::Names::find_node(&self, &str) -> core::result::Result<orange_model::id::NodeId, alloc::string::String>
+pub fn orange_host::Names::find_variable(&self, &str) -> core::result::Result<(orange_model::id::VariableId, alloc::string::String), alloc::string::String>
+pub fn orange_host::Names::node(&self, &orange_model::id::NodeId) -> alloc::string::String
+pub fn orange_host::Names::of(&orange_host::Host, &str) -> Self
+pub fn orange_host::Names::of_document(&orange_host::Host, &orange_model::document::graph::GraphDocument) -> Self
+pub fn orange_host::Names::of_document_without_ids(&orange_host::Host, &orange_model::document::graph::GraphDocument) -> Self
+pub fn orange_host::Names::variable(&self, &orange_model::id::VariableId) -> alloc::string::String
+pub fn orange_host::Names::without_ids(self) -> Self
+impl core::default::Default for orange_host::Names
+pub fn orange_host::Names::default() -> orange_host::Names
+impl core::fmt::Debug for orange_host::Names
+pub fn orange_host::Names::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::NodeInfo<'a>
+pub orange_host::NodeInfo::definition: &'a orange_model::catalog::definition::NodeDefinition
+pub orange_host::NodeInfo::presentation: core::option::Option<&'a orange_model::catalog::codec::Presentation>
+pub orange_host::NodeInfo::provider: core::option::Option<&'a orange_model::catalog::provider::ProviderKey>
+impl orange_host::NodeInfo<'_>
+pub fn orange_host::NodeInfo<'_>::aliases(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn orange_host::NodeInfo<'_>::category(&self) -> alloc::borrow::Cow<'_, str>
+pub fn orange_host::NodeInfo<'_>::declared_port_names(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, bool)>
+pub fn orange_host::NodeInfo<'_>::declared_ports(&self) -> core::option::Option<&[orange_model::document::port::PortDescriptor]>
+pub fn orange_host::NodeInfo<'_>::label(&self) -> alloc::borrow::Cow<'_, str>
+impl<'a> core::clone::Clone for orange_host::NodeInfo<'a>
+pub fn orange_host::NodeInfo<'a>::clone(&self) -> orange_host::NodeInfo<'a>
+impl<'a> core::fmt::Debug for orange_host::NodeInfo<'a>
+pub fn orange_host::NodeInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for orange_host::NodeInfo<'a>
+pub struct orange_host::NodeView
+pub orange_host::NodeView::controls: orange_model::catalog::controls::Controls
+pub orange_host::NodeView::definition: alloc::string::String
+pub orange_host::NodeView::detail: core::option::Option<alloc::string::String>
+pub orange_host::NodeView::entry: bool
+pub orange_host::NodeView::id: orange_model::id::NodeId
+pub orange_host::NodeView::kind: alloc::string::String
+pub orange_host::NodeView::missing: core::option::Option<orange_host::MissingPackage>
+pub orange_host::NodeView::name: alloc::string::String
+pub orange_host::NodeView::paths: alloc::vec::Vec<orange_model::catalog::codec::PathInput>
+pub orange_host::NodeView::ports: alloc::vec::Vec<orange_host::PortView>
+pub orange_host::NodeView::position: core::option::Option<[f32; 2]>
+pub orange_host::NodeView::references: alloc::vec::Vec<(alloc::string::String, orange_model::catalog::definition::ReferenceKind)>
+pub orange_host::NodeView::schema: core::option::Option<serde_json::value::Value>
+pub orange_host::NodeView::settings: serde_json::value::Value
+pub orange_host::NodeView::types: alloc::vec::Vec<orange_host::TypeChoice>
+pub orange_host::NodeView::variadic: alloc::vec::Vec<orange_host::VariadicView>
+impl core::clone::Clone for orange_host::NodeView
+pub fn orange_host::NodeView::clone(&self) -> orange_host::NodeView
+impl core::cmp::PartialEq for orange_host::NodeView
+pub fn orange_host::NodeView::eq(&self, &orange_host::NodeView) -> bool
+impl core::fmt::Debug for orange_host::NodeView
+pub fn orange_host::NodeView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::NodeView
+pub struct orange_host::OpenReport
+pub orange_host::OpenReport::replaced: alloc::vec::Vec<orange_model::replace::Replaced>
+pub orange_host::OpenReport::upgraded_from: core::option::Option<u32>
+impl orange_host::OpenReport
+pub fn orange_host::OpenReport::changed(&self) -> bool
+impl core::clone::Clone for orange_host::OpenReport
+pub fn orange_host::OpenReport::clone(&self) -> orange_host::OpenReport
+impl core::cmp::Eq for orange_host::OpenReport
+impl core::cmp::PartialEq for orange_host::OpenReport
+pub fn orange_host::OpenReport::eq(&self, &orange_host::OpenReport) -> bool
+impl core::default::Default for orange_host::OpenReport
+pub fn orange_host::OpenReport::default() -> orange_host::OpenReport
+impl core::fmt::Debug for orange_host::OpenReport
+pub fn orange_host::OpenReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::OpenReport
+pub struct orange_host::PackageAccess
+pub orange_host::PackageAccess::data_quota: core::option::Option<u64>
+pub orange_host::PackageAccess::grants: orange_guest::grants::Grants
+pub orange_host::PackageAccess::http_hosts: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+impl core::clone::Clone for orange_host::PackageAccess
+pub fn orange_host::PackageAccess::clone(&self) -> orange_host::PackageAccess
+impl core::cmp::Eq for orange_host::PackageAccess
+impl core::cmp::PartialEq for orange_host::PackageAccess
+pub fn orange_host::PackageAccess::eq(&self, &orange_host::PackageAccess) -> bool
+impl core::convert::From<orange_guest::grants::Grants> for orange_host::PackageAccess
+pub fn orange_host::PackageAccess::from(orange_guest::grants::Grants) -> Self
+impl core::default::Default for orange_host::PackageAccess
+pub fn orange_host::PackageAccess::default() -> orange_host::PackageAccess
+impl core::fmt::Debug for orange_host::PackageAccess
+pub fn orange_host::PackageAccess::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::PackageAccess
+pub struct orange_host::PackageInfo<'a>
+pub orange_host::PackageInfo::active: bool
+pub orange_host::PackageInfo::enabled: bool
+pub orange_host::PackageInfo::id: &'a str
+pub orange_host::PackageInfo::kind: orange_host::PackageKind
+pub orange_host::PackageInfo::manifest: core::option::Option<&'a orange_packages::manifest::PackageManifest>
+pub orange_host::PackageInfo::switchable: bool
+pub orange_host::PackageInfo::version: &'a str
+impl<'a> orange_host::PackageInfo<'a>
+pub fn orange_host::PackageInfo<'a>::description(&self) -> core::option::Option<&'a str>
+pub fn orange_host::PackageInfo<'a>::name(&self) -> core::option::Option<&'a str>
+pub fn orange_host::PackageInfo<'a>::update(&self) -> core::option::Option<&'a orange_packages::about::UpdateSource>
+impl<'a> core::clone::Clone for orange_host::PackageInfo<'a>
+pub fn orange_host::PackageInfo<'a>::clone(&self) -> orange_host::PackageInfo<'a>
+impl<'a> core::fmt::Debug for orange_host::PackageInfo<'a>
+pub fn orange_host::PackageInfo<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for orange_host::PackageInfo<'a>
+pub struct orange_host::PluginHttp(pub orange_host::HttpTransport)
+impl core::clone::Clone for orange_host::PluginHttp
+pub fn orange_host::PluginHttp::clone(&self) -> orange_host::PluginHttp
+impl core::fmt::Debug for orange_host::PluginHttp
+pub fn orange_host::PluginHttp::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::PluginHttp
+impl orange_guest::access::HttpClient for orange_host::PluginHttp
+pub fn orange_host::PluginHttp::send(&self, &orange_guest::access::HttpRequest, orange_guest::access::Reach) -> core::result::Result<orange_guest::access::HttpResponse, alloc::string::String>
+pub struct orange_host::PortDetails
+pub orange_host::PortDetails::default_literal: core::option::Option<orange_model::document::literal::Literal>
+pub orange_host::PortDetails::description: core::option::Option<alloc::string::String>
+pub orange_host::PortDetails::editor: orange_host::LiteralEditor
+pub orange_host::PortDetails::id: alloc::string::String
+pub orange_host::PortDetails::input: bool
+pub orange_host::PortDetails::optional: bool
+pub orange_host::PortDetails::stored_literal: bool
+impl core::clone::Clone for orange_host::PortDetails
+pub fn orange_host::PortDetails::clone(&self) -> orange_host::PortDetails
+impl core::cmp::PartialEq for orange_host::PortDetails
+pub fn orange_host::PortDetails::eq(&self, &orange_host::PortDetails) -> bool
+impl core::fmt::Debug for orange_host::PortDetails
+pub fn orange_host::PortDetails::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::PortDetails
+pub struct orange_host::PortView
+pub orange_host::PortView::connected: bool
+pub orange_host::PortView::default: core::option::Option<alloc::string::String>
+pub orange_host::PortView::exec: bool
+pub orange_host::PortView::id: alloc::string::String
+pub orange_host::PortView::input: bool
+pub orange_host::PortView::label: core::option::Option<alloc::string::String>
+pub orange_host::PortView::ty: core::option::Option<alloc::string::String>
+pub orange_host::PortView::value: core::option::Option<alloc::string::String>
+impl orange_host::PortView
+pub fn orange_host::PortView::input_state(&self, core::option::Option<&orange_host::PortDetails>) -> orange_host::InputState
+pub fn orange_host::PortView::literal_editor(&self, core::option::Option<&orange_host::PortDetails>) -> orange_host::LiteralEditor
+impl core::clone::Clone for orange_host::PortView
+pub fn orange_host::PortView::clone(&self) -> orange_host::PortView
+impl core::cmp::PartialEq for orange_host::PortView
+pub fn orange_host::PortView::eq(&self, &orange_host::PortView) -> bool
+impl core::fmt::Debug for orange_host::PortView
+pub fn orange_host::PortView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::PortView
+pub struct orange_host::Previewed
+pub orange_host::Previewed::node: orange_model::id::NodeId
+pub orange_host::Previewed::port: orange_model::id::PortKey
+pub orange_host::Previewed::value: core::result::Result<orange_model::value::Value, (orange_model::id::NodeId, orange_kernel::kernel::KernelFault)>
+impl core::clone::Clone for orange_host::Previewed
+pub fn orange_host::Previewed::clone(&self) -> orange_host::Previewed
+impl core::cmp::PartialEq for orange_host::Previewed
+pub fn orange_host::Previewed::eq(&self, &orange_host::Previewed) -> bool
+impl core::fmt::Debug for orange_host::Previewed
+pub fn orange_host::Previewed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Previewed
+pub struct orange_host::Publish<'a>
+pub orange_host::Publish::label: core::option::Option<&'a str>
+pub orange_host::Publish::node: &'a str
+pub orange_host::Publish::package: &'a str
+pub orange_host::Publish::version: &'a str
+impl<'a> core::clone::Clone for orange_host::Publish<'a>
+pub fn orange_host::Publish<'a>::clone(&self) -> orange_host::Publish<'a>
+impl<'a> core::fmt::Debug for orange_host::Publish<'a>
+pub fn orange_host::Publish<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for orange_host::Publish<'a>
+pub struct orange_host::Recovery
+pub orange_host::Recovery::autosave: core::option::Option<alloc::string::String>
+pub orange_host::Recovery::backup: core::option::Option<alloc::string::String>
+pub orange_host::Recovery::saved: core::option::Option<alloc::string::String>
+impl core::clone::Clone for orange_host::Recovery
+pub fn orange_host::Recovery::clone(&self) -> orange_host::Recovery
+impl core::cmp::Eq for orange_host::Recovery
+impl core::cmp::PartialEq for orange_host::Recovery
+pub fn orange_host::Recovery::eq(&self, &orange_host::Recovery) -> bool
+impl core::default::Default for orange_host::Recovery
+pub fn orange_host::Recovery::default() -> orange_host::Recovery
+impl core::fmt::Debug for orange_host::Recovery
+pub fn orange_host::Recovery::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Recovery
+pub struct orange_host::Requirement
+pub orange_host::Requirement::available: bool
+pub orange_host::Requirement::content_digest: alloc::string::String
+pub orange_host::Requirement::package: alloc::string::String
+pub orange_host::Requirement::version: alloc::string::String
+impl core::clone::Clone for orange_host::Requirement
+pub fn orange_host::Requirement::clone(&self) -> orange_host::Requirement
+impl core::cmp::Eq for orange_host::Requirement
+impl core::cmp::PartialEq for orange_host::Requirement
+pub fn orange_host::Requirement::eq(&self, &orange_host::Requirement) -> bool
+impl core::fmt::Debug for orange_host::Requirement
+pub fn orange_host::Requirement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Requirement
+pub struct orange_host::SearchQuery
+impl orange_host::SearchQuery
+pub const orange_host::SearchQuery::MAX_BYTES: usize
+pub fn orange_host::SearchQuery::contains<'a>(&self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> bool
+pub fn orange_host::SearchQuery::is_empty(&self) -> bool
+pub fn orange_host::SearchQuery::is_valid(&self) -> bool
+pub fn orange_host::SearchQuery::matches<'a>(&self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> bool
+pub fn orange_host::SearchQuery::new(&str) -> Self
+pub fn orange_host::SearchQuery::rank<'a>(&self, impl core::iter::traits::collect::IntoIterator<Item = &'a str> + core::clone::Clone, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> core::option::Option<orange_host::SearchRank>
+pub fn orange_host::SearchQuery::relevance<'a>(&self, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> core::option::Option<orange_host::Match>
+impl core::fmt::Debug for orange_host::SearchQuery
+pub fn orange_host::SearchQuery::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_host::SearchRank
+impl orange_host::SearchRank
+pub const orange_host::SearchRank::BEST: Self
+pub fn orange_host::SearchRank::kind(self) -> orange_host::Match
+pub const fn orange_host::SearchRank::new(orange_host::Match, bool) -> Self
+pub fn orange_host::SearchRank::no_stronger_than(self, orange_host::Match) -> Self
+impl core::clone::Clone for orange_host::SearchRank
+pub fn orange_host::SearchRank::clone(&self) -> orange_host::SearchRank
+impl core::cmp::Eq for orange_host::SearchRank
+impl core::cmp::Ord for orange_host::SearchRank
+pub fn orange_host::SearchRank::cmp(&self, &orange_host::SearchRank) -> core::cmp::Ordering
+impl core::cmp::PartialEq for orange_host::SearchRank
+pub fn orange_host::SearchRank::eq(&self, &orange_host::SearchRank) -> bool
+impl core::cmp::PartialOrd for orange_host::SearchRank
+pub fn orange_host::SearchRank::partial_cmp(&self, &orange_host::SearchRank) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for orange_host::SearchRank
+pub fn orange_host::SearchRank::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::SearchRank
+impl core::marker::StructuralPartialEq for orange_host::SearchRank
+pub struct orange_host::ServiceRequest<'a>
+pub orange_host::ServiceRequest::connection: core::option::Option<orange_model::id::ConnectionId>
+pub orange_host::ServiceRequest::definition: &'a orange_model::document::node::DefinitionRef
+pub orange_host::ServiceRequest::graph: orange_model::id::GraphId
+pub orange_host::ServiceRequest::inputs: &'a [orange_model::value::Value]
+pub orange_host::ServiceRequest::node: orange_model::id::NodeId
+pub orange_host::ServiceRequest::operation: orange_host::ServiceOperation
+impl core::fmt::Debug for orange_host::ServiceRequest<'_>
+pub fn orange_host::ServiceRequest<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::clone::Clone for orange_host::ServiceRequest<'a>
+pub fn orange_host::ServiceRequest<'a>::clone(&self) -> orange_host::ServiceRequest<'a>
+impl<'a> core::marker::Copy for orange_host::ServiceRequest<'a>
+pub struct orange_host::SpliceSuggestion
+pub orange_host::SpliceSuggestion::definition: alloc::string::String
+pub orange_host::SpliceSuggestion::input: alloc::string::String
+pub orange_host::SpliceSuggestion::label: alloc::string::String
+pub orange_host::SpliceSuggestion::output: alloc::string::String
+impl core::clone::Clone for orange_host::SpliceSuggestion
+pub fn orange_host::SpliceSuggestion::clone(&self) -> orange_host::SpliceSuggestion
+impl core::cmp::Eq for orange_host::SpliceSuggestion
+impl core::cmp::PartialEq for orange_host::SpliceSuggestion
+pub fn orange_host::SpliceSuggestion::eq(&self, &orange_host::SpliceSuggestion) -> bool
+impl core::fmt::Debug for orange_host::SpliceSuggestion
+pub fn orange_host::SpliceSuggestion::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::SpliceSuggestion
+pub struct orange_host::StoredVariable
+pub orange_host::StoredVariable::id: orange_model::id::VariableId
+pub orange_host::StoredVariable::literal: orange_model::document::literal::Literal
+pub orange_host::StoredVariable::name: alloc::string::String
+impl core::clone::Clone for orange_host::StoredVariable
+pub fn orange_host::StoredVariable::clone(&self) -> orange_host::StoredVariable
+impl core::cmp::PartialEq for orange_host::StoredVariable
+pub fn orange_host::StoredVariable::eq(&self, &orange_host::StoredVariable) -> bool
+impl core::fmt::Debug for orange_host::StoredVariable
+pub fn orange_host::StoredVariable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::StoredVariable
+pub struct orange_host::Suggestion
+pub orange_host::Suggestion::definition: alloc::string::String
+pub orange_host::Suggestion::input: alloc::string::String
+pub orange_host::Suggestion::label: alloc::string::String
+impl core::clone::Clone for orange_host::Suggestion
+pub fn orange_host::Suggestion::clone(&self) -> orange_host::Suggestion
+impl core::cmp::Eq for orange_host::Suggestion
+impl core::cmp::PartialEq for orange_host::Suggestion
+pub fn orange_host::Suggestion::eq(&self, &orange_host::Suggestion) -> bool
+impl core::fmt::Debug for orange_host::Suggestion
+pub fn orange_host::Suggestion::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Suggestion
+pub struct orange_host::TypeChoice
+pub orange_host::TypeChoice::chosen: core::option::Option<alloc::string::String>
+pub orange_host::TypeChoice::found: core::option::Option<alloc::string::String>
+pub orange_host::TypeChoice::name: alloc::string::String
+impl core::clone::Clone for orange_host::TypeChoice
+pub fn orange_host::TypeChoice::clone(&self) -> orange_host::TypeChoice
+impl core::cmp::Eq for orange_host::TypeChoice
+impl core::cmp::PartialEq for orange_host::TypeChoice
+pub fn orange_host::TypeChoice::eq(&self, &orange_host::TypeChoice) -> bool
+impl core::fmt::Debug for orange_host::TypeChoice
+pub fn orange_host::TypeChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::TypeChoice
+pub struct orange_host::Updated
+pub orange_host::Updated::changed: bool
+pub orange_host::Updated::kept_variables: usize
+pub orange_host::Updated::reset_variables: usize
+impl core::clone::Clone for orange_host::Updated
+pub fn orange_host::Updated::clone(&self) -> orange_host::Updated
+impl core::cmp::Eq for orange_host::Updated
+impl core::cmp::PartialEq for orange_host::Updated
+pub fn orange_host::Updated::eq(&self, &orange_host::Updated) -> bool
+impl core::default::Default for orange_host::Updated
+pub fn orange_host::Updated::default() -> orange_host::Updated
+impl core::fmt::Debug for orange_host::Updated
+pub fn orange_host::Updated::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for orange_host::Updated
+impl core::marker::StructuralPartialEq for orange_host::Updated
+pub struct orange_host::Variable
+pub orange_host::Variable::id: core::option::Option<alloc::string::String>
+pub orange_host::Variable::initial: core::option::Option<alloc::string::String>
+pub orange_host::Variable::name: alloc::string::String
+pub orange_host::Variable::persistent: bool
+pub orange_host::Variable::scope: orange_model::document::declaration::VarScope
+pub orange_host::Variable::ty: alloc::string::String
+impl core::clone::Clone for orange_host::Variable
+pub fn orange_host::Variable::clone(&self) -> orange_host::Variable
+impl core::cmp::PartialEq for orange_host::Variable
+pub fn orange_host::Variable::eq(&self, &orange_host::Variable) -> bool
+impl core::fmt::Debug for orange_host::Variable
+pub fn orange_host::Variable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::Variable
+pub struct orange_host::VariadicView
+pub orange_host::VariadicView::count: usize
+pub orange_host::VariadicView::input: bool
+pub orange_host::VariadicView::max: core::option::Option<usize>
+pub orange_host::VariadicView::min: usize
+pub orange_host::VariadicView::port: alloc::string::String
+impl core::clone::Clone for orange_host::VariadicView
+pub fn orange_host::VariadicView::clone(&self) -> orange_host::VariadicView
+impl core::cmp::Eq for orange_host::VariadicView
+impl core::cmp::PartialEq for orange_host::VariadicView
+pub fn orange_host::VariadicView::eq(&self, &orange_host::VariadicView) -> bool
+impl core::fmt::Debug for orange_host::VariadicView
+pub fn orange_host::VariadicView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::VariadicView
+pub struct orange_host::WireView
+pub orange_host::WireView::exec: bool
+pub orange_host::WireView::from: (orange_model::id::NodeId, alloc::string::String)
+pub orange_host::WireView::to: (orange_model::id::NodeId, alloc::string::String)
+impl core::clone::Clone for orange_host::WireView
+pub fn orange_host::WireView::clone(&self) -> orange_host::WireView
+impl core::cmp::Eq for orange_host::WireView
+impl core::cmp::PartialEq for orange_host::WireView
+pub fn orange_host::WireView::eq(&self, &orange_host::WireView) -> bool
+impl core::fmt::Debug for orange_host::WireView
+pub fn orange_host::WireView::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_host::WireView
+pub const orange_host::BASE_PACKAGE: &str
+pub const orange_host::CONCEPTS: &[&str]
+pub const orange_host::GRAPH_NODE_FORMAT: &str
+pub const orange_host::GRAPH_PROVIDER: &str
+pub const orange_host::GROUP_COLORS: [[u8; 3]; 6]
+pub const orange_host::MAX_DOCUMENT_BYTES: u64
+pub const orange_host::MAX_INSPECT_BYTES: usize
+pub const orange_host::MAX_INSPECT_CHARS: usize
+pub const orange_host::MAX_UNDO: usize
+pub const orange_host::NEW_WHILE_BOUND: u64
+pub const orange_host::PSEUDO_LANGUAGE: &str
+pub const orange_host::SEARCH_LANGUAGES: [&str; 3]
+pub const orange_host::SOURCE_LANGUAGE: &str
+pub const orange_host::UNLISTED: [&str; 2]
+pub trait orange_host::ConnectionAuthorizer: core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
+pub fn orange_host::ConnectionAuthorizer::allows(&self, orange_host::ConnectionRequest<'_>) -> bool
+pub fn orange_host::ConnectionAuthorizer::allows_operation(&self, orange_host::ServiceRequest<'_>) -> bool
+pub fn orange_host::autosave_document(&std::path::Path, &str) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::canonical_locale(&str) -> core::option::Option<alloc::string::String>
+pub fn orange_host::describe(&orange_model::validation::diagnostic::Diagnostic, &orange_host::Names) -> alloc::string::String
+pub fn orange_host::discard_autosave(&std::path::Path) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::fold_search(&str) -> alloc::string::String
+pub fn orange_host::formula(&str) -> core::option::Option<&'static str>
+pub fn orange_host::inspect(&orange_model::value::Value) -> alloc::string::String
+pub fn orange_host::lines(&orange_host::HostEvent, &orange_host::Names) -> alloc::vec::Vec<alloc::string::String>
+pub fn orange_host::literal(&str, &str) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn orange_host::new_document() -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::pack(&[u8], &[(alloc::string::String, alloc::vec::Vec<u8>)]) -> core::result::Result<alloc::vec::Vec<u8>, orange_host::HostError>
+pub fn orange_host::plain(&orange_model::value::Value) -> alloc::string::String
+pub fn orange_host::publish_function(&str, &str, &orange_host::Publish<'_>) -> core::result::Result<alloc::vec::Vec<u8>, orange_host::HostError>
+pub fn orange_host::read_document(&std::path::Path) -> core::result::Result<alloc::string::String, orange_host::HostError>
+pub fn orange_host::recover_document(&std::path::Path) -> core::result::Result<orange_host::Recovery, orange_host::HostError>
+pub fn orange_host::said(orange_runtime::run::ControlOutcome) -> alloc::string::String
+pub fn orange_host::save_document(&std::path::Path, &str) -> core::result::Result<(), orange_host::HostError>
+pub fn orange_host::secret_name(&str, &str) -> alloc::string::String
+pub fn orange_host::settings_from_json(&[u8]) -> core::result::Result<serde_json::map::Map<alloc::string::String, serde_json::value::Value>, orange_host::HostError>
+pub fn orange_host::word_finds(&str, &str) -> bool
+pub type orange_host::HttpParts = (u16, alloc::vec::Vec<(alloc::string::String, alloc::string::String)>, alloc::vec::Vec<u8>)
+pub type orange_host::HttpTransport = fn(&str, &str, &[(alloc::string::String, alloc::string::String)], &[u8], u64, fn(core::net::ip_addr::IpAddr) -> bool) -> core::result::Result<orange_host::HttpParts, alloc::string::String>
+pub type orange_host::PortEnd<'a> = (orange_model::id::NodeId, &'a str)
+pub type orange_host::WireEnds = ((orange_model::id::NodeId, alloc::string::String), (orange_model::id::NodeId, alloc::string::String))
