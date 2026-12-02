@@ -18,7 +18,13 @@ orange-sdk = { path = "../../platform/orange-sdk", version = "=0.1.1-preview" }
 serde_json.workspace = true
 thiserror.workspace = true
 # Only the Wasmtime features the host uses: no WASI, async runtime, cache or debug (ADR-03).
-wasmtime.workspace = true
+wasmtime = { workspace = true, optional = true }
+
+[features]
+# The Wasm engine that runs package nodes. Without it no package component loads, and
+# the crate builds for targets Wasmtime does not support, such as a browser.
+default = ["wasmtime"]
+wasmtime = ["dep:wasmtime"]
 
 [dev-dependencies]
 orange-compiler = { path = "../../core/orange-compiler", version = "=0.1.1-preview" }

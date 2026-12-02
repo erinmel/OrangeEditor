@@ -3503,6 +3503,8 @@ name = "orange-docs-web"
 version = "0.1.1-preview"
 dependencies = [
  "eframe",
+ "orange-editor-ui",
+ "orange-host",
  "orange-ui-controls",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3520,6 +3522,7 @@ dependencies = [
  "orange-testkit",
  "orange-ui-controls",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -3572,6 +3575,7 @@ dependencies = [
  "thiserror 2.0.21",
  "unic-langid",
  "uuid",
+ "web-time",
  "zeroize",
 ]
 

@@ -13,8 +13,10 @@
   set `CARGO_INCREMENTAL=1` on a local disk for faster rebuilds.
 - Linux builds need the ALSA headers (`libasound2-dev`).
 - The [documentation build](../site/README.md) uses the pinned Rustdoc Markdown
-  renderer. Live controls use the `wasm32-unknown-unknown` target and a
-  `wasm-bindgen` CLI that matches the version in `Cargo.lock`.
+  renderer. Live controls and tutorial graphs use the `wasm32-unknown-unknown` target,
+  the size-optimised `docs-web` Cargo profile and a `wasm-bindgen` CLI that matches the
+  version in `Cargo.lock`. Check that the browser build still compiles with
+  `cargo clippy --locked --target wasm32-unknown-unknown -p orange-docs-web -- -D warnings`.
 
 ## Checks
 

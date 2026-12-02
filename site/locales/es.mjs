@@ -44,7 +44,7 @@ export const tutorial = {
   'json-extraction': ['Grafo de extracción de JSON en OrangeEditor', 'El disparador manual ejecuta la escritura de la variable. Los nodos JSON entregan el valor por los cables de datos.'],
   'power-with-count': ['Grafo de potencia con un bucle en OrangeEditor', 'Contar ejecuta cuerpo cuatro veces. Cada vuelta multiplica la variable por la base.'],
   'editor-counter-properties': ["OrangeEditor con Add one seleccionado y sus Propiedades abiertas", "Selecciona una tarjeta para ver sus ajustes en Propiedades. Add one es un Incrementar contador vinculado a Counter."],
-  'editor-counter-variables': ["OrangeEditor ejecutando el contador con Variables abierto", "Tras pulsar Increment tres veces, Variables muestra Counter en 3, y Add one muestra el valor anterior y el nuevo que escribió."],
+  'editor-counter-variables': ["OrangeEditor con el contador y Variables abierto", "Variables muestra Counter, un Int que empieza en 0. En el editor en ejecución, tres pulsaciones de Increment lo llevan a 3."],
   'power-loop-start': ["El inicio del grafo del bucle en OrangeEditor", "El disparador pone la variable en 1 y después Contar ejecuta su cuerpo cuatro veces."],
   'http-with-failure-handling': ["Grafo de petición HTTP en OrangeEditor", "Toda respuesta sigue por Salida, donde una Rama lee success. Falló solo se ejecuta si no llegó respuesta."],
   'http-with-bounded-retry': ["Grafo de reintento HTTP en OrangeEditor", "Si la primera petición falla, espera 250 ms y lo intenta una vez más. Un segundo fallo es definitivo."],
@@ -54,6 +54,9 @@ export const tutorial = {
   'shared-score': ["Grafo de puntuación compartida en OrangeEditor", "Add a point suma uno a la variable compartida Score y Reset la pone a cero. Todo grafo en ejecución que declare Score ve el cambio."],
   graph: 'Abre el grafo de ejemplo',
   linkedPorts: 'Consulta los puertos',
+  explore: 'Explorar',
+  reset: 'Restablecer',
+  hint: 'Pulsa Explorar para desplazarte, acerca con Ctrl y la rueda, y selecciona una tarjeta para ver sus Propiedades. Nada de lo que cambies se guarda.',
 };
 
 export const examples = {

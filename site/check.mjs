@@ -48,8 +48,8 @@ if (hasDemo) {
   assert.ok(source < controls.indexOf('id="load-controls-demo"'));
   assert.match(controls, /src="\.\.\/assets\/controls-demo\.mjs"/);
   const [glue, wasm] = demoAssets;
-  assert.match(await read('assets/controls/' + glue), /class ControlsDemo/);
-  const bytes = await readFile(new URL('assets/controls/' + wasm, root));
+  assert.match(await read('assets/live/' + glue), /class ControlsDemo/);
+  const bytes = await readFile(new URL('assets/live/' + wasm, root));
   assert.ok(WebAssembly.validate(bytes), 'Invalid browser Wasm');
 }
 for (const [file, slug] of references) {
@@ -163,35 +163,43 @@ for (const page of [tutorial, spanishTutorial]) {
   assert.match(page, /nodes\/org\.orange\.json\/read-text\/1\//);
   assert.match(page, /<code>Studio mic<\/code>/);
 }
-if (requireNativePreviews) {
-  // Each guide shows the editor pictures it was written around, in both languages.
-  const pictures = {
-    'count-button-presses': ['editor-counter-properties', 'editor-counter-variables'],
-    'repeat-with-a-loop': ['power-loop-start'],
-    'run-a-graph-from-rust': ['counter-with-reset'],
-    'call-an-http-api': ['editor-http-connections', 'http-with-failure-handling', 'http-with-bounded-retry'],
-    'react-to-file-changes': ['editor-file-trigger', 'file-change-journal'],
-    'share-between-graphs': ['shared-score'],
-    'data-and-execution': ['json-extraction'],
-  };
+// Each guide shows the editor views it was written around, in both languages.
+const pictures = {
+  'count-button-presses': ['counter-first-step', 'editor-counter-properties', 'editor-counter-variables', 'counter-with-reset', 'json-extraction'],
+  'repeat-with-a-loop': ['power-loop-start', 'power-with-count'],
+  'run-a-graph-from-rust': ['counter-with-reset'],
+  'call-an-http-api': ['editor-http-connections', 'http-with-failure-handling', 'http-with-bounded-retry'],
+  'react-to-file-changes': ['editor-file-trigger', 'file-change-journal'],
+  'share-between-graphs': ['shared-score'],
+  'data-and-execution': ['json-extraction'],
+};
+if (hasDemo) {
+  // The editor's own canvas draws each one from a published example graph.
+  for (const [slug, graphs] of Object.entries(pictures)) {
+    for (const language of ['en', 'es']) {
+      const folder = (language === 'es' ? 'es/' : '') + slug + '/';
+      const page = await read(folder + 'index.html');
+      assert.match(page, /src="[^"]*assets\/graph-view\.mjs"/, slug);
+      for (const graph of graphs) {
+        const figure = page.match(new RegExp('<figure class="tutorial-graph graph-figure" data-view="' + graph +
+          '" data-graph="([^"]+)"[^>]*>[\\s\\S]*?</figure>'));
+        assert.ok(figure, slug + ' ' + language + ' ' + graph);
+        assert.match(figure[0], /<canvas tabindex="0" role="img" aria-label="[^"]+">/);
+        assert.match(figure[0], /<figcaption>[^<]+<a href="[^"]*examples\/#/);
+        const example = new URL(figure[1], new URL(folder, root));
+        assert.ok(Array.isArray(JSON.parse(await readFile(example, 'utf8')).nodes), example.href);
+      }
+    }
+  }
+  assert.match(await read('assets/graph-view.mjs'), /import\('\.\/live\/orange_docs_web\.js'\)/);
+  assert.match(await read('assets/live/' + demoAssets[0]), /class GraphView/);
+} else if (requireNativePreviews) {
   for (const [slug, graphs] of Object.entries(pictures)) {
     for (const language of ['en', 'es']) {
       const page = await read((language === 'es' ? 'es/' : '') + slug + '/index.html');
       for (const graph of graphs) {
-        assert.ok(page.includes('assets/tutorial-graphs/' + language + '/' + graph + '/light.png'), slug + ' ' + language + ' ' + graph);
-      }
-    }
-  }
-  for (const [language, page] of [['en', loopTutorial], ['es', spanishLoop]]) {
-    for (const theme of ['light', 'dark']) {
-      assert.ok(page.includes('assets/tutorial-graphs/' + language + '/power-with-count/' + theme + '.png'));
-    }
-  }
-  for (const [language, page] of [['en', tutorial], ['es', spanishTutorial]]) {
-    for (const graph of ['counter-first-step', 'counter-with-reset', 'json-extraction']) {
-      for (const theme of ['light', 'dark']) {
-        const file = 'assets/tutorial-graphs/' + language + '/' + graph + '/' + theme + '.png';
-        assert.ok(page.includes(file), file);
+        const file = 'assets/tutorial-graphs/' + language + '/' + graph + '/light.png';
+        assert.ok(page.includes(file), slug + ' ' + language + ' ' + graph);
         const bytes = await readFile(new URL(file, root));
         assert.ok(bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), file);
       }

@@ -13,6 +13,13 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod armed;
+/// The standard clock, or the browser's where std has none.
+pub(crate) mod clock {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) use web_time::{Instant, SystemTime, UNIX_EPOCH};
+}
 mod authoring;
 mod clip;
 mod convert;
@@ -47,6 +54,7 @@ mod suggest;
 mod variables;
 mod view;
 
+use clock::{Instant, SystemTime, UNIX_EPOCH};
 use effects::Pool;
 use flow::{Context, Keep, Query, Shared, Sink};
 use graphs::{GraphNode, Graphs};
@@ -82,7 +90,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub use convert::{Connected, Conversion};
 pub use declare::{AdapterInfo, Connection, Declarations, Variable, secret_name};

@@ -16,6 +16,8 @@ on:
       - 'app/crates/apps/orange-desktop/Cargo.toml'
       - 'app/crates/apps/orange-editor-ui/**'
       - 'app/crates/platform/orange-host/**'
+      - 'app/crates/platform/orange-guest/**'
+      - 'app/crates/platform/orange-sandbox/**'
       - 'app/crates/platform/orange-ui-controls/**'
       - '.github/workflows/pages.yml'
   push:

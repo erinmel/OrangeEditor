@@ -23,6 +23,13 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod bar_spacing;
+/// The standard clock, or the browser's where std has none.
+pub(crate) mod clock {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) use std::time::Instant;
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) use web_time::Instant;
+}
 pub mod bundle;
 pub mod canvas;
 mod card_sources;

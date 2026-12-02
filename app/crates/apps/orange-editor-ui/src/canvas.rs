@@ -377,7 +377,7 @@ enum PulseRoute {
 
 #[derive(Debug, Clone, Copy)]
 struct StepActivity {
-    time: std::time::Instant,
+    time: crate::clock::Instant,
     failed: bool,
     route: Option<PulseRoute>,
 }
@@ -478,7 +478,7 @@ pub struct Canvas {
     pub(super) connection_profiles: HashMap<String, Vec<(String, String)>>,
     /// When each node of a running flow last took a step, and whether it failed.
     activity: HashMap<NodeId, StepActivity>,
-    entry_activity: BTreeMap<NodeId, BTreeMap<String, std::time::Instant>>,
+    entry_activity: BTreeMap<NodeId, BTreeMap<String, crate::clock::Instant>>,
     /// The latest value a running flow put on each output, as a person reads it.
     values: HashMap<NodeId, HashMap<String, PortSample>>,
     value_epoch: u64,
@@ -1373,7 +1373,7 @@ impl Canvas {
         let _ = self.activity.insert(
             node,
             StepActivity {
-                time: std::time::Instant::now(),
+                time: crate::clock::Instant::now(),
                 failed,
                 route,
             },
@@ -1383,7 +1383,7 @@ impl Canvas {
     /// How brightly the way out `port` of `node` glows: 1 just as a step leaves through
     /// it, fading to nothing, wired or not.
     fn exit_glow(&self, geometry: &Geometry<'_>, node: NodeId, port: &str) -> f32 {
-        let fading = |time: std::time::Instant| {
+        let fading = |time: crate::clock::Instant| {
             (1.0 - time.elapsed().as_secs_f32() / PULSE_SECONDS).max(0.0)
         };
         let entry = self
@@ -1414,7 +1414,7 @@ impl Canvas {
         self.entry_activity
             .entry(node)
             .or_default()
-            .insert(port, std::time::Instant::now());
+            .insert(port, crate::clock::Instant::now());
     }
 
     /// A running flow put a value on an output: `short` shows beside the port, `full`
