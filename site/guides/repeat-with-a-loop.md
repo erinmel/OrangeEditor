@@ -81,5 +81,6 @@ each activation from 1.
 - **Literals fill unwired inputs.** An input you set in **Properties** keeps its value
   until you wire something to it.
 
-Next, [run this kind of graph from your own Rust program](../run-a-graph-from-rust/),
+Next, [read values from JSON](../read-json/),
+[run this kind of graph from your own Rust program](../run-a-graph-from-rust/),
 or read why graphs have [two kinds of wires](../data-and-execution/).
