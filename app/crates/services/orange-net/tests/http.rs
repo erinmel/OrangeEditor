@@ -589,10 +589,7 @@ fn binary_server() -> (String, std::sync::mpsc::Receiver<(String, Vec<u8>)>) {
 #[test]
 fn a_binary_request_carries_the_connections_credential_and_returns_bytes() {
     let (base_url, requests) = binary_server();
-    let options = HostOptions {
-        secrets: Some(std::sync::Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets)));
     let (mut host, _events) = Host::with_services(options, vec![orange_net::package()]).unwrap();
     let connection = |token: &str| {
         json!({"id": CONNECTION, "name": "api", "adapter": orange_net::HTTP_ADAPTER,
@@ -807,10 +804,7 @@ fn oauth_server(
 #[test]
 fn an_oauth_connection_gets_keeps_and_replaces_its_access_token() {
     let (url, log, reject) = oauth_server(3600);
-    let options = HostOptions {
-        secrets: Some(std::sync::Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets)));
     let (mut host, _events) = Host::with_services(options, vec![orange_net::package()]).unwrap();
     let mut connection = graph_connection(&url);
     connection["settings"]["oauth"] = json!({"token_url": format!("{url}/token"),
@@ -853,12 +847,9 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     // Tokens that expire at once make every request ask for a new one.
     let (url, log, _reject) = oauth_server(0);
     let mut host = Host::with_services(
-        HostOptions {
-            secrets: Some(std::sync::Arc::new(Kept(std::sync::Mutex::new(
-                "first-refresh".into(),
-            )))),
-            ..HostOptions::default()
-        },
+        HostOptions::default().with_secrets(Some(std::sync::Arc::new(Kept(
+            std::sync::Mutex::new("first-refresh".into()),
+        )))),
         vec![orange_net::package()],
     )
     .unwrap()
@@ -889,10 +880,7 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     // the sign-in survives a restart; the document still holds only the reference.
     let (url, log, _reject) = oauth_server(0);
     let kept = std::sync::Arc::new(Kept(std::sync::Mutex::new("stored-refresh".to_owned())));
-    let options = HostOptions {
-        secrets: Some(kept.clone()),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(kept.clone()));
     let mut host = Host::with_services(options, vec![orange_net::package()])
         .unwrap()
         .0;
@@ -913,10 +901,7 @@ fn a_refresh_token_is_exchanged_and_a_rotated_one_is_used_next() {
     );
     assert_eq!(*kept.0.lock().unwrap(), "refresh-1");
     let mut host = Host::with_services(
-        HostOptions {
-            secrets: Some(std::sync::Arc::new(Secrets)),
-            ..HostOptions::default()
-        },
+        HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets))),
         vec![orange_net::package()],
     )
     .unwrap()

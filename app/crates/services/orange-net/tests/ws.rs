@@ -426,10 +426,7 @@ fn binary_messages_cross_both_ways_and_the_handshake_is_authorized() {
     });
 
     // The password stays in the credential store; the document names it.
-    let options = HostOptions {
-        secrets: Some(std::sync::Arc::new(Secrets)),
-        ..HostOptions::default()
-    };
+    let options = HostOptions::default().with_secrets(Some(std::sync::Arc::new(Secrets)));
     let (mut host, _events) = Host::with_services(options, vec![orange_net::package()]).unwrap();
     let mut document = GraphDocument::new("20000000-0000-4000-8000-000000000009".parse().unwrap());
     // user "orange", password "generated-test-value"

@@ -162,22 +162,21 @@ pub(crate) fn start(arguments: &Arguments) -> Result<Started, Stop> {
                 .map(|store| Path::new(store).join(name))
         })
     };
-    let options = HostOptions {
-        package_dir: arguments.store.as_ref().map(Into::into),
-        base_nodes: arguments.base_nodes,
-        plugin_data_dir: beside(&arguments.plugin_data, "data"),
-        state_dir: beside(&arguments.state, "state"),
-        plugin_http: Some(std::sync::Arc::new(orange_host::PluginHttp(
+    let options = HostOptions::default()
+        .with_package_dir(arguments.store.as_ref().map(Into::into))
+        .with_base_nodes(arguments.base_nodes)
+        .with_plugin_data_dir(beside(&arguments.plugin_data, "data"))
+        .with_state_dir(beside(&arguments.state, "state"))
+        .with_plugin_http(Some(std::sync::Arc::new(orange_host::PluginHttp(
             orange_net::fetch_parts,
-        ))),
-        plugin_data_quota: arguments.plugin_quota,
-        plugin_http_hosts: (!arguments.plugin_hosts.is_empty())
-            .then(|| arguments.plugin_hosts.clone()),
-        secrets: Some(std::sync::Arc::new(orange_vault::OsVault::new(
+        ))))
+        .with_plugin_data_quota(arguments.plugin_quota)
+        .with_plugin_http_hosts(
+            (!arguments.plugin_hosts.is_empty()).then(|| arguments.plugin_hosts.clone()),
+        )
+        .with_secrets(Some(std::sync::Arc::new(orange_vault::OsVault::new(
             VAULT_SERVICE,
-        ))),
-        ..HostOptions::default()
-    };
+        ))));
     let (mut host, events) =
         Host::with_services(options, services).map_err(|error| error.to_string())?;
     for (file, error) in host.not_restored() {

@@ -2422,11 +2422,7 @@ mod tests {
         assert!(!cache.get(&host, "disparador", "en", &[]).groups.is_empty());
         // Registry generations are process-unique, including when one editor is
         // reused with another host. Old provider labels must not survive that switch.
-        let (core, _events) = Host::new(HostOptions {
-            base_nodes: false,
-            ..Default::default()
-        })
-        .unwrap();
+        let (core, _events) = Host::new(HostOptions::default().with_base_nodes(false)).unwrap();
         assert_ne!(core.registry().generation(), host.registry().generation());
         assert_ne!(palette(&core, ""), palette(&host, ""));
         assert_eq!(cache.get(&core, "", "en", &[]).groups, palette(&core, ""));

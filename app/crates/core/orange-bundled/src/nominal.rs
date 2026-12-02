@@ -14,39 +14,19 @@ use serde_json::json;
 use crate::collections::{check, some};
 use crate::{BindingError, CatalogError, KernelError, MathPackage};
 
-/// Record and enum nodes. Each names its nominal type (and field or variant) in config.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NominalOperation {
-    MakeRecord,
-    GetField,
-    SetField,
-    MakeEnum,
-    EnumPayload,
+operation_catalog! {
+    /// Record and enum nodes. Each names its nominal type (and field or variant) in config.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum NominalOperation {
+        MakeRecord => "org.orange.collections/make-record",
+        GetField => "org.orange.collections/get-field",
+        SetField => "org.orange.collections/set-field",
+        MakeEnum => "org.orange.collections/make-enum",
+        EnumPayload => "org.orange.collections/enum-payload",
+    }
 }
 
 impl NominalOperation {
-    pub const ALL: [Self; 5] = [
-        Self::MakeRecord,
-        Self::GetField,
-        Self::SetField,
-        Self::MakeEnum,
-        Self::EnumPayload,
-    ];
-
-    pub const fn definition_id(self) -> &'static str {
-        match self {
-            Self::MakeRecord => "org.orange.collections/make-record",
-            Self::GetField => "org.orange.collections/get-field",
-            Self::SetField => "org.orange.collections/set-field",
-            Self::MakeEnum => "org.orange.collections/make-enum",
-            Self::EnumPayload => "org.orange.collections/enum-payload",
-        }
-    }
-
-    pub fn from_definition_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.definition_id() == id)
-    }
-
     pub const fn access(self) -> NominalAccess {
         match self {
             Self::MakeRecord => NominalAccess::MakeRecord,

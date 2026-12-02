@@ -13,63 +13,27 @@ use serde_json::json;
 
 use crate::{BindingError, CatalogError, KernelError, MathPackage};
 
-/// Integer-only pure operations. Every output is `result: $T`; shift counts are u32.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IntegerOperation {
-    Remainder,
-    Modulo,
-    Negate,
-    Absolute,
-    Minimum,
-    Maximum,
-    Clamp,
-    BitAnd,
-    BitOr,
-    BitXor,
-    BitNot,
-    ShiftLeft,
-    ShiftRight,
+operation_catalog! {
+    /// Integer-only pure operations. Every output is `result: $T`; shift counts are u32.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum IntegerOperation {
+        Remainder => "org.orange.math/remainder",
+        Modulo => "org.orange.math/modulo",
+        Negate => "org.orange.math/negate",
+        Absolute => "org.orange.math/absolute",
+        Minimum => "org.orange.math/minimum",
+        Maximum => "org.orange.math/maximum",
+        Clamp => "org.orange.math/clamp",
+        BitAnd => "org.orange.math/bit-and",
+        BitOr => "org.orange.math/bit-or",
+        BitXor => "org.orange.math/bit-xor",
+        BitNot => "org.orange.math/bit-not",
+        ShiftLeft => "org.orange.math/shift-left",
+        ShiftRight => "org.orange.math/shift-right",
+    }
 }
 
 impl IntegerOperation {
-    pub const ALL: [Self; 13] = [
-        Self::Remainder,
-        Self::Modulo,
-        Self::Negate,
-        Self::Absolute,
-        Self::Minimum,
-        Self::Maximum,
-        Self::Clamp,
-        Self::BitAnd,
-        Self::BitOr,
-        Self::BitXor,
-        Self::BitNot,
-        Self::ShiftLeft,
-        Self::ShiftRight,
-    ];
-
-    pub const fn definition_id(self) -> &'static str {
-        match self {
-            Self::Remainder => "org.orange.math/remainder",
-            Self::Modulo => "org.orange.math/modulo",
-            Self::Negate => "org.orange.math/negate",
-            Self::Absolute => "org.orange.math/absolute",
-            Self::Minimum => "org.orange.math/minimum",
-            Self::Maximum => "org.orange.math/maximum",
-            Self::Clamp => "org.orange.math/clamp",
-            Self::BitAnd => "org.orange.math/bit-and",
-            Self::BitOr => "org.orange.math/bit-or",
-            Self::BitXor => "org.orange.math/bit-xor",
-            Self::BitNot => "org.orange.math/bit-not",
-            Self::ShiftLeft => "org.orange.math/shift-left",
-            Self::ShiftRight => "org.orange.math/shift-right",
-        }
-    }
-
-    pub fn from_definition_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.definition_id() == id)
-    }
-
     /// Strict executable input order. Every input except `count` has type `$T`.
     pub const fn input_ports(self) -> &'static [&'static str] {
         match self {

@@ -159,7 +159,7 @@ measurement and the Git workflow.
 | [20 Value checkpoints](docs/20-value-checkpoints.md) | Persistent value format |
 | [22 Editor design](docs/22-editor-design.md) | Editor interaction and visual rules |
 
-[Contributing](CONTRIBUTING.md) and [agent instructions](AGENTS.md) describe how to work
+[Changelog](CHANGELOG.md) lists what each release changed. [Contributing](CONTRIBUTING.md) and [agent instructions](AGENTS.md) describe how to work
 in this repository.
 
 ## License
