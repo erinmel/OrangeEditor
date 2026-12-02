@@ -124,7 +124,7 @@ pub use orange_model::id::{ConnectionId, EdgeId, PortKey};
 pub use orange_model::id::{EventDeclId, GraphId, NodeId, TypeDeclId, TypeExpr, VariableId};
 pub use orange_model::validation::{Diagnostic, EditStats, SessionWork, Severity};
 pub use orange_packages::{
-    About, FeedError, PackageKey, PackageManifest, Release, UpdateFeed, UpdateSource,
+    About, FeedError, PackageId, PackageKey, PackageManifest, Release, UpdateFeed, UpdateSource,
 };
 pub use orange_runtime::EffectLease;
 pub use orange_runtime::{

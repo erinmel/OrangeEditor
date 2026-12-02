@@ -7,6 +7,7 @@ mod commands;
 mod console;
 mod credentials;
 mod names;
+mod new;
 mod updates;
 
 use commands::*;
@@ -32,6 +33,7 @@ usage:
   orange bind  <graph.json>... [--package <file.orangeplug>]... [--store <dir>]
   orange preview <graph.json> [<node> <port>]... [--package <file.orangeplug>]... [--store <dir>]
   orange pack  <package-dir> <out.orangeplug>
+  orange new plugin <package-id> <dir>
   orange nodes [--json] [--package <file.orangeplug>]... [--store <dir>]
   orange packages [--store <dir>]
   orange enable <package-id> --store <dir>
@@ -92,6 +94,9 @@ A package that names a signing key is updated only from a feed that key signed; 
 `--signed-only` a package that names no key is not updated at all. A
 newer native plugin library built for this program replaces the loaded one in its
 `--plugins` directory and loads at the next start. Packages are installed at your own risk: their code is not reviewed.
+
+`new plugin` makes a native plugin crate with one example node in an empty or new
+directory, ready for `cargo build --release` and `--plugins`.
 
 `nodes` lists every node a graph can use: its ID and version, its name, its category
 and the package that implements it. `devices` lists the audio devices an audio
@@ -286,6 +291,7 @@ fn command(words: &[String]) -> Result<ExitCode, Stop> {
     match name {
         "oauth" => return oauth(rest).map(|()| ExitCode::SUCCESS),
         "pack" => return pack(rest).map(|()| ExitCode::SUCCESS),
+        "new" => return new::new(rest).map(|()| ExitCode::SUCCESS),
         "devices" => return devices().map(|()| ExitCode::SUCCESS),
         "feed" => return Ok(feed_command(rest)),
         "secret" => return Ok(secret(rest)),
