@@ -1,6 +1,8 @@
 //! A graph sends on a declared WebSocket connection and is triggered by what arrives.
 use orange_testkit::{WAIT, activation, core, edge, id, node, until};
 use std::net::TcpListener;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use orange_host::{FlowId, Host, HostOptions, RunState, Value, VariableId};
@@ -15,12 +17,24 @@ const CONNECTION: &str = "40000000-0000-4000-8000-000000000001";
 
 /// Greets each client with `hello`, then answers every text with `echo:<text>`.
 fn server() -> String {
+    serve(None)
+}
+
+/// A server like [`server`] whose first connection sends its greeting only once `go`
+/// receives, so a test can be observing before the greeting arrives.
+fn serve(go: Option<Receiver<()>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let go = Arc::new(Mutex::new(go));
     let _ = std::thread::spawn(move || {
         for stream in listener.incoming() {
+            let go = Arc::clone(&go);
             let _ = std::thread::spawn(move || {
                 let mut socket = tungstenite::accept(stream.unwrap()).unwrap();
+                let wait = go.lock().unwrap().take();
+                if let Some(wait) = wait {
+                    let _ = wait.recv_timeout(WAIT);
+                }
                 socket.send(Message::text("hello")).unwrap();
                 while let Ok(message) = socket.read() {
                     if let Message::Text(text) = message {
@@ -332,9 +346,13 @@ fn a_trigger_made_without_code_fires_on_messages_from_the_connection_its_use_nam
         "On chat message"
     );
 
+    // The greeting waits until the flow is observed: a port value is only reported for
+    // turns that run while the flow is observed.
+    let (go, wait) = std::sync::mpsc::channel();
+    let url = serve(Some(wait));
     let mut document = GraphDocument::new("20000000-0000-4000-8000-000000000001".parse().unwrap());
     let decl = serde_json::from_value(json!({"id": CONNECTION, "name": "peer",
-        "adapter": orange_net::WS_ADAPTER, "scope": "graph", "settings": {"url": server()}}))
+        "adapter": orange_net::WS_ADAPTER, "scope": "graph", "settings": {"url": url}}))
     .unwrap();
     let _ = document
         .apply([DocCommand::UpsertConnection(decl)])
@@ -367,6 +385,7 @@ fn a_trigger_made_without_code_fires_on_messages_from_the_connection_its_use_nam
 
     let flow = host.open(&text).unwrap();
     host.observe(flow, true).unwrap();
+    go.send(()).unwrap();
     until("the server's greeting", || {
         reply(&host, flow).as_deref() == Some("hello")
     });
