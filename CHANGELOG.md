@@ -14,6 +14,9 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Added
 
+- `orange new plugin <package-id> <dir>` makes a native plugin crate with one example
+  node, its Spanish text, and the release's toolchain and lockfile, ready to build.
+- `orange_host::PackageId` is re-exported, to check a package ID.
 - `Names::of_document_without_ids` for front ends that show node names without ID endings.
 - Comments on the canvas, and a system status view in the desktop app (#217).
 - Unsigned stable releases: `unsigned_stable` in `.github/release.json`.

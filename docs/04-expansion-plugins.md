@@ -306,7 +306,10 @@ directory in name order and reports each result separately. The application pass
 the packages to `Host::with_services`, so a loaded plugin's nodes, triggers and
 connection kinds behave exactly like built-in ones and are listed by `Host::nodes` and
 `Host::packages`. The `orange` command takes `--plugins <dir>`.
-`app/crates/dev/orange-plugin-example` is a complete plugin with one node. Limits: the ABI
+`app/crates/dev/orange-plugin-example` is a complete plugin with one node, and
+`orange new plugin <package-id> <dir>` makes a new plugin crate like it, depending on
+`orange-sdk` at the running release's tag and starting from that release's toolchain
+file and lockfile, so it builds with the versions the ABI needs. Limits: the ABI
 text cannot detect different dependency versions or features, so a plugin must be
 built with the application's lockfile; a panic across an exported C ABI or a process
 abort ends the process. The host contains ordinary Rust unwinds at compilation,
