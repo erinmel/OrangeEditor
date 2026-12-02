@@ -155,8 +155,11 @@ reaches this computer and the local network over `http://` or `https://`:
 `localhost` and names under it, `.local` names, and address literals that are
 unspecified, loopback, private (10/8, 172.16/12, 192.168/16), shared (100.64/10),
 link-local or broadcast IPv4, or unspecified, loopback, unique-local `fc00::/7`,
-link-local or site-local IPv6, or IPv6 forms embedding such an IPv4 address
-(`orange_guest::is_local`, `is_local_address`). `http` alone reaches only public
+link-local or site-local IPv6, local-use NAT64 `64:ff9b:1::/48`, or IPv6 forms that
+carry such an IPv4 address: mapped, compatible, NAT64 `64:ff9b::/96` and 6to4
+`2002::/16`, which a gateway delivers to that IPv4 address (2026-12-02)
+(`orange_guest::is_local`, `is_local_address`). Multicast addresses are in neither
+reach. `http` alone reaches only public
 `https://` addresses: never a local name or literal, whatever the host list says, and
 the host list never limits `http-local`. The engine passes the client the request's
 `Reach` (2026-11-26), and the client connects only to resolved addresses that reach
