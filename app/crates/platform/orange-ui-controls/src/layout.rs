@@ -476,8 +476,14 @@ impl ToolbarSetting<'_> {
                 }
             },
         );
-        let (grip, label) = leading.expect("settings row draws leading controls");
-        let move_button = move_button.expect("settings row draws trailing controls");
+        #[expect(
+            clippy::expect_used,
+            reason = "both closures above always run and set their controls"
+        )]
+        let ((grip, label), move_button) = (
+            leading.expect("settings row draws leading controls"),
+            move_button.expect("settings row draws trailing controls"),
+        );
         ToolbarSettingResponse {
             rect,
             grip,

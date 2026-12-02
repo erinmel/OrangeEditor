@@ -4,6 +4,7 @@
 //! `orange-editor-ui` in it. Everything the editor does goes through the host; this
 //! file adds only what a desktop program has: a window, files named on the command
 //! line or chosen in the system's file dialogs, and the built-in service packages.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 #[cfg(test)]
 mod automation;
 #[cfg(test)]

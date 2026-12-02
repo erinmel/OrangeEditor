@@ -7,6 +7,7 @@
 //!
 //! This crate is a host boundary. Graph-core crates never depend on it, and no
 //! Wasmtime type is part of the graph model.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod access;
 mod cancellation;

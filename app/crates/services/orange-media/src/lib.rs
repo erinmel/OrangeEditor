@@ -8,6 +8,7 @@
 //!
 //! The crate depends on no UI toolkit. Frames are straight RGBA8; hosts upload them as
 //! textures. Capture and decoding run on worker threads and never block the caller.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
