@@ -55,6 +55,9 @@ pub enum MediaError {
     NoFrames,
     /// Another application holds the camera.
     InUse,
+    /// The camera offers no video format with exactly this size and frame rate. Ask
+    /// [`camera_modes`] for the ones it does offer.
+    UnsupportedMode(CameraMode),
     /// The operating system refused an operation. `detail` is its message.
     System {
         operation: &'static str,
@@ -78,6 +81,13 @@ impl fmt::Display for MediaError {
             Self::NoFrames => {
                 f.write_str("no camera frames arrived; check the camera privacy settings")
             }
+            Self::UnsupportedMode(mode) => write!(
+                f,
+                "the camera does not offer {}×{} at {} fps",
+                mode.width,
+                mode.height,
+                mode.fps()
+            ),
             Self::System { operation, detail } => write!(f, "{operation} failed: {detail}"),
         }
     }
@@ -106,12 +116,117 @@ pub fn cameras() -> Result<Vec<CameraInfo>, MediaError> {
     }
 }
 
-/// Limits for captured frames, so previews stay cheap to upload.
+/// A video format a camera delivers: a frame size and a frame rate, as the device
+/// reports them. [`camera_modes`] lists the ones a camera supports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CameraMode {
+    pub width: u32,
+    pub height: u32,
+    /// The frame rate is `fps_numerator / fps_denominator`, such as 30000 / 1001.
+    pub fps_numerator: u32,
+    pub fps_denominator: u32,
+}
+
+impl CameraMode {
+    /// Frames per second, such as 29.97.
+    pub fn fps(&self) -> f32 {
+        self.fps_numerator as f32 / self.fps_denominator.max(1) as f32
+    }
+
+    /// Whether both modes have the same size and the same frame rate, comparing
+    /// rates as fractions so 30/1 matches 60/2.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "only native backends match camera modes")
+    )]
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            && u64::from(self.fps_numerator) * u64::from(other.fps_denominator.max(1))
+                == u64::from(other.fps_numerator) * u64::from(self.fps_denominator.max(1))
+    }
+}
+
+/// Sorts modes largest first and, for one size, fastest first, dropping repeats.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only native backends list camera modes")
+)]
+pub(crate) fn sorted_modes(mut modes: Vec<CameraMode>) -> Vec<CameraMode> {
+    modes.retain(|mode| {
+        mode.width > 0 && mode.height > 0 && mode.fps_numerator > 0 && mode.fps_denominator > 0
+    });
+    modes.sort_by(|a, b| {
+        let pixels = |mode: &CameraMode| u64::from(mode.width) * u64::from(mode.height);
+        pixels(b).cmp(&pixels(a)).then(b.width.cmp(&a.width)).then(
+            (u64::from(b.fps_numerator) * u64::from(a.fps_denominator))
+                .cmp(&(u64::from(a.fps_numerator) * u64::from(b.fps_denominator))),
+        )
+    });
+    modes.dedup_by(|later, earlier| later.same_as(earlier));
+    modes
+}
+
+#[cfg(test)]
+#[test]
+fn camera_modes_sort_largest_then_fastest_without_repeats() {
+    let mode = |width, height, fps_numerator, fps_denominator| CameraMode {
+        width,
+        height,
+        fps_numerator,
+        fps_denominator,
+    };
+    let modes = sorted_modes(vec![
+        mode(640, 480, 30, 1),
+        mode(1920, 1080, 5, 1),
+        mode(1920, 1080, 30, 1),
+        mode(1920, 1080, 60, 2),
+        mode(2560, 1472, 2, 1),
+        mode(640, 480, 0, 1),
+    ]);
+    assert_eq!(
+        modes,
+        [
+            mode(2560, 1472, 2, 1),
+            mode(1920, 1080, 30, 1),
+            mode(1920, 1080, 5, 1),
+            mode(640, 480, 30, 1),
+        ]
+    );
+    assert_eq!(mode(1280, 720, 30_000, 1001).fps(), 30_000.0 / 1001.0);
+    assert_eq!(
+        MediaError::UnsupportedMode(mode(2560, 1440, 200, 1)).to_string(),
+        "the camera does not offer 2560×1440 at 200 fps"
+    );
+}
+
+/// Lists the video modes `camera` supports, largest first and, for one size, fastest
+/// first. Each pair of size and rate appears once, whatever pixel formats carry it.
+pub fn camera_modes(camera: &CameraInfo) -> Result<Vec<CameraMode>, MediaError> {
+    #[cfg(windows)]
+    {
+        media_foundation::camera_modes(camera).map(sorted_modes)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = camera;
+        Err(MediaError::Unsupported)
+    }
+}
+
+/// How to open a camera, and limits for captured frames so previews stay cheap to
+/// upload. Start from [`CameraOptions::default`] or [`CameraOptions::NATIVE`] and use
+/// the `with_` methods, so new options do not break hosts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CameraOptions {
-    /// Frames larger than this are scaled down to fit, keeping their aspect ratio.
+    /// Frames larger than this are scaled down to fit, keeping their aspect ratio. Not
+    /// applied when `mode` is set.
     pub max_width: usize,
     pub max_height: usize,
+    /// A mode from [`camera_modes`] to open exactly, without scaling frames. `None`
+    /// picks one automatically within the size limits.
+    pub mode: Option<CameraMode>,
 }
 
 impl Default for CameraOptions {
@@ -119,16 +234,27 @@ impl Default for CameraOptions {
         Self {
             max_width: 1280,
             max_height: 720,
+            mode: None,
         }
     }
 }
 
 impl CameraOptions {
-    /// Use the highest native camera resolution, without resizing frames.
+    /// The largest native resolution that still delivers smooth video, without
+    /// resizing frames. A slow still-photo mode is used only when the camera offers
+    /// nothing at 24 fps or more.
     pub const NATIVE: Self = Self {
         max_width: usize::MAX,
         max_height: usize::MAX,
+        mode: None,
     };
+
+    /// Opens exactly `mode`, or picks one automatically when it is `None`.
+    #[must_use]
+    pub fn with_mode(mut self, mode: Option<CameraMode>) -> Self {
+        self.mode = mode;
+        self
+    }
 }
 
 /// Shared between a camera and its capture thread.

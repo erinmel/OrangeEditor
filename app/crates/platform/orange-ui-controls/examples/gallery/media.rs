@@ -13,7 +13,7 @@ use orange_ui_controls::{
 };
 
 use super::{
-    desktop_media::{self, CameraDevice, CameraStream, VideoClip},
+    desktop_media::{self, CameraDevice, CameraMode, CameraStream, VideoClip},
     playback::Playback,
     recording::{self, AudioDevices, Recording},
 };
@@ -216,7 +216,10 @@ pub(super) struct Media {
     camera: CameraPreview,
     capture: CameraCapture,
     camera_source: CameraSource,
-    full_camera_resolution: bool,
+    /// The chosen camera mode; `None` opens the largest smooth one.
+    camera_mode: Option<CameraMode>,
+    /// The modes of the last camera opened, which the mode choice lists.
+    camera_modes: Option<(CameraDevice, Vec<CameraMode>)>,
     devices: Vec<CameraDevice>,
     discover: Loading<Vec<CameraDevice>>,
     camera_scan_at: f64,
@@ -297,7 +300,6 @@ impl Media {
         Self {
             video_volume: 0.75,
             video_rate: 1.0,
-            full_camera_resolution: true,
             recorder: VoiceRecorder::default().with_limit(Duration::from_secs(30)),
             ..Self::default()
         }
@@ -335,7 +337,14 @@ impl Media {
         }
         if let Some(result) = take_result(&mut self.camera_loading) {
             match result {
-                Ok(stream) => self.camera_stream = stream,
+                Ok(stream) => {
+                    if let (Some(stream), CameraSource::Device(device)) =
+                        (&stream, &self.camera_source)
+                    {
+                        self.camera_modes = Some((device.clone(), stream.modes.clone()));
+                    }
+                    self.camera_stream = stream;
+                }
                 Err(error) => self.camera_failed(ctx, error),
             }
         }
@@ -669,15 +678,10 @@ impl Media {
         if let Some(source) = chosen {
             self.select_camera(ui.ctx(), source);
         }
-        if let CameraSource::Device(device) = &self.camera_source
-            && super::check(
-                ui,
-                &mut self.full_camera_resolution,
-                "Full camera resolution",
-            )
-            .changed()
+        if let CameraSource::Device(device) = self.camera_source.clone()
+            && self.camera_mode_choice(ui, &device)
         {
-            self.select_camera(ui.ctx(), CameraSource::Device(device.clone()));
+            self.select_camera(ui.ctx(), CameraSource::Device(device));
         }
         if let Some([width, height]) = self.camera.frame_size() {
             ui.weak(format!("{width} × {height}"));
@@ -705,6 +709,39 @@ impl Media {
         }
     }
 
+    /// A choice of "Automatic" and the modes the camera reports, so only real
+    /// combinations of size and frame rate can be picked. Returns whether it changed.
+    fn camera_mode_choice(&mut self, ui: &mut Ui, device: &CameraDevice) -> bool {
+        let modes = match &self.camera_modes {
+            Some((listed, modes)) if listed == device => modes.as_slice(),
+            _ => &[],
+        };
+        let labels: Vec<String> = modes.iter().map(desktop_media::mode_label).collect();
+        let mut options = vec![(None, "Automatic")];
+        options.extend(
+            modes
+                .iter()
+                .zip(&labels)
+                .map(|(mode, label)| (Some(*mode), label.as_str())),
+        );
+        let current = options
+            .iter()
+            .find(|(mode, _)| *mode == self.camera_mode)
+            .map_or("Automatic", |(_, label)| *label);
+        let label = ui.label("Camera mode");
+        orange_ui_controls::select_sized(
+            ui,
+            orange_ui_controls::Surface::Card,
+            ui.scope_id().with("camera-mode"),
+            &mut self.camera_mode,
+            current,
+            &options,
+            Some(ui.available_width().min(240.0)),
+        )
+        .labelled_by(label.id)
+        .changed()
+    }
+
     fn camera_failed(&mut self, ctx: &egui::Context, error: String) {
         let CameraSource::Device(device) = self.camera_source.clone() else {
             return;
@@ -724,6 +761,16 @@ impl Media {
             CameraSource::Device(device) => Some(device.clone()),
             _ => None,
         };
+        if let Some(device) = &device
+            && self
+                .camera_modes
+                .as_ref()
+                .is_none_or(|(listed, _)| listed != device)
+        {
+            // Another camera's modes would not fit this one.
+            self.camera_mode = None;
+            self.camera_modes = None;
+        }
         self.camera_source = source;
         let stream = self.camera_stream.take();
         let opening = self.camera_loading.take();
@@ -731,7 +778,7 @@ impl Media {
             return;
         }
         let repaint = ctx.clone();
-        let full_resolution = self.full_camera_resolution;
+        let mode = self.camera_mode;
         self.camera_loading = load(ctx, move || {
             drop(stream);
             if let Some(opening) = opening {
@@ -739,7 +786,7 @@ impl Media {
                 drop(opening.recv());
             }
             device
-                .map(|device| CameraStream::start(&device, &repaint, full_resolution))
+                .map(|device| CameraStream::start(&device, &repaint, mode))
                 .transpose()
         });
     }

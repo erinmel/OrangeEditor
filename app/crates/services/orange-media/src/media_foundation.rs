@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFAttributes, IMFMediaSource, IMFSample, IMFSourceReader,
+    IMFActivate, IMFAttributes, IMFMediaSource, IMFMediaType, IMFSample, IMFSourceReader,
     MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, MF_E_HW_MFT_FAILED_START_STREAMING,
@@ -35,7 +35,9 @@ use windows::Win32::System::Com::{
 use windows_core::{GUID, HSTRING, PWSTR};
 
 use crate::convert::{bgrx_to_rgba, fit_into, mono_resampled};
-use crate::{CameraInfo, CameraOptions, DecodeOptions, Feed, Frame, MediaError, VideoPreview};
+use crate::{
+    CameraInfo, CameraMode, CameraOptions, DecodeOptions, Feed, Frame, MediaError, VideoPreview,
+};
 
 const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const FIRST_AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
@@ -257,8 +259,8 @@ fn display_layout(reader: &IMFSourceReader, mut layout: Layout) -> Layout {
             }
             let x = i16::from_le_bytes([area[2], area[3]]);
             let y = i16::from_le_bytes([area[6], area[7]]);
-            let width = i32::from_le_bytes(area[8..12].try_into().unwrap());
-            let height = i32::from_le_bytes(area[12..16].try_into().unwrap());
+            let width = i32::from_le_bytes([area[8], area[9], area[10], area[11]]);
+            let height = i32::from_le_bytes([area[12], area[13], area[14], area[15]]);
             if x >= 0
                 && y >= 0
                 && width > 0
@@ -349,28 +351,16 @@ pub(crate) fn capture(
     let (ready, opened) = mpsc::sync_channel(1);
     let thread = std::thread::spawn(move || {
         let opened = Session::start().and_then(|session| {
-            let device = devices()?
-                .into_iter()
-                .find(|device| {
-                    string(
-                        device,
-                        &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-                    )
-                    .ok()
-                        == Some(id.clone())
-                })
-                .ok_or(MediaError::Stopped)?;
-            // SAFETY: activation creates the device's media source for this thread.
-            let source: IMFMediaSource =
-                unsafe { device.ActivateObject() }.map_err(system("Opening the camera"))?;
-            let attributes = reader_attributes()?;
-            // SAFETY: the source and attributes are live objects of this thread.
-            let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source, &attributes) }
-                .map_err(system("Opening the camera"))?;
-            select_only(&reader, FIRST_VIDEO).map_err(system("Opening the camera"))?;
-            let layout =
-                camera_layout(&reader, options).map_err(system("Choosing a camera format"))?;
-            Ok((session, device, reader, layout))
+            let (device, reader) = open_camera(&id)?;
+            match camera_layout(&reader, options) {
+                Ok(layout) => Ok((session, device, reader, layout)),
+                Err(error) => {
+                    drop(reader);
+                    // SAFETY: releases the device source this thread activated.
+                    let _ = unsafe { device.ShutdownObject() };
+                    Err(error)
+                }
+            }
         });
         let (session, device, reader, mut layout) = match opened {
             Ok(opened) => {
@@ -404,7 +394,8 @@ pub(crate) fn capture(
                 layout = changed;
             }
             if let Some(image) = sample.as_ref().and_then(|sample| frame(sample, &layout)) {
-                let image = if image.width > options.max_width || image.height > options.max_height
+                let image = if options.mode.is_none()
+                    && (image.width > options.max_width || image.height > options.max_height)
                 {
                     fit_into(&image, options.max_width, options.max_height, false)
                 } else {
@@ -431,6 +422,100 @@ pub(crate) fn capture(
             Err(MediaError::Stopped)
         }
     }
+}
+
+/// Activates the camera with this device path and opens a reader on its video stream.
+fn open_camera(id: &str) -> Result<(IMFActivate, IMFSourceReader), MediaError> {
+    let device = devices()?
+        .into_iter()
+        .find(|device| {
+            string(
+                device,
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+            )
+            .is_ok_and(|path| path == id)
+        })
+        .ok_or(MediaError::Stopped)?;
+    // SAFETY: activation creates the device's media source for this thread.
+    let source: IMFMediaSource =
+        unsafe { device.ActivateObject() }.map_err(system("Opening the camera"))?;
+    let reader = reader_attributes().and_then(|attributes| {
+        // SAFETY: the source and attributes are live objects of this thread.
+        let reader = unsafe { MFCreateSourceReaderFromMediaSource(&source, &attributes) }
+            .map_err(system("Opening the camera"))?;
+        select_only(&reader, FIRST_VIDEO).map_err(system("Opening the camera"))?;
+        Ok(reader)
+    });
+    match reader {
+        Ok(reader) => Ok((device, reader)),
+        Err(error) => {
+            // SAFETY: releases the device source activated above.
+            let _ = unsafe { device.ShutdownObject() };
+            Err(error)
+        }
+    }
+}
+
+/// One native video type of the camera: its mode and pixel format preference, 2 for
+/// uncompressed NV12 or YUY2, 1 for MJPEG and 0 for anything else.
+struct NativeType {
+    media_type: IMFMediaType,
+    mode: CameraMode,
+    kind: u8,
+}
+
+fn native_types(reader: &IMFSourceReader) -> Vec<NativeType> {
+    let mut types = Vec::new();
+    for index in 0.. {
+        // SAFETY: indexes past the last type return MF_E_NO_MORE_TYPES, which ends the loop.
+        let Ok(media_type) = (unsafe { reader.GetNativeMediaType(FIRST_VIDEO, index) }) else {
+            break;
+        };
+        // SAFETY: the GUIDs are static constants.
+        let (subtype, size, rate) = unsafe {
+            (
+                media_type.GetGUID(&MF_MT_SUBTYPE).unwrap_or_default(),
+                media_type.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or_default(),
+                media_type.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or_default(),
+            )
+        };
+        // Both attributes pack two 32-bit values: width and height, numerator and
+        // denominator.
+        let mode = CameraMode {
+            width: (size >> 32) as u32,
+            height: size as u32,
+            fps_numerator: (rate >> 32) as u32,
+            fps_denominator: rate as u32,
+        };
+        let kind = match subtype {
+            subtype if subtype == MFVideoFormat_NV12 || subtype == MFVideoFormat_YUY2 => 2,
+            subtype if subtype == MFVideoFormat_MJPG => 1,
+            _ => 0,
+        };
+        if mode.width > 0 && mode.height > 0 {
+            types.push(NativeType {
+                media_type,
+                mode,
+                kind,
+            });
+        }
+    }
+    types
+}
+
+pub(crate) fn camera_modes(camera: &CameraInfo) -> Result<Vec<CameraMode>, MediaError> {
+    let id = camera.id.clone();
+    on_worker(move || {
+        let (device, reader) = open_camera(&id)?;
+        let modes = native_types(&reader)
+            .into_iter()
+            .map(|native| native.mode)
+            .collect();
+        drop(reader);
+        // SAFETY: releases the device source this worker activated.
+        let _ = unsafe { device.ShutdownObject() };
+        Ok(modes)
+    })
 }
 
 fn layout_of(reader: &IMFSourceReader) -> windows_core::Result<Layout> {
@@ -747,43 +832,47 @@ fn decode_audio(url: &HSTRING, options: DecodeOptions) -> Result<Vec<f32>, Media
 }
 
 /// Prefers a smooth preview and then detail within its upload budget. MJPEG is
-/// a useful option on USB cameras that only offer HD at 30 fps with compression.
-fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> windows_core::Result<Layout> {
-    let mut modes = Vec::new();
-    for index in 0.. {
-        // SAFETY: indexes past the last type return MF_E_NO_MORE_TYPES, which ends the loop.
-        let Ok(native) = (unsafe { reader.GetNativeMediaType(FIRST_VIDEO, index) }) else {
-            break;
-        };
-        // SAFETY: the GUIDs are static constants.
-        let (subtype, size, rate) = unsafe {
-            (
-                native.GetGUID(&MF_MT_SUBTYPE).unwrap_or_default(),
-                native.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or_default(),
-                native.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or_default(),
-            )
-        };
-        let (width, height) = ((size >> 32) as usize, (size & 0xffff_ffff) as usize);
-        let kind = match subtype {
-            subtype if subtype == MFVideoFormat_NV12 || subtype == MFVideoFormat_YUY2 => 2,
-            subtype if subtype == MFVideoFormat_MJPG => 1,
-            _ => 0,
-        };
-        if width > 0 && height > 0 {
-            modes.push((camera_mode_rank(options, width, height, rate, kind), native));
+/// a useful option on USB cameras that only offer HD at 30 fps with compression. An
+/// explicit mode is used exactly or not at all.
+fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> Result<Layout, MediaError> {
+    let choose = system("Choosing a camera format");
+    let mut types = native_types(reader);
+    if let Some(mode) = options.mode {
+        types.retain(|native| native.mode.same_as(&mode));
+        if types.is_empty() {
+            return Err(MediaError::UnsupportedMode(mode));
         }
+        types.sort_by_key(|native| std::cmp::Reverse(native.kind));
+        let mut failure = None;
+        for native in types {
+            // SAFETY: this is one of the stream's native types.
+            let accepted =
+                unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native.media_type) }
+                    .and_then(|()| rgb32(reader));
+            match accepted {
+                Ok(layout) => return Ok(layout),
+                Err(error) => failure = Some(error),
+            }
+        }
+        return Err(failure.map_or(MediaError::UnsupportedMode(mode), choose));
     }
-    modes.sort_by_key(|(rank, _)| {
-        std::cmp::Reverse((
-            if options == CameraOptions::NATIVE {
-                rank.3
-            } else {
-                0
-            },
-            *rank,
-        ))
-    });
-    for (_, native) in modes {
+    let native = options == CameraOptions::NATIVE;
+    let mut ranked: Vec<_> = types
+        .into_iter()
+        .map(|native| {
+            let rank = camera_mode_rank(
+                options,
+                native.mode.width as usize,
+                native.mode.height as usize,
+                (u64::from(native.mode.fps_numerator) << 32)
+                    | u64::from(native.mode.fps_denominator),
+                native.kind,
+            );
+            (rank, native.media_type)
+        })
+        .collect();
+    ranked.sort_by_key(|(rank, _)| std::cmp::Reverse(camera_mode_key(native, *rank)));
+    for (_, native) in ranked {
         // SAFETY: this is one of the stream's native types.
         if unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native) }.is_ok()
             && let Ok(layout) = rgb32(reader)
@@ -791,7 +880,20 @@ fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> windows_co
             return Ok(layout);
         }
     }
-    rgb32(reader)
+    rgb32(reader).map_err(choose)
+}
+
+type CameraModeRank = (bool, bool, u64, usize, u8, u64);
+
+/// The order of automatic choices. At native size smooth motion still comes first, so
+/// a slow still-photo mode never wins over a smaller video mode; among smooth modes the
+/// most pixels win, then the usual ranking.
+fn camera_mode_key(native: bool, rank: CameraModeRank) -> (bool, usize, CameraModeRank) {
+    if native {
+        (rank.0, rank.3, rank)
+    } else {
+        (false, 0, rank)
+    }
 }
 
 fn camera_mode_rank(
@@ -800,7 +902,7 @@ fn camera_mode_rank(
     height: usize,
     rate: u64,
     kind: u8,
-) -> (bool, bool, u64, usize, u8, u64) {
+) -> CameraModeRank {
     let fps_milli = (rate >> 32) * 1000 / (rate & 0xffff_ffff).max(1);
     // Treat 29.97 fps as nominal 30 fps, and prefer a smaller upload for oversized modes.
     let cadence = if fps_milli >= 29_900 {
@@ -837,6 +939,26 @@ fn camera_mode_ranking_prefers_motion_and_then_hd_detail() {
     assert!(rank(1280, 720, 30, 1, 2) > rank(1280, 720, 30, 1, 1));
     assert!(rank(1280, 720, 30, 1, 1) > rank(1920, 1080, 30, 1, 1));
     assert!(rank(1920, 1080, 30, 1, 1) > rank(1280, 720, 5, 1, 2));
+
+    let native = |width, height, numerator: u64, denominator: u64, kind| {
+        camera_mode_key(
+            true,
+            camera_mode_rank(
+                CameraOptions::NATIVE,
+                width,
+                height,
+                (numerator << 32) | denominator,
+                kind,
+            ),
+        )
+    };
+    // A C920 offers a 2560x1472 still mode at about 2 fps; full resolution must keep
+    // motion and pick 1080p at 30 fps instead.
+    assert!(native(1920, 1080, 30, 1, 1) > native(2560, 1472, 2, 1, 2));
+    assert!(native(1920, 1080, 30, 1, 1) > native(1280, 720, 30, 1, 2));
+    assert!(native(1920, 1080, 30, 1, 2) > native(1920, 1080, 30, 1, 1));
+    // With no smooth mode at all, the largest slow mode is still the native choice.
+    assert!(native(2560, 1472, 2, 1, 2) > native(1920, 1080, 15, 1, 2));
 }
 
 #[test]

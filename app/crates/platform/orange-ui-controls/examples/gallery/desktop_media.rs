@@ -10,6 +10,7 @@ pub(super) const AUDIO_RATE: u32 = 48_000;
 const PREVIEW_SECONDS: f32 = 30.0;
 
 pub(super) type CameraDevice = orange_media::CameraInfo;
+pub(super) type CameraMode = orange_media::CameraMode;
 
 fn image(frame: &orange_media::Frame) -> ColorImage {
     ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba)
@@ -19,24 +20,41 @@ pub(super) fn devices() -> Result<Vec<CameraDevice>, String> {
     orange_media::cameras().map_err(|error| format!("Cameras: {error}."))
 }
 
-pub(super) struct CameraStream(orange_media::Camera);
+/// "1920×1080 · 30 fps", or "· 7.5 fps" for a fractional rate.
+pub(super) fn mode_label(mode: &CameraMode) -> String {
+    let fps = mode.fps();
+    let rate = if (fps - fps.round()).abs() < 0.01 {
+        format!("{fps:.0}")
+    } else {
+        format!("{fps:.2}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    };
+    format!("{}×{} · {rate} fps", mode.width, mode.height)
+}
+
+pub(super) struct CameraStream {
+    camera: orange_media::Camera,
+    /// The modes the device offers, listed before it was opened.
+    pub modes: Vec<CameraMode>,
+}
 
 impl CameraStream {
+    /// Opens `device` at `mode`, or at its largest smooth mode when `mode` is `None`.
     pub(super) fn start(
         device: &CameraDevice,
         ctx: &Context,
-        full_resolution: bool,
+        mode: Option<CameraMode>,
     ) -> Result<Self, String> {
         let ctx = ctx.clone();
-        let options = if full_resolution {
-            orange_media::CameraOptions::NATIVE
-        } else {
-            orange_media::CameraOptions::default()
-        };
+        // A camera that cannot list its modes still opens automatically.
+        let modes = orange_media::camera_modes(device).unwrap_or_default();
+        let options = orange_media::CameraOptions::NATIVE.with_mode(mode);
         orange_media::Camera::open(device, options, move || {
             ctx.request_repaint();
         })
-        .map(Self)
+        .map(|camera| Self { camera, modes })
         .map_err(|error| {
             let detail = match &error {
                 orange_media::MediaError::System { .. } => {
@@ -49,17 +67,19 @@ impl CameraStream {
     }
 
     pub(super) fn failure(&self) -> Option<String> {
-        self.0.failure().map(|error| format!("Camera: {error}."))
+        self.camera
+            .failure()
+            .map(|error| format!("Camera: {error}."))
     }
 
     pub(super) fn waiting_for_frame(&self) -> bool {
-        self.0.waiting()
+        self.camera.waiting()
     }
 }
 
 impl CameraFrameSource for CameraStream {
     fn latest_frame(&mut self) -> Option<ColorImage> {
-        self.0.take_frame().as_ref().map(image)
+        self.camera.take_frame().as_ref().map(image)
     }
 }
 
@@ -150,4 +170,20 @@ impl VideoClip {
             }
         }
     }
+}
+
+#[test]
+fn camera_mode_labels_show_size_and_a_short_rate() {
+    let mode = |fps_numerator, fps_denominator| CameraMode {
+        width: 1920,
+        height: 1080,
+        fps_numerator,
+        fps_denominator,
+    };
+    assert_eq!(mode_label(&mode(30, 1)), "1920×1080 · 30 fps");
+    assert_eq!(
+        mode_label(&mode(10_000_000, 1_333_333)),
+        "1920×1080 · 7.5 fps"
+    );
+    assert_eq!(mode_label(&mode(30_000, 1001)), "1920×1080 · 29.97 fps");
 }

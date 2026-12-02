@@ -43,6 +43,15 @@ notes explain the first-launch warnings on Windows and macOS.
 - Every bundled operation family declares its nodes in one table
   (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
 - Release qualification of the desktop package on Linux, Windows and macOS (#210–#213).
+- A camera opened at full resolution (`orange_media::CameraOptions::NATIVE`) now picks
+  its largest mode that still delivers smooth video, such as 1920×1080 at 30 fps on a
+  Logitech C920, instead of a still-photo mode at about 2 fps. A camera with no mode
+  of 24 fps or more still opens at its largest size.
+- `orange_media::camera_modes` lists the sizes and frame rates a camera supports, and
+  `CameraOptions::with_mode` opens exactly one of them, without scaling frames. A mode
+  the camera does not offer fails with `MediaError::UnsupportedMode`. The gallery's
+  camera card offers "Automatic" and only those modes, in place of the
+  "Full camera resolution" checkbox.
 
 ### Migration
 
@@ -51,6 +60,10 @@ notes explain the first-launch warnings on Windows and macOS.
   `HostOptions { package_dir: Some(dir), ..HostOptions::default() }` with
   `HostOptions::default().with_package_dir(Some(dir))`; every field has a
   `with_<field>` method, and fields can still be assigned.
+- `orange_media::CameraOptions` is `#[non_exhaustive]` and has a new `mode` field.
+  Replace a struct literal with `CameraOptions::default()` or `CameraOptions::NATIVE`,
+  then `.with_mode(...)` to choose a mode; the size fields can still be assigned.
+  `MediaError` has a new `UnsupportedMode` variant, so exhaustive matches need an arm.
 
 ## 0.1.1-preview
 
