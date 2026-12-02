@@ -36,6 +36,7 @@ impl Control {
     pub fn segmented() -> Self {
         Self::widget("segmented")
     }
+    /// A list that opens on click, for an enumeration with many or long names.
     pub fn dropdown() -> Self {
         Self::widget("dropdown")
     }
@@ -55,6 +56,7 @@ impl Control {
     pub fn range(self, low: f64, high: f64) -> Self {
         self.with("range", json!([low, high]))
     }
+    /// How far one step of a slider or stepper moves the value.
     pub fn step(self, step: f64) -> Self {
         self.with("step", step.into())
     }
@@ -96,6 +98,7 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// A layout with no regions.
     pub fn new() -> Self {
         Self::default()
     }
