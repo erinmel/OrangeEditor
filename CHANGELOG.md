@@ -50,6 +50,13 @@ notes explain the first-launch warnings on Windows and macOS.
   (`operation_catalog!`), so adding a bundled node is one row plus its evaluation.
 - Release qualification of the desktop package on Linux, Windows and macOS (#210–#213).
 
+### Security
+
+- A plugin with only the `http` grant can no longer reach the local network through
+  an IPv6 address a NAT64 or 6to4 gateway translates to a local IPv4 address (such as
+  `64:ff9b::7f00:1` for 127.0.0.1). Those addresses, and local-use NAT64
+  `64:ff9b:1::/48`, now count as local, and multicast addresses are in neither reach.
+
 ### Migration
 
 - `HostOptions` is `#[non_exhaustive]`, so it can gain options in a minor release
