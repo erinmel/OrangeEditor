@@ -94,7 +94,7 @@ Run the graph again and try all three. Then use **Save as** to keep your graph.
 - **Variables keep state.** Actions change them; the value survives between
   activations of the same run.
 
-Next, [repeat an action with a loop](../repeat-with-a-loop/), learn why graphs also
+Next, [make decisions with conditions](../make-decisions/), learn why graphs also
 have [data wires](../data-and-execution/), or [call an HTTP API](../call-an-http-api/)
 from a button.
 

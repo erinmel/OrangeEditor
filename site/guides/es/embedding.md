@@ -22,4 +22,4 @@ Una copia local puede usar `app/crates/platform/orange-host` como dependencia po
 cargo run -p orange-host --example attach --locked
 ```
 
-El [ejemplo completo](@source/app/crates/platform/orange-host/examples/attach.rs) valida, dispara y espera un cambio de variable. Tu aplicación administra ventanas, archivos, credenciales y permisos. Consulta [Rustdoc de orange-host](@shared/api/orange_host/) o [integra el editor egui](../egui/).
+El [ejemplo completo](@source/app/crates/platform/orange-host/examples/attach.rs) valida, dispara y espera un cambio de variable. Tu aplicación administra ventanas, archivos, credenciales y permisos. Consulta [Rustdoc de orange-host](@shared/api/orange_host/) o [integra el editor egui](../egui/). Para ejecutar grafos en tu propio hilo, una vez por fotograma, y darles nodos que lleguen a tu programa, consulta [Ejecuta grafos en un bucle de juego](../game-loop/).

@@ -83,5 +83,6 @@ variable** empieza cada activación desde 1.
 - **Los literales llenan las entradas sin conectar.** Una entrada que fijas en
   **Propiedades** conserva su valor hasta que le conectas algo.
 
-Después, [ejecuta este tipo de grafo desde tu propio programa en Rust](../run-a-graph-from-rust/),
+Después, [lee valores de JSON](../read-json/),
+[ejecuta este tipo de grafo desde tu propio programa en Rust](../run-a-graph-from-rust/),
 o lee por qué los grafos tienen [dos tipos de cables](../data-and-execution/).

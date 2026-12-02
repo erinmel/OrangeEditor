@@ -17,6 +17,7 @@ mod pumped;
 mod replacements;
 mod search;
 mod streams;
+mod tutorials;
 mod types;
 mod wireless;
 mod workspace_events;
