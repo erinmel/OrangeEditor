@@ -127,6 +127,7 @@ A front end embeds the core through `orange-host` alone;
 and the editor's layout, theme, command icon and text hooks.
 A Rust plugin can be a dynamic library built on `orange-sdk`, as
 [orange-plugin-example](app/crates/dev/orange-plugin-example) shows.
+`orange new plugin org.example.tools my-tools` starts one, with an example node.
 
 ## Check it
 
