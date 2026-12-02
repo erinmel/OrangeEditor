@@ -7,10 +7,11 @@ Notable changes to OrangeEditor, newest first. Versions follow
 a patch version does not. Graph and package formats are versioned on their own
 ([12](docs/12-graph-data-structures.md), [04](docs/04-expansion-plugins.md)).
 
-## Unreleased (0.2.0)
+## 0.2.0-preview (2026-12-02)
 
-The first stable release. Desktop packages are not code-signed yet; the release
-notes explain the first-launch warnings on Windows and macOS.
+The first release of the supported embedding API, published as a preview. Desktop
+packages are not code-signed yet; the release notes explain the first-launch
+warnings on Windows and macOS.
 
 ### Added
 
@@ -19,7 +20,7 @@ notes explain the first-launch warnings on Windows and macOS.
 - `orange_host::PackageId` is re-exported, to check a package ID.
 - `Names::of_document_without_ids` for front ends that show node names without ID endings.
 - Comments on the canvas, and a system status view in the desktop app (#217).
-- Unsigned stable releases: `unsigned_stable` in `.github/release.json`.
+- Unsigned stable releases can be enabled with `unsigned_stable` in `.github/release.json`.
 - Tutorials show the example graphs in the editor's own canvas, live in the browser:
   readers pan, zoom and select cards to read Properties, in the page's theme.
 - `orange-host` and `orange-guest` have a default `wasmtime` feature. Without it the
