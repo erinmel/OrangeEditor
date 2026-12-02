@@ -38,6 +38,8 @@ notes explain the first-launch warnings on Windows and macOS.
 
 ### Changed
 
+- CI checks the public API of `orange-host`, `orange-sdk` and `orange-editor-ui`
+  against `app/api`, so each change to the embedding surface is visible in review.
 - Every public item of `orange-kernel` and `orange-sdk` is documented, and both
   crates now warn on missing docs. Every product crate follows the panic policy.
 - Edits on large graphs are about a third faster: the canvas view no longer names
