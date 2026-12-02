@@ -307,9 +307,9 @@ async function renderTutorialGraph(graph, language, exampleSlug = graph) {
 // caption and the linked example stay readable without JavaScript or WebGL.
 function renderGraphView(graph, language, exampleSlug, alt, caption, example) {
   const messages = locales[language].tutorial;
-  const {keep = [], select, panel, empty} = tutorialGraphs[graph] ?? {};
+  const {keep = [], select, panel, empty, tall} = tutorialGraphs[graph] ?? {};
   const back = language === 'es' ? '../../' : '../';
-  const data = {view: graph, graph: back + 'examples/graphs/' + exampleSlug + '.json', keep: keep.join('|'), empty, select, panel};
+  const data = {view: graph, graph: back + 'examples/graphs/' + exampleSlug + '.json', keep: keep.join('|'), empty, select, panel, tall};
   const attributes = Object.entries(data).filter(([, value]) => value)
     .map(([name, value]) => ' data-' + name + '="' + escape(value) + '"').join('');
   return '<figure class="tutorial-graph graph-figure"' + attributes + '>' +

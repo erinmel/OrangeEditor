@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
-import {mkdir, readFile} from 'node:fs/promises';
-import {basename, join} from 'node:path';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {basename, dirname, join} from 'node:path';
 
 // Source filenames and public routes. Rustdoc supplies the titles and headings.
 export const references = [
@@ -12,9 +12,35 @@ export const references = [
 
 /// Renders one Markdown file with the pinned toolchain's rustdoc, without its title:
 /// the page supplies its own heading. Links stay as written.
+// <!-- snippet: <path> <region> --> becomes a Rust code block holding the lines between
+// `// docs:start <region>` and `// docs:end <region>` of that file, so guides quote code
+// that CI compiles and runs instead of a copy that can drift.
+async function expandSnippets(root, text, file) {
+  const sources = new Map();
+  let expanded = text;
+  for (const [marker, path, region] of text.matchAll(/<!-- snippet: (\S+) ([a-z0-9-]+) -->/g)) {
+    if (!sources.has(path)) sources.set(path, (await readFile(join(root, path), 'utf8')).split('\n'));
+    const lines = sources.get(path);
+    const start = lines.findIndex(line => line.trim() === '// docs:start ' + region);
+    const end = lines.findIndex((line, index) => index > start && line.trim() === '// docs:end ' + region);
+    if (start < 0 || end < 0) throw new Error('No snippet region ' + region + ' in ' + path + ' for ' + file);
+    const body = lines.slice(start + 1, end).filter(line => !/^\s*\/\/ docs:(start|end) /.test(line));
+    const indent = Math.min(...body.filter(line => line.trim()).map(line => line.match(/^ */)[0].length));
+    expanded = expanded.replace(marker, '```rust\n' + body.map(line => line.slice(indent)).join('\n') + '\n```');
+  }
+  return expanded;
+}
+
 export async function renderMarkdown(root, target, file) {
   const output = join(target, 'orange-docs-markdown', 'guides');
   await mkdir(output, {recursive: true});
+  const text = await readFile(file, 'utf8');
+  if (text.includes('<!-- snippet: ')) {
+    const expanded = join(target, 'orange-docs-markdown', 'expanded', basename(dirname(file)));
+    await mkdir(expanded, {recursive: true});
+    file = join(expanded, basename(file));
+    await writeFile(file, await expandSnippets(root, text, file));
+  }
   execFileSync('rustdoc', ['--edition', '2024', '--markdown-no-toc', '--output', output, file],
     {cwd: root, stdio: 'inherit'});
   const html = await readFile(join(output, basename(file).replace(/\.md$/, '.html')), 'utf8');
