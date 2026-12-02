@@ -89,7 +89,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread;
 
 pub use convert::{Connected, Conversion};
 pub use declare::{AdapterInfo, Connection, Declarations, Variable, secret_name};
@@ -276,6 +276,11 @@ pub trait ConnectionAuthorizer: std::fmt::Debug + Send + Sync + 'static {
 #[non_exhaustive]
 pub struct HostOptions {
     /// Threads that execute work runs hand to the host, kept while idle.
+    ///
+    /// `0` starts no threads at all: each flow and the work it hands the host run on
+    /// the thread that owns the [`Host`], which calls [`Host::pump`] to drive them, as
+    /// a game loop or a browser page does once a frame. A host built for the browser
+    /// (`wasm32`) always works this way.
     pub effect_workers: usize,
     /// Most such threads at once. While every thread is busy, as when sounds play to
     /// their end or a server is slow, the pool adds threads up to this many so other
@@ -621,7 +626,7 @@ struct Flow {
     inbox: orange_runtime::RunInbox,
     sources: BTreeMap<EventDeclId, RunEventSource>,
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
+    worker: flow::Worker,
     /// Guards of the running service sources; dropping them stops the sources.
     feeds: Vec<flows::ActiveFeed>,
     /// The connections this flow holds, with the declarations they were opened from.
@@ -655,9 +660,21 @@ impl Flow {
     }
 
     fn wake(&self) {
-        if let Some(thread) = &self.thread {
-            thread.thread().unpark();
+        self.worker.wake();
+    }
+
+    /// Whether the host's owner steps this flow, instead of its own thread.
+    fn inline(&self) -> bool {
+        matches!(self.worker, flow::Worker::Inline(_))
+    }
+
+    /// The answer to a query this flow was given. An inline flow has answered by now
+    /// or will not.
+    fn answer<T>(&self, answer: &std::sync::mpsc::Receiver<T>) -> Result<T, ()> {
+        if self.inline() {
+            return answer.try_recv().map_err(drop);
         }
+        answer.recv().map_err(drop)
     }
 }
 
@@ -1575,9 +1592,7 @@ impl Drop for Host {
             flow.wake();
         }
         for flow in self.flows.values_mut() {
-            if let Some(thread) = flow.thread.take() {
-                let _ = thread.join();
-            }
+            flow.worker.join();
         }
     }
 }

@@ -23,8 +23,12 @@ notes explain the first-launch warnings on Windows and macOS.
 - Tutorials show the example graphs in the editor's own canvas, live in the browser:
   readers pan, zoom and select cards to read Properties, in the page's theme.
 - `orange-host` and `orange-guest` have a default `wasmtime` feature. Without it the
-  host builds for the browser (`wasm32-unknown-unknown`): it opens and draws graphs
-  but loads no Wasm package component and runs no flow.
+  host builds for the browser (`wasm32-unknown-unknown`): it opens, draws and runs
+  graphs but loads no Wasm package component.
+- Tutorial graphs run in the browser: Run, then Fire on an entry card, and watch
+  values change on the canvas.
+- `HostOptions::effect_workers` at 0 starts no threads: the application drives its
+  flows with `Host::pump` from its own loop, as a game loop or a web page does.
 
 ### Changed
 

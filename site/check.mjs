@@ -185,6 +185,8 @@ if (hasDemo) {
           '" data-graph="([^"]+)"[^>]*>[\\s\\S]*?</figure>'));
         assert.ok(figure, slug + ' ' + language + ' ' + graph);
         assert.match(figure[0], /<canvas tabindex="0" role="img" aria-label="[^"]+">/);
+        // Readers run the graph and fire its entries in the page.
+        assert.match(figure[0], /<button type="button" class="graph-view-run" aria-pressed="false" data-run="[^"]+" data-stop="[^"]+"/);
         assert.match(figure[0], /<figcaption>[^<]+<a href="[^"]*examples\/#/);
         const example = new URL(figure[1], new URL(folder, root));
         assert.ok(Array.isArray(JSON.parse(await readFile(example, 'utf8')).nodes), example.href);
@@ -192,7 +194,9 @@ if (hasDemo) {
     }
   }
   assert.match(await read('assets/graph-view.mjs'), /import\('\.\/live\/orange_docs_web\.js'\)/);
-  assert.match(await read('assets/live/' + demoAssets[0]), /class GraphView/);
+  const glue = await read('assets/live/' + demoAssets[0]);
+  assert.match(glue, /class GraphView/);
+  assert.match(glue, /\bhalt\(\)/);
 } else if (requireNativePreviews) {
   const stepsOnlyLive = ['counter-variable', 'counter-trigger', 'counter-decrement'];
   for (const [slug, all] of Object.entries(pictures)) {
