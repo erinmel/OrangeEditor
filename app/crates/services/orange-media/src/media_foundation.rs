@@ -37,6 +37,7 @@ use windows_core::{GUID, HSTRING, PWSTR};
 use crate::convert::{bgrx_to_rgba, fit_into, mono_resampled};
 use crate::{
     CameraInfo, CameraMode, CameraOptions, DecodeOptions, Feed, Frame, MediaError, VideoPreview,
+    default_camera_mode,
 };
 
 const FIRST_VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -346,7 +347,7 @@ pub(crate) fn capture(
     options: CameraOptions,
     feed: Arc<Feed>,
     on_frame: Box<dyn Fn() + Send>,
-) -> Result<JoinHandle<()>, MediaError> {
+) -> Result<(JoinHandle<()>, Option<CameraMode>), MediaError> {
     let id = camera.id.clone();
     let (ready, opened) = mpsc::sync_channel(1);
     let thread = std::thread::spawn(move || {
@@ -362,9 +363,9 @@ pub(crate) fn capture(
                 }
             }
         });
-        let (session, device, reader, mut layout) = match opened {
+        let (session, device, reader, (mut layout, _)) = match opened {
             Ok(opened) => {
-                let _ = ready.send(Ok(()));
+                let _ = ready.send(Ok(opened.3.1));
                 opened
             }
             Err(error) => {
@@ -412,7 +413,7 @@ pub(crate) fn capture(
         drop(session);
     });
     match opened.recv() {
-        Ok(Ok(())) => Ok(thread),
+        Ok(Ok(mode)) => Ok((thread, mode)),
         Ok(Err(error)) => {
             let _ = thread.join();
             Err(error)
@@ -831,32 +832,54 @@ fn decode_audio(url: &HSTRING, options: DecodeOptions) -> Result<Vec<f32>, Media
     Ok(mono)
 }
 
-/// Prefers a smooth preview and then detail within its upload budget. MJPEG is
-/// a useful option on USB cameras that only offer HD at 30 fps with compression. An
-/// explicit mode is used exactly or not at all.
-fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> Result<Layout, MediaError> {
-    let choose = system("Choosing a camera format");
-    let mut types = native_types(reader);
-    if let Some(mode) = options.mode {
-        types.retain(|native| native.mode.same_as(&mode));
-        if types.is_empty() {
-            return Err(MediaError::UnsupportedMode(mode));
+/// Sets exactly `mode`, trying uncompressed formats before MJPEG.
+fn set_mode(
+    reader: &IMFSourceReader,
+    types: &[NativeType],
+    mode: CameraMode,
+) -> Result<Layout, MediaError> {
+    let mut matching: Vec<&NativeType> = types
+        .iter()
+        .filter(|native| native.mode.same_as(&mode))
+        .collect();
+    matching.sort_by_key(|native| std::cmp::Reverse(native.kind));
+    let mut failure = None;
+    for native in matching {
+        // SAFETY: this is one of the stream's native types.
+        let accepted = unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native.media_type) }
+            .and_then(|()| rgb32(reader));
+        match accepted {
+            Ok(layout) => return Ok(layout),
+            Err(error) => failure = Some(error),
         }
-        types.sort_by_key(|native| std::cmp::Reverse(native.kind));
-        let mut failure = None;
-        for native in types {
-            // SAFETY: this is one of the stream's native types.
-            let accepted =
-                unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native.media_type) }
-                    .and_then(|()| rgb32(reader));
-            match accepted {
-                Ok(layout) => return Ok(layout),
-                Err(error) => failure = Some(error),
-            }
-        }
-        return Err(failure.map_or(MediaError::UnsupportedMode(mode), choose));
     }
-    let native = options == CameraOptions::NATIVE;
+    Err(failure.map_or(
+        MediaError::UnsupportedMode(mode),
+        system("Choosing a camera format"),
+    ))
+}
+
+/// Chooses the camera's format and reports the mode it opened in. An explicit mode is
+/// used exactly or not at all. [`CameraOptions::NATIVE`] opens [`default_camera_mode`].
+/// Otherwise it prefers a smooth preview and then detail within its upload budget;
+/// MJPEG is a useful option on USB cameras that only offer HD at 30 fps with
+/// compression.
+fn camera_layout(
+    reader: &IMFSourceReader,
+    options: CameraOptions,
+) -> Result<(Layout, Option<CameraMode>), MediaError> {
+    let types = native_types(reader);
+    if let Some(mode) = options.mode {
+        return set_mode(reader, &types, mode).map(|layout| (layout, Some(mode)));
+    }
+    if options == CameraOptions::NATIVE {
+        let modes: Vec<CameraMode> = types.iter().map(|native| native.mode).collect();
+        if let Some(mode) = default_camera_mode(&modes)
+            && let Ok(layout) = set_mode(reader, &types, mode)
+        {
+            return Ok((layout, Some(mode)));
+        }
+    }
     let mut ranked: Vec<_> = types
         .into_iter()
         .map(|native| {
@@ -868,33 +891,25 @@ fn camera_layout(reader: &IMFSourceReader, options: CameraOptions) -> Result<Lay
                     | u64::from(native.mode.fps_denominator),
                 native.kind,
             );
-            (rank, native.media_type)
+            (rank, native)
         })
         .collect();
-    ranked.sort_by_key(|(rank, _)| std::cmp::Reverse(camera_mode_key(native, *rank)));
+    ranked.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
     for (_, native) in ranked {
         // SAFETY: this is one of the stream's native types.
-        if unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native) }.is_ok()
+        if unsafe { reader.SetCurrentMediaType(FIRST_VIDEO, None, &native.media_type) }.is_ok()
             && let Ok(layout) = rgb32(reader)
         {
-            return Ok(layout);
+            let mode = (native.mode.fps_numerator > 0).then_some(native.mode);
+            return Ok((layout, mode));
         }
     }
-    rgb32(reader).map_err(choose)
+    rgb32(reader)
+        .map(|layout| (layout, None))
+        .map_err(system("Choosing a camera format"))
 }
 
 type CameraModeRank = (bool, bool, u64, usize, u8, u64);
-
-/// The order of automatic choices. At native size smooth motion still comes first, so
-/// a slow still-photo mode never wins over a smaller video mode; among smooth modes the
-/// most pixels win, then the usual ranking.
-fn camera_mode_key(native: bool, rank: CameraModeRank) -> (bool, usize, CameraModeRank) {
-    if native {
-        (rank.0, rank.3, rank)
-    } else {
-        (false, 0, rank)
-    }
-}
 
 fn camera_mode_rank(
     options: CameraOptions,
@@ -939,26 +954,6 @@ fn camera_mode_ranking_prefers_motion_and_then_hd_detail() {
     assert!(rank(1280, 720, 30, 1, 2) > rank(1280, 720, 30, 1, 1));
     assert!(rank(1280, 720, 30, 1, 1) > rank(1920, 1080, 30, 1, 1));
     assert!(rank(1920, 1080, 30, 1, 1) > rank(1280, 720, 5, 1, 2));
-
-    let native = |width, height, numerator: u64, denominator: u64, kind| {
-        camera_mode_key(
-            true,
-            camera_mode_rank(
-                CameraOptions::NATIVE,
-                width,
-                height,
-                (numerator << 32) | denominator,
-                kind,
-            ),
-        )
-    };
-    // A C920 offers a 2560x1472 still mode at about 2 fps; full resolution must keep
-    // motion and pick 1080p at 30 fps instead.
-    assert!(native(1920, 1080, 30, 1, 1) > native(2560, 1472, 2, 1, 2));
-    assert!(native(1920, 1080, 30, 1, 1) > native(1280, 720, 30, 1, 2));
-    assert!(native(1920, 1080, 30, 1, 2) > native(1920, 1080, 30, 1, 1));
-    // With no smooth mode at all, the largest slow mode is still the native choice.
-    assert!(native(2560, 1472, 2, 1, 2) > native(1920, 1080, 15, 1, 2));
 }
 
 #[test]

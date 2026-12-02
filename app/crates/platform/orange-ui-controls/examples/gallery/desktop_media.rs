@@ -1,6 +1,11 @@
 //! The gallery's cameras and video files, through the system's own media frameworks
 //! (`orange-media`). Nothing beyond the operating system is required.
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use egui::{ColorImage, Context};
 use orange_ui_controls::media::CameraFrameSource;
@@ -20,9 +25,13 @@ pub(super) fn devices() -> Result<Vec<CameraDevice>, String> {
     orange_media::cameras().map_err(|error| format!("Cameras: {error}."))
 }
 
-/// "1920×1080 · 30 fps", or "· 7.5 fps" for a fractional rate.
-pub(super) fn mode_label(mode: &CameraMode) -> String {
-    let fps = mode.fps();
+/// "1920×1080".
+pub(super) fn resolution_label((width, height): (u32, u32)) -> String {
+    format!("{width}×{height}")
+}
+
+/// "30 fps", or "7.5 fps" and "29.97 fps" for fractional rates.
+pub(super) fn rate_label(fps: f32) -> String {
     let rate = if (fps - fps.round()).abs() < 0.01 {
         format!("{fps:.0}")
     } else {
@@ -31,17 +40,32 @@ pub(super) fn mode_label(mode: &CameraMode) -> String {
             .trim_end_matches('.')
             .to_owned()
     };
-    format!("{}×{} · {rate} fps", mode.width, mode.height)
+    format!("{rate} fps")
 }
+
+/// "1920×1080 · 30 fps".
+pub(super) fn mode_label(mode: &CameraMode) -> String {
+    format!(
+        "{} · {}",
+        resolution_label(mode.resolution()),
+        rate_label(mode.fps())
+    )
+}
+
+/// How long the preview frame rate is averaged over.
+const FPS_WINDOW: Duration = Duration::from_secs(2);
 
 pub(super) struct CameraStream {
     camera: orange_media::Camera,
     /// The modes the device offers, listed before it was opened.
     pub modes: Vec<CameraMode>,
+    /// When the preview took each frame within the last [`FPS_WINDOW`].
+    shown: VecDeque<Instant>,
 }
 
 impl CameraStream {
-    /// Opens `device` at `mode`, or at its largest smooth mode when `mode` is `None`.
+    /// Opens `device` at `mode`, or at [`orange_media::default_camera_mode`] when
+    /// `mode` is `None`.
     pub(super) fn start(
         device: &CameraDevice,
         ctx: &Context,
@@ -54,7 +78,11 @@ impl CameraStream {
         orange_media::Camera::open(device, options, move || {
             ctx.request_repaint();
         })
-        .map(|camera| Self { camera, modes })
+        .map(|camera| Self {
+            camera,
+            modes,
+            shown: VecDeque::new(),
+        })
         .map_err(|error| {
             let detail = match &error {
                 orange_media::MediaError::System { .. } => {
@@ -75,11 +103,29 @@ impl CameraStream {
     pub(super) fn waiting_for_frame(&self) -> bool {
         self.camera.waiting()
     }
+
+    /// The mode the camera opened in.
+    pub(super) fn mode(&self) -> Option<CameraMode> {
+        self.camera.mode()
+    }
+
+    /// Frames per second the preview actually showed over the last two seconds, once
+    /// a second of frames has arrived.
+    pub(super) fn measured_fps(&mut self) -> Option<f32> {
+        let now = Instant::now();
+        self.shown
+            .retain(|shown| now.duration_since(*shown) <= FPS_WINDOW);
+        let first = *self.shown.front()?;
+        let span = now.duration_since(first).as_secs_f32();
+        (span >= 1.0).then(|| (self.shown.len() - 1) as f32 / span)
+    }
 }
 
 impl CameraFrameSource for CameraStream {
     fn latest_frame(&mut self) -> Option<ColorImage> {
-        self.camera.take_frame().as_ref().map(image)
+        let frame = self.camera.take_frame()?;
+        self.shown.push_back(Instant::now());
+        Some(image(&frame))
     }
 }
 
@@ -186,4 +232,6 @@ fn camera_mode_labels_show_size_and_a_short_rate() {
         "1920×1080 · 7.5 fps"
     );
     assert_eq!(mode_label(&mode(30_000, 1001)), "1920×1080 · 29.97 fps");
+    assert_eq!(resolution_label((640, 480)), "640×480");
+    assert_eq!(rate_label(2.0), "2 fps");
 }

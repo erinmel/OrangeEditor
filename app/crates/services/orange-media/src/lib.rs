@@ -133,12 +133,18 @@ impl CameraMode {
         self.fps_numerator as f32 / self.fps_denominator.max(1) as f32
     }
 
+    /// The frame size as `(width, height)`.
+    pub fn resolution(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Thousandths of a frame per second, compared exactly as integers.
+    fn fps_milli(&self) -> u64 {
+        u64::from(self.fps_numerator) * 1000 / u64::from(self.fps_denominator.max(1))
+    }
+
     /// Whether both modes have the same size and the same frame rate, comparing
     /// rates as fractions so 30/1 matches 60/2.
-    #[cfg_attr(
-        not(windows),
-        allow(dead_code, reason = "only native backends match camera modes")
-    )]
     pub(crate) fn same_as(&self, other: &Self) -> bool {
         self.width == other.width
             && self.height == other.height
@@ -147,18 +153,20 @@ impl CameraMode {
     }
 }
 
-/// Sorts modes largest first and, for one size, fastest first, dropping repeats.
-#[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "only native backends list camera modes")
-)]
+/// Orders sizes largest first: more pixels, then the wider one.
+fn larger_first(a: (u32, u32), b: (u32, u32)) -> std::cmp::Ordering {
+    let pixels = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
+    pixels(b).cmp(&pixels(a)).then(b.0.cmp(&a.0))
+}
+
+/// Sorts modes largest first and, for one size, fastest first, dropping repeats and
+/// modes with no size or rate.
 pub(crate) fn sorted_modes(mut modes: Vec<CameraMode>) -> Vec<CameraMode> {
     modes.retain(|mode| {
         mode.width > 0 && mode.height > 0 && mode.fps_numerator > 0 && mode.fps_denominator > 0
     });
     modes.sort_by(|a, b| {
-        let pixels = |mode: &CameraMode| u64::from(mode.width) * u64::from(mode.height);
-        pixels(b).cmp(&pixels(a)).then(b.width.cmp(&a.width)).then(
+        larger_first(a.resolution(), b.resolution()).then(
             (u64::from(b.fps_numerator) * u64::from(a.fps_denominator))
                 .cmp(&(u64::from(a.fps_numerator) * u64::from(b.fps_denominator))),
         )
@@ -167,15 +175,108 @@ pub(crate) fn sorted_modes(mut modes: Vec<CameraMode>) -> Vec<CameraMode> {
     modes
 }
 
+/// The distinct frame sizes in `modes`, largest first, for a resolution picker.
+pub fn camera_resolutions(modes: &[CameraMode]) -> Vec<(u32, u32)> {
+    let mut sizes: Vec<_> = sorted_modes(modes.to_vec())
+        .iter()
+        .map(CameraMode::resolution)
+        .collect();
+    sizes.dedup();
+    sizes
+}
+
+/// The modes in `modes` at `resolution`, fastest first and each rate once, for a
+/// frame-rate picker. Each can be passed to [`CameraOptions::with_mode`].
+pub fn camera_rates_at(modes: &[CameraMode], resolution: (u32, u32)) -> Vec<CameraMode> {
+    sorted_modes(
+        modes
+            .iter()
+            .filter(|mode| mode.resolution() == resolution)
+            .copied()
+            .collect(),
+    )
+}
+
+/// The mode at `resolution` whose rate is closest to `fps`, preferring the faster one
+/// on a tie. Use it to keep the frame rate when a picker changes the resolution.
+pub fn closest_camera_mode(
+    modes: &[CameraMode],
+    resolution: (u32, u32),
+    fps: f32,
+) -> Option<CameraMode> {
+    camera_rates_at(modes, resolution)
+        .into_iter()
+        .min_by(|a, b| (a.fps() - fps).abs().total_cmp(&(b.fps() - fps).abs()))
+}
+
+/// The mode a camera opens in when none is chosen: the highest resolution at the
+/// highest frame rate it can deliver smoothly.
+///
+/// Among modes of about 30 fps or more (29.97 counts), it takes the largest size and,
+/// at that size, the highest rate. Without one, it does the same among modes of 24 fps
+/// or more. Otherwise it is the largest mode at its fastest rate. A still-photo mode
+/// such as a Logitech C920's 2560×1472 at 2 fps therefore never wins over 1080p at
+/// 30 fps. [`CameraOptions::NATIVE`] opens this mode.
+pub fn default_camera_mode(modes: &[CameraMode]) -> Option<CameraMode> {
+    // Sorted largest first and, for one size, fastest first, so the first mode at or
+    // above a rate is the largest size that reaches it, at its highest rate.
+    let modes = sorted_modes(modes.to_vec());
+    let smooth = |min_milli: u64| {
+        modes
+            .iter()
+            .find(|mode| mode.fps_milli() >= min_milli)
+            .copied()
+    };
+    smooth(29_900)
+        .or_else(|| smooth(23_900))
+        .or_else(|| modes.first().copied())
+}
+
 #[cfg(test)]
-#[test]
-fn camera_modes_sort_largest_then_fastest_without_repeats() {
-    let mode = |width, height, fps_numerator, fps_denominator| CameraMode {
+fn mode(width: u32, height: u32, fps_numerator: u32, fps_denominator: u32) -> CameraMode {
+    CameraMode {
         width,
         height,
         fps_numerator,
         fps_denominator,
-    };
+    }
+}
+
+/// The modes a Logitech C920 reports through Media Foundation.
+#[cfg(test)]
+fn c920_modes() -> Vec<CameraMode> {
+    let mut modes = vec![mode(2560, 1472, 2, 1)];
+    for (width, height) in [
+        (1920, 1080),
+        (1600, 896),
+        (1280, 720),
+        (960, 720),
+        (1024, 576),
+        (800, 600),
+        (864, 480),
+        (800, 448),
+        (640, 480),
+        (640, 360),
+        (432, 240),
+        (352, 288),
+        (320, 240),
+        (320, 180),
+        (176, 144),
+        (160, 120),
+        (160, 90),
+    ] {
+        for (numerator, denominator) in
+            [(5, 1), (15, 2), (10, 1), (15, 1), (20, 1), (24, 1), (30, 1)]
+        {
+            modes.push(mode(width, height, numerator, denominator));
+        }
+    }
+    modes
+}
+
+#[cfg(test)]
+#[test]
+fn camera_modes_sort_largest_then_fastest_without_repeats() {
     let modes = sorted_modes(vec![
         mode(640, 480, 30, 1),
         mode(1920, 1080, 5, 1),
@@ -198,6 +299,89 @@ fn camera_modes_sort_largest_then_fastest_without_repeats() {
         MediaError::UnsupportedMode(mode(2560, 1440, 200, 1)).to_string(),
         "the camera does not offer 2560×1440 at 200 fps"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn pickers_list_sizes_largest_first_and_rates_fastest_first() {
+    let modes = c920_modes();
+    let sizes = camera_resolutions(&modes);
+    assert_eq!(sizes.len(), 18);
+    assert_eq!(&sizes[..3], [(2560, 1472), (1920, 1080), (1600, 896)]);
+    assert_eq!(sizes.last(), Some(&(160, 90)));
+    // 960×720 and 1024×576 have almost the same pixel count; more pixels comes first.
+    let at = |size| sizes.iter().position(|found| *found == size);
+    assert!(at((960, 720)) < at((1024, 576)));
+
+    let rates: Vec<f32> = camera_rates_at(&modes, (640, 480))
+        .iter()
+        .map(CameraMode::fps)
+        .collect();
+    assert_eq!(rates, [30.0, 24.0, 20.0, 15.0, 10.0, 7.5, 5.0]);
+    assert_eq!(
+        camera_rates_at(&modes, (2560, 1472)),
+        [mode(2560, 1472, 2, 1)]
+    );
+    assert!(camera_rates_at(&modes, (3840, 2160)).is_empty());
+
+    // Changing the size keeps the nearest rate the new size offers.
+    assert_eq!(
+        closest_camera_mode(&modes, (1280, 720), 15.0),
+        Some(mode(1280, 720, 15, 1))
+    );
+    assert_eq!(
+        closest_camera_mode(&modes, (2560, 1472), 30.0),
+        Some(mode(2560, 1472, 2, 1))
+    );
+    assert_eq!(
+        closest_camera_mode(&modes, (1920, 1080), 2.0),
+        Some(mode(1920, 1080, 5, 1))
+    );
+    assert_eq!(closest_camera_mode(&modes, (1, 1), 30.0), None);
+}
+
+#[cfg(test)]
+#[test]
+fn default_mode_takes_the_largest_smooth_size_at_its_highest_rate() {
+    // A C920 must open 1080p at 30 fps, not its 2560×1472 still mode at 2 fps.
+    assert_eq!(
+        default_camera_mode(&c920_modes()),
+        Some(mode(1920, 1080, 30, 1))
+    );
+    // Size comes first: 4K at 30 fps beats 1080p at 60 fps.
+    assert_eq!(
+        default_camera_mode(&[mode(1920, 1080, 60, 1), mode(3840, 2160, 30, 1)]),
+        Some(mode(3840, 2160, 30, 1))
+    );
+    // At that size, the highest rate.
+    assert_eq!(
+        default_camera_mode(&[mode(1920, 1080, 30, 1), mode(1920, 1080, 60, 1)]),
+        Some(mode(1920, 1080, 60, 1))
+    );
+    // A faster smaller mode does not beat 1080p at 30 fps, and 29.97 counts as 30.
+    assert_eq!(
+        default_camera_mode(&[mode(1280, 720, 60, 1), mode(1920, 1080, 30_000, 1001)]),
+        Some(mode(1920, 1080, 30_000, 1001))
+    );
+    // Without about 30 fps, the largest size with 24 fps or more.
+    assert_eq!(
+        default_camera_mode(&[
+            mode(3840, 2160, 24, 1),
+            mode(1920, 1080, 25, 1),
+            mode(640, 480, 15, 1),
+        ]),
+        Some(mode(3840, 2160, 24, 1))
+    );
+    // A camera with only 2 fps modes still opens at its largest.
+    assert_eq!(
+        default_camera_mode(&[
+            mode(640, 480, 2, 1),
+            mode(2560, 1472, 2, 1),
+            mode(1280, 720, 2, 1),
+        ]),
+        Some(mode(2560, 1472, 2, 1))
+    );
+    assert_eq!(default_camera_mode(&[]), None);
 }
 
 /// Lists the video modes `camera` supports, largest first and, for one size, fastest
@@ -225,7 +409,8 @@ pub struct CameraOptions {
     pub max_width: usize,
     pub max_height: usize,
     /// A mode from [`camera_modes`] to open exactly, without scaling frames. `None`
-    /// picks one automatically within the size limits.
+    /// picks one automatically: [`default_camera_mode`] for [`CameraOptions::NATIVE`],
+    /// otherwise a smooth mode within the size limits.
     pub mode: Option<CameraMode>,
 }
 
@@ -240,9 +425,9 @@ impl Default for CameraOptions {
 }
 
 impl CameraOptions {
-    /// The largest native resolution that still delivers smooth video, without
-    /// resizing frames. A slow still-photo mode is used only when the camera offers
-    /// nothing at 24 fps or more.
+    /// Opens the camera in [`default_camera_mode`], without resizing frames: the
+    /// largest size at about 30 fps or more at its highest rate, else the same at
+    /// 24 fps or more, else the largest mode.
     pub const NATIVE: Self = Self {
         max_width: usize::MAX,
         max_height: usize::MAX,
@@ -291,6 +476,7 @@ pub struct Camera {
     feed: Arc<Feed>,
     started: Instant,
     thread: Option<JoinHandle<()>>,
+    mode: Option<CameraMode>,
 }
 
 impl fmt::Debug for Camera {
@@ -315,12 +501,13 @@ impl Camera {
         #[cfg(windows)]
         {
             let feed = Arc::new(Feed::default());
-            let thread =
+            let (thread, mode) =
                 media_foundation::capture(camera, options, Arc::clone(&feed), Box::new(on_frame))?;
             Ok(Self {
                 feed,
                 started: Instant::now(),
                 thread: Some(thread),
+                mode,
             })
         }
         #[cfg(not(windows))]
@@ -328,6 +515,12 @@ impl Camera {
             let _ = (camera, options, on_frame);
             Err(MediaError::Unsupported)
         }
+    }
+
+    /// The mode the camera opened in, such as 1920×1080 at 30 fps, or `None` when the
+    /// device did not report its size and rate.
+    pub fn mode(&self) -> Option<CameraMode> {
+        self.mode
     }
 
     /// Takes the newest frame, if one arrived since the last call.
