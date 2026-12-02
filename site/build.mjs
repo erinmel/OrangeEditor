@@ -317,8 +317,13 @@ function renderGraphView(graph, language, exampleSlug, alt, caption, example) {
     '<canvas tabindex="0" role="img" aria-label="' + escape(alt) + '"></canvas>' +
     '<p class="graph-view-status" role="status"></p></div>' +
     '<div class="graph-view-tools">' +
+    '<button type="button" class="graph-view-run" aria-pressed="false" data-run="' + escape(messages.run) +
+    '" data-stop="' + escape(messages.stop) + '" data-cannot="' + escape(messages.cannotRun) + '" hidden>' +
+    '<span class="graph-view-play">' + icon('play') + '</span><span class="graph-view-halt">' + icon('square') + '</span>' +
+    '<span class="graph-view-run-label">' + escape(messages.run) + '</span></button>' +
     '<button type="button" class="graph-view-explore" aria-pressed="false" hidden>' + icon('move') + escape(messages.explore) + '</button>' +
     '<button type="button" class="graph-view-reset" hidden>' + icon('rotate-ccw') + escape(messages.reset) + '</button></div>' +
+    '<p class="graph-view-note" role="status"></p>' +
     '<figcaption>' + escape(caption) + ' ' + example + '. <span class="graph-view-hint">' +
     escape(messages.hint) + '</span></figcaption></figure>';
 }

@@ -42,8 +42,7 @@ impl Host {
             applied
         });
         flow.enqueue_query(query, self.options.inbox_capacity)?;
-        result
-            .recv()
+        flow.answer(&result)
             .map_err(|_| HostError::FlowEnded)?
             .map_err(|_| {
                 HostError::Variable(

@@ -131,6 +131,10 @@ table { width: 100%; border-collapse: collapse; }
 .graph-view-tools button:hover { border-color: var(--control-border); }
 .graph-view-tools [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .graph-view-reset { margin-inline-start: auto; }
+.graph-view-tools button > span { display: inline-flex; }
+.graph-view-run[aria-pressed="false"] .graph-view-halt, .graph-view-run[aria-pressed="true"] .graph-view-play { display: none; }
+.graph-view-note { margin: .4rem 0 0; color: var(--muted); font-size: .875rem; }
+.graph-view-note:empty { display: none; }
 .graph-view-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0;
   padding: 1rem; text-align: center; color: var(--muted); pointer-events: none; }
 .graph-view-status:empty { display: none; }

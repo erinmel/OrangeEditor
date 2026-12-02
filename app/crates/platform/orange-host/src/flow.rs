@@ -2,7 +2,8 @@
 //!
 //! Everything else reaches the run through its bounded mailbox or through a read-only
 //! query the thread executes between turns, so a run needs no lock and two flows never
-//! wait on each other.
+//! wait on each other. A host without threads, as in a browser, drives the same
+//! [`Driving`] steps itself: see [`Inline`].
 use crate::clock::Instant;
 use crate::effects::Pool;
 use crate::services::ServiceEffect;
@@ -546,6 +547,11 @@ fn deliver(inbox: &RunInbox, input: HostInput, flow: &Thread) {
     match inbox.send(input) {
         Ok(()) => {}
         Err(InboxError::Closed(_)) => return,
+        // The flow runs on this thread and cannot make room while its job waits.
+        Err(InboxError::Full(input)) if crate::effects::in_inline_job() => {
+            LATE.with_borrow_mut(|late| late.push((inbox.clone(), input)));
+            return;
+        }
         Err(InboxError::Full(input)) => {
             flow.unpark();
             if inbox.send_waiting(input).is_err() {
@@ -563,44 +569,306 @@ fn start_sources(cx: &mut Context, thread: &Thread, run_id: u64) {
     }
 }
 
+/// What drives a flow: its own thread, or the host's owner a step at a time.
+pub(crate) enum Worker {
+    Thread(thread::JoinHandle<()>),
+    Inline(Box<Mutex<Inline>>),
+    /// The thread has been joined, or the inline flow closed.
+    Gone,
+}
+
+impl Worker {
+    /// Starts the flow: on its own thread, or, when the host's effect pool has no
+    /// threads, as a flow the host's owner steps. `ready` is called with the thread
+    /// that will drive it before it takes its first turn; the flow never starts if it
+    /// fails.
+    pub(crate) fn start(
+        driver: RunDriver,
+        cx: Context,
+        ready: impl FnOnce(&Thread) -> Result<(), crate::HostError>,
+    ) -> Result<(Self, Thread), crate::HostError> {
+        if cx.pool.is_inline() {
+            let me = thread::current();
+            ready(&me)?;
+            let inline = Inline::new(driver, cx);
+            return Ok((Self::Inline(Box::new(Mutex::new(inline))), me));
+        }
+        let id = cx.id;
+        let (launch, launched) = std::sync::mpsc::channel();
+        let handle = thread::Builder::new()
+            .name(format!("orange-flow-{id}"))
+            .spawn(move || {
+                if launched.recv().is_ok() {
+                    drive(driver, cx);
+                }
+            })
+            .map_err(|error| crate::HostError::Start(error.to_string()))?;
+        let me = handle.thread().clone();
+        if let Err(error) = ready(&me) {
+            // The flow has not pumped On Start or any queued input.
+            drop(launch);
+            let _ = handle.join();
+            return Err(error);
+        }
+        launch.send(()).map_err(|_| crate::HostError::FlowEnded)?;
+        Ok((Self::Thread(handle), me))
+    }
+
+    /// Whether the flow is still being driven.
+    pub(crate) fn running(&self) -> bool {
+        match self {
+            Self::Thread(handle) => !handle.is_finished(),
+            Self::Inline(inline) => !lock(inline).is_finished(),
+            Self::Gone => false,
+        }
+    }
+
+    /// Tells the flow it has work: a thread is woken; an inline flow is stepped until
+    /// it has done it.
+    pub(crate) fn wake(&self) {
+        match self {
+            Self::Thread(handle) => handle.thread().unpark(),
+            Self::Inline(inline) => lock(inline).settle(),
+            Self::Gone => {}
+        }
+    }
+
+    /// One step of an inline flow; `None` for a flow on its own thread or one that
+    /// has ended.
+    pub(crate) fn step(&self) -> Option<Step> {
+        match self {
+            Self::Inline(inline) => lock(inline).step(),
+            Self::Thread(_) | Self::Gone => None,
+        }
+    }
+
+    /// Waits for a closing flow to end.
+    pub(crate) fn join(&mut self) {
+        match std::mem::replace(self, Self::Gone) {
+            Self::Thread(handle) => {
+                let _ = handle.join();
+            }
+            Self::Inline(inline) => inline
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .close(),
+            Self::Gone => {}
+        }
+    }
+}
+
+fn lock(inline: &Mutex<Inline>) -> std::sync::MutexGuard<'_, Inline> {
+    inline.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a flow's driver needs next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Work is ready: step again at once.
+    Again,
+    /// Nothing is ready for this long, unless something wakes the flow sooner.
+    Wait(Duration),
+    /// The flow has ended; [`Driving::finish`] releases it.
+    Done { interrupted: bool },
+}
+
+/// Sends the end of a flow whose driver panicked.
+fn interrupted(shared: &Shared, sink: &Sink, id: FlowId) {
+    shared.closing.store(true, Ordering::Release);
+    finish_requests(shared);
+    *shared.state.lock().unwrap_or_else(PoisonError::into_inner) = RunState::Faulted;
+    sink.send(id, FlowEvent::Fault(RunError::Interrupted));
+    sink.send(id, FlowEvent::State(RunState::Faulted));
+    sink.send(id, FlowEvent::Finished);
+}
+
+/// Drives a flow on its own thread until it ends.
 pub(crate) fn drive(driver: RunDriver, cx: Context) {
     let shared = Arc::clone(&cx.shared);
     let sink = cx.sink.clone();
     let id = cx.id;
-    if crate::effects::guard(|| drive_inner(driver, cx)).is_err() {
-        shared.closing.store(true, Ordering::Release);
-        finish_requests(&shared);
-        *shared.state.lock().unwrap_or_else(PoisonError::into_inner) = RunState::Faulted;
-        sink.send(id, FlowEvent::Fault(RunError::Interrupted));
-        sink.send(id, FlowEvent::State(RunState::Faulted));
-        sink.send(id, FlowEvent::Finished);
+    let ran = crate::effects::guard(|| {
+        let mut driving = Driving::new(driver, cx, thread::current());
+        loop {
+            match driving.step() {
+                Step::Again => {}
+                Step::Wait(wait) => thread::park_timeout(wait),
+                Step::Done { interrupted } => return driving.finish(interrupted),
+            }
+        }
+    });
+    if ran.is_err() {
+        interrupted(&shared, &sink, id);
     }
 }
 
-fn drive_inner(mut driver: RunDriver, mut cx: Context) {
-    let me = thread::current();
-    let mut trace_cursor = orange_runtime::TraceCursor::default();
-    let mut last_state = None;
-    let mut guest_work: Vec<(EffectLease, GuestCancellation)> = Vec::new();
-    let mut errors = 0u8;
-    let mut closing_since: Option<Instant> = None;
-    // The count of shared writes this flow's run has been given.
-    let mut space_seen = cx.space.version.load(Ordering::Acquire);
-    // A workspace event this flow's run could not admit yet.
-    let mut held_delivery: Option<WorkspaceDelivery> = None;
-    // The value of each variable as last reported to the observer.
-    let mut reported: BTreeMap<VariableId, Option<Value>> = BTreeMap::new();
-    // The persistent variables as last stored. `None` until the first comparison, so
-    // the values a flow starts with are stored once.
-    let mut stored: Option<Vec<Option<Value>>> = None;
-    // Whether this flow wrote a shared variable since the shared ones were stored.
-    let mut shared_dirty = false;
-    // The value of each output port as last reported to the observer.
-    let mut ports: PortValues = PortValues::new();
-    start_sources(&mut cx, &me, driver.run().id());
-    let interrupted = loop {
+/// A flow driven by whoever owns the host, a step at a time: in a browser there are
+/// no threads, so the page steps every flow between frames.
+pub(crate) struct Inline {
+    driving: Option<Driving>,
+    shared: Arc<Shared>,
+    sink: Sink,
+    id: FlowId,
+}
+
+impl Inline {
+    pub(crate) fn new(driver: RunDriver, cx: Context) -> Self {
+        let (shared, sink, id) = (Arc::clone(&cx.shared), cx.sink.clone(), cx.id);
+        Self {
+            driving: Some(Driving::new(driver, cx, thread::current())),
+            shared,
+            sink,
+            id,
+        }
+    }
+
+    /// Whether the flow has ended.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.driving.is_none()
+    }
+
+    /// Takes one step; `None` once the flow has ended.
+    pub(crate) fn step(&mut self) -> Option<Step> {
+        let driving = self.driving.as_mut()?;
+        retry_late();
+        match crate::effects::guard(|| driving.step()) {
+            Ok(Step::Done { interrupted }) => {
+                if let Some(driving) = self.driving.take()
+                    && crate::effects::guard(|| driving.finish(interrupted)).is_err()
+                {
+                    interrupted_end(self);
+                }
+                Some(Step::Done { interrupted })
+            }
+            Ok(step) => Some(step),
+            Err(_) => {
+                self.driving = None;
+                interrupted_end(self);
+                Some(Step::Done { interrupted: true })
+            }
+        }
+    }
+
+    /// Steps until nothing is ready now, so what the host asked of the flow is done.
+    pub(crate) fn settle(&mut self) {
+        for _ in 0..SETTLE_STEPS {
+            if self.step() != Some(Step::Again) {
+                return;
+            }
+        }
+    }
+
+    /// Ends the flow: it was asked to close, and nothing waits for it to finish
+    /// stopping, because nothing else can run while it does.
+    pub(crate) fn close(&mut self) {
+        for _ in 0..SETTLE_STEPS {
+            match self.step() {
+                Some(Step::Again) => {}
+                None | Some(Step::Done { .. }) => return,
+                Some(Step::Wait(_)) => break,
+            }
+        }
+        if let Some(driving) = self.driving.take()
+            && crate::effects::guard(|| driving.finish(false)).is_err()
+        {
+            interrupted_end(self);
+        }
+    }
+}
+
+fn interrupted_end(inline: &Inline) {
+    interrupted(&inline.shared, &inline.sink, inline.id);
+}
+
+/// Most steps an inline flow takes to settle, so a graph that never rests cannot
+/// hold the page.
+const SETTLE_STEPS: usize = 256;
+
+std::thread_local! {
+    /// Effect results that found their flow's mailbox full while every flow is driven
+    /// on this thread, which therefore cannot wait for room: they are sent again
+    /// before each step.
+    static LATE: std::cell::RefCell<Vec<(RunInbox, HostInput)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn retry_late() {
+    let late = LATE.with_borrow_mut(std::mem::take);
+    for (inbox, input) in late {
+        if let Err(InboxError::Full(input)) = inbox.send(input) {
+            LATE.with_borrow_mut(|late| late.push((inbox, input)));
+        }
+    }
+}
+
+/// One flow's run and everything its driver remembers between steps.
+pub(crate) struct Driving {
+    driver: RunDriver,
+    cx: Context,
+    me: Thread,
+    trace_cursor: orange_runtime::TraceCursor,
+    last_state: Option<RunState>,
+    guest_work: Vec<(EffectLease, GuestCancellation)>,
+    errors: u8,
+    closing_since: Option<Instant>,
+    /// The count of shared writes this flow's run has been given.
+    space_seen: u64,
+    /// A workspace event this flow's run could not admit yet.
+    held_delivery: Option<WorkspaceDelivery>,
+    /// The value of each variable as last reported to the observer.
+    reported: BTreeMap<VariableId, Option<Value>>,
+    /// The persistent variables as last stored. `None` until the first comparison, so
+    /// the values a flow starts with are stored once.
+    stored: Option<Vec<Option<Value>>>,
+    /// Whether this flow wrote a shared variable since the shared ones were stored.
+    shared_dirty: bool,
+    /// The value of each output port as last reported to the observer.
+    ports: PortValues,
+}
+
+impl Driving {
+    fn new(driver: RunDriver, mut cx: Context, me: Thread) -> Self {
+        start_sources(&mut cx, &me, driver.run().id());
+        Self {
+            space_seen: cx.space.version.load(Ordering::Acquire),
+            driver,
+            cx,
+            me,
+            trace_cursor: orange_runtime::TraceCursor::default(),
+            last_state: None,
+            guest_work: Vec::new(),
+            errors: 0,
+            closing_since: None,
+            held_delivery: None,
+            reported: BTreeMap::new(),
+            stored: None,
+            shared_dirty: false,
+            ports: PortValues::new(),
+        }
+    }
+
+    /// One turn of the run, with everything the host does around it.
+    #[allow(clippy::too_many_lines, reason = "one turn, in the order it happens")]
+    fn step(&mut self) -> Step {
+        let Self {
+            driver,
+            cx,
+            me,
+            trace_cursor,
+            last_state,
+            guest_work,
+            errors,
+            closing_since,
+            space_seen,
+            held_delivery,
+            reported,
+            stored,
+            shared_dirty,
+            ports,
+        } = self;
+        let me = &*me;
         if closing_since.is_none() && cx.shared.closing.load(Ordering::Relaxed) {
-            closing_since = Some(Instant::now());
+            *closing_since = Some(Instant::now());
             let _ = driver.run_mut().request_stop(StopMode::Immediate);
         }
         let pending = cx
@@ -619,21 +887,21 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
                 }
                 _ => false,
             };
-            let outcome = replace(&mut driver, &mut cx, swap);
+            let outcome = replace(driver, cx, swap);
             if let Ok(swapped) = &outcome {
                 // Work issued by the old run has nowhere to return to.
                 for (_, cancellation) in guest_work.drain(..) {
                     cancellation.cancel();
                 }
-                trace_cursor = orange_runtime::TraceCursor::default();
-                last_state = None;
+                *trace_cursor = orange_runtime::TraceCursor::default();
+                *last_state = None;
                 reported.clear();
                 ports.clear();
                 // The new plan may retain different variables with the same values.
                 if !same_checkpoint {
-                    stored = None;
+                    *stored = None;
                 }
-                start_sources(&mut cx, &me, driver.run().id());
+                start_sources(cx, me, driver.run().id());
                 cx.sink.send(
                     cx.id,
                     FlowEvent::Updated {
@@ -646,11 +914,11 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
         }
         // Take shared values other flows have written since this one last looked.
         let version = cx.space.version.load(Ordering::Acquire);
-        if version != space_seen && uses_space(&cx.plan) {
+        if version != *space_seen && uses_space(&cx.plan) {
             if let Some(snapshot) = cx.space.snapshot() {
                 let _ = driver.run_mut().publish_workspace(&snapshot);
             }
-            space_seen = version;
+            *space_seen = version;
         }
         // Read before the turn, so input sent after observation began is observed.
         let observed = cx.shared.observed.load(Ordering::Relaxed);
@@ -673,7 +941,7 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
             let Some(bus) = bus.as_mut() else {
                 return driver.turn(now, cx.turn_inputs, cx.turn_budget, &mut refused);
             };
-            ingest_deliveries(driver.run_mut(), bus, &mut held_delivery);
+            ingest_deliveries(driver.run_mut(), bus, held_delivery);
             let before = bus.stats().enqueued;
             let turn = driver.turn_with_workspace_bus(
                 now,
@@ -686,7 +954,7 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
             turn
         }) {
             Ok(turn) => turn,
-            Err(_) => break true,
+            Err(_) => return Step::Done { interrupted: true },
         };
         if dispatched {
             cx.space.wake_others(cx.id);
@@ -711,7 +979,7 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
                     let committed = receipt.commit().is_ok();
                     let _ = driver.run_mut().complete_shared(receipt);
                     if committed {
-                        shared_dirty = true;
+                        *shared_dirty = true;
                         let _ = cx.space.version.fetch_add(1, Ordering::AcqRel);
                         drop(workspace);
                         cx.space.wake_others(cx.id);
@@ -729,7 +997,7 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
                 &arguments.values,
                 driver.run().id(),
                 &cx.inbox,
-                &me,
+                me,
                 (&cx.sink, cx.id),
             ) {
                 cx.sink.send(
@@ -928,7 +1196,7 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
         // New trace entries since the last turn. The run keeps a bounded window, so a
         // burst larger than the window is reported as lost rather than replayed.
         let run = driver.run();
-        let (lost, events) = run.trace_since(&mut trace_cursor);
+        let (lost, events) = run.trace_since(trace_cursor);
         if lost != 0 {
             cx.sink.send(cx.id, FlowEvent::TraceLost(lost));
         }
@@ -991,13 +1259,13 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
                 }
             }
         }
-        if shared_dirty {
-            shared_dirty = cx.space.store().is_err();
+        if *shared_dirty {
+            *shared_dirty = cx.space.store().is_err();
         }
 
         let state = run.state();
-        if last_state != Some(state) {
-            last_state = Some(state);
+        if *last_state != Some(state) {
+            *last_state = Some(state);
             *cx.shared
                 .state
                 .lock()
@@ -1005,22 +1273,22 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
             cx.sink.send(cx.id, FlowEvent::State(state));
         }
         if terminal(state) || closing_since.is_some_and(|since| since.elapsed() > CLOSE_GRACE) {
-            break false;
+            return Step::Done { interrupted: false };
         }
         match turn {
             Err(error) => {
                 cx.sink.send(cx.id, FlowEvent::Fault(error));
-                errors += 1;
-                if errors == 3 {
-                    break false;
+                *errors += 1;
+                if *errors == 3 {
+                    return Step::Done { interrupted: false };
                 }
                 let _ = driver.run_mut().request_stop(StopMode::Immediate);
             }
             Ok(turn) => {
-                errors = 0;
+                *errors = 0;
                 // Stream completions and host writes can make work ready after the pump.
                 if turn.progress.ready || turn.inbox_pending || issued || scheduled {
-                    continue;
+                    return Step::Again;
                 }
                 let wait = turn_wait(
                     turn_started,
@@ -1032,43 +1300,54 @@ fn drive_inner(mut driver: RunDriver, mut cx: Context) {
                     !guest_work.is_empty() || closing_since.is_some() || observations_pending,
                 );
                 if !wait.is_zero() {
-                    thread::park_timeout(wait);
+                    return Step::Wait(wait);
                 }
             }
         }
-    };
-    if interrupted {
-        cx.shared.closing.store(true, Ordering::Release);
+        Step::Again
     }
-    cx.armed.stop();
-    for (_, cancellation) in &guest_work {
-        cancellation.cancel();
-    }
-    // A replacement that arrives now is refused by dropping its reply channel.
-    finish_requests(&cx.shared);
-    let mut run = driver.into_run();
-    if interrupted {
-        let _ = run.request_stop(StopMode::Immediate);
-        if run.state() == RunState::Cancelling {
-            // The failed generation must not execute more kernel code.
-            let _ = run.request_stop(StopMode::Immediate);
+
+    /// Releases the run once [`step`](Self::step) is done with it.
+    fn finish(self, interrupted: bool) {
+        let Self {
+            driver,
+            mut cx,
+            guest_work,
+            ..
+        } = self;
+        if interrupted {
+            cx.shared.closing.store(true, Ordering::Release);
         }
+        cx.armed.stop();
+        for (_, cancellation) in &guest_work {
+            cancellation.cancel();
+        }
+        // A replacement that arrives now is refused by dropping its reply channel.
+        finish_requests(&cx.shared);
+        let mut run = driver.into_run();
+        if interrupted {
+            let _ = run.request_stop(StopMode::Immediate);
+            if run.state() == RunState::Cancelling {
+                // The failed generation must not execute more kernel code.
+                let _ = run.request_stop(StopMode::Immediate);
+            }
+        }
+        let _ = run.dispose();
+        let state = if interrupted {
+            RunState::Faulted
+        } else {
+            run.state()
+        };
+        *cx.shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = state;
+        if interrupted {
+            cx.sink.send(cx.id, FlowEvent::Fault(RunError::Interrupted));
+            cx.sink.send(cx.id, FlowEvent::State(state));
+        }
+        cx.sink.send(cx.id, FlowEvent::Finished);
     }
-    let _ = run.dispose();
-    let state = if interrupted {
-        RunState::Faulted
-    } else {
-        run.state()
-    };
-    *cx.shared
-        .state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = state;
-    if interrupted {
-        cx.sink.send(cx.id, FlowEvent::Fault(RunError::Interrupted));
-        cx.sink.send(cx.id, FlowEvent::State(state));
-    }
-    cx.sink.send(cx.id, FlowEvent::Finished);
 }
 
 fn finish_requests(shared: &Shared) {

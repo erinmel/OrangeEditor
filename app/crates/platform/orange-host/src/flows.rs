@@ -42,6 +42,9 @@ use std::sync::atomic::AtomicU8;
 const STAGED: u8 = 0;
 const ACTIVE: u8 = 1;
 const CLOSED: u8 = 2;
+/// Longest one [`Host::pump`] keeps stepping flows that always have work ready, so the
+/// frame that calls it still draws.
+const PUMP_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
 
 pub(crate) struct ActiveFeed {
     active: Arc<AtomicU8>,
@@ -343,11 +346,7 @@ impl Host {
         let mut keep = self.keep(&prepared.document, &prepared.registry);
         if keep.is_some()
             && self.flows.values().any(|flow| {
-                flow.info.graph == prepared.document.graph_id()
-                    && flow
-                        .thread
-                        .as_ref()
-                        .is_some_and(|thread| !thread.is_finished())
+                flow.info.graph == prepared.document.graph_id() && flow.worker.running()
             })
         {
             return Err(HostError::State(
@@ -431,25 +430,17 @@ impl Host {
             armed: armed::Armed::new(prepared.armables, gate.clone()),
             gate: gate.clone(),
         };
-        let (launch, ready) = channel();
-        let thread = thread::Builder::new()
-            .name(format!("orange-flow-{id}"))
-            .spawn(move || {
-                if ready.recv().is_ok() {
-                    flow::drive(driver, context);
-                }
-            })
-            .map_err(|error| HostError::Start(error.to_string()))?;
-        let feeds = Self::stage_feeds(
-            &self.sink,
-            id,
-            &shared,
-            &inbox,
-            thread.thread(),
-            prepared.feeds,
-            &gate,
-        )
-        .and_then(|feeds| {
+        let mut feeds = Vec::new();
+        let (worker, thread) = flow::Worker::start(driver, context, |thread| {
+            feeds = Self::stage_feeds(
+                &self.sink,
+                id,
+                &shared,
+                &inbox,
+                thread,
+                prepared.feeds,
+                &gate,
+            )?;
             for feed in &feeds {
                 feed.activate();
             }
@@ -458,25 +449,14 @@ impl Host {
                     session.start();
                 }
             })
-            .map_err(|fault| HostError::Start(fault.message.to_string()))?;
-            Ok(feeds)
-        });
-        let feeds = match feeds {
-            Ok(feeds) => feeds,
-            Err(error) => {
-                // The actor has not pumped On Start or any queued input.
-                drop(launch);
-                let _ = thread.join();
-                return Err(error);
-            }
-        };
-        launch.send(()).map_err(|_| HostError::FlowEnded)?;
+            .map_err(|fault| HostError::Start(fault.message.to_string()))
+        })?;
         let _ = self
             .space
             .flows
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, thread.thread().clone());
+            .insert(id, thread);
         let flow = Flow {
             info,
             packages: prepared.packages,
@@ -487,7 +467,7 @@ impl Host {
             sources,
             shared,
             feeds,
-            thread: Some(thread),
+            worker,
             opened: prepared.opened,
             semantic: prepared.semantic,
         };
@@ -523,12 +503,7 @@ impl Host {
             self.options.state_dir.is_some() && !state::kept(&document, VarScope::Run).is_empty();
         if next_keeps_state
             && self.flows.iter().any(|(id, other)| {
-                *id != flow
-                    && other.info.graph == graph
-                    && other
-                        .thread
-                        .as_ref()
-                        .is_some_and(|thread| !thread.is_finished())
+                *id != flow && other.info.graph == graph && other.worker.running()
             })
         {
             return Err(HostError::State(
@@ -561,12 +536,29 @@ impl Host {
         current.wake();
         let waiting_since = Instant::now();
         let swapped = loop {
+            // An inline flow has taken the edit, or never will.
+            if current.inline() {
+                match answer.try_recv() {
+                    Ok(outcome) => break outcome?,
+                    Err(_) => {
+                        drop(
+                            current
+                                .shared
+                                .swap
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .take(),
+                        );
+                        return Err(HostError::FlowEnded);
+                    }
+                }
+            }
             match answer.recv_timeout(std::time::Duration::from_millis(20)) {
                 Ok(outcome) => break outcome?,
                 Err(RecvTimeoutError::Disconnected) => return Err(HostError::FlowEnded),
                 Err(RecvTimeoutError::Timeout) => {
                     // A flow that ended without taking the edit will never answer.
-                    if current.thread.as_ref().is_none_or(JoinHandle::is_finished) {
+                    if !current.worker.running() {
                         return Err(HostError::FlowEnded);
                     }
                     if waiting_since.elapsed() >= std::time::Duration::from_secs(2)
@@ -759,8 +751,7 @@ impl Host {
             false
         });
         flow.enqueue_query(query, self.options.inbox_capacity)?;
-        result
-            .recv()
+        flow.answer(&result)
             .map_err(|_| HostError::FlowEnded)?
             .map_err(|_| HostError::Run(RunError::Interrupted))
     }
@@ -787,9 +778,36 @@ impl Host {
         flow.feeds.clear();
         flow.shared.closing.store(true, Ordering::Relaxed);
         flow.wake();
-        if let Some(thread) = flow.thread.take() {
-            let _ = thread.join();
-        }
+        flow.worker.join();
         Ok(())
+    }
+
+    /// Drives the flows that have no thread of their own, when
+    /// [`effect_workers`](HostOptions::effect_workers) is `0` or in a browser: each
+    /// takes turns until it has nothing ready, within a few milliseconds in all.
+    /// Returns how soon to call again: `Some(Duration::ZERO)` when work is left over,
+    /// the time until the earliest timer otherwise, and `None` when no flow needs it.
+    /// A host whose flows have threads always returns `None`.
+    pub fn pump(&mut self) -> Option<std::time::Duration> {
+        let started = Instant::now();
+        loop {
+            let mut again = false;
+            let mut next: Option<std::time::Duration> = None;
+            for flow in self.flows.values() {
+                match flow.worker.step() {
+                    Some(flow::Step::Again) => again = true,
+                    Some(flow::Step::Wait(wait)) => {
+                        next = Some(next.map_or(wait, |next| next.min(wait)));
+                    }
+                    Some(flow::Step::Done { .. }) | None => {}
+                }
+            }
+            if !again {
+                return next;
+            }
+            if started.elapsed() >= PUMP_BUDGET {
+                return Some(std::time::Duration::ZERO);
+            }
+        }
     }
 }
