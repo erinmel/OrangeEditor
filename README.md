@@ -13,6 +13,65 @@ for the editor, node reference, example graphs, shared controls, embedding and S
 It is pre-1.0: the core, editor and base services work; see
 [the overview](docs/00-overview.md) for what is done and what is missing.
 
+## Install
+
+Download the file for your system from the newest release on the
+[Releases page](https://github.com/erinmel/OrangeEditor/releases). Releases are
+previews: expect rough edges, and keep copies of graphs you care about.
+
+### Windows 10 and 11 (x64)
+
+1. Download `orange-editor-<version>-windows-x86_64.exe`.
+2. Save it anywhere, such as a folder of your programs, and double-click it. There is
+   no installer and nothing to unzip.
+3. The program is not code-signed yet, so the first time Windows SmartScreen says it
+   protected your PC. Choose **More info**, then **Run anyway**.
+
+To remove it, delete the file.
+
+### macOS 11 or later (Apple Silicon)
+
+1. Download `orange-editor-<version>-macos-arm64.dmg` and open it.
+2. Drag **OrangeEditor** onto **Applications**.
+3. The first time, macOS says it cannot check the app, because it is not notarized yet.
+   Right-click OrangeEditor in Applications and choose **Open**, or allow it in
+   **System Settings → Privacy & Security**.
+
+To remove it, move OrangeEditor from Applications to the Trash.
+
+### Linux (x64)
+
+On Ubuntu 22.04 or later and Debian 12 or later, install the `.deb`:
+
+```sh
+sudo apt install ./orange-editor-<version>-linux-amd64.deb
+```
+
+Then start **OrangeEditor** from the applications menu, or run `orange-editor`. Remove it
+with `sudo apt remove orange-editor`.
+
+On other distributions, such as Fedora or Arch, unpack
+`orange-editor-<version>-linux-x86_64.tar.gz` and run `orange-editor` from the folder.
+It needs glibc 2.35 or later and the ALSA library (`alsa-lib`). To remove it, delete the
+folder.
+
+### Opening a graph
+
+Open graphs from the toolbar, or name one when starting the program from a terminal:
+`orange-editor graph.json` (on Windows, the full name of the `.exe`). The
+[example graphs](app/crates/apps/orange-cli/graphs) are a good start.
+
+### Checking the download
+
+Each release lists the SHA-256 of every file in `SHA256SUMS`, and GitHub records how it
+was built. With the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify <downloaded file> --repo erinmel/OrangeEditor
+```
+
+To build from source instead, see [Run it](#run-it).
+
 ## Starter workflows
 
 Use the **Nodes** tab to search for a node and **Properties** to choose its
