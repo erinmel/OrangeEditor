@@ -50,8 +50,8 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg", "p
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 rfd.workspace = true
 eframe.workspace = true
-orange-testkit = { path = "../../dev/orange-testkit", version = "=0.2.0-preview", features = ["ui"] }
+orange-testkit = { path = "../../dev/orange-testkit", version = "=0.2.1-preview", features = ["ui"] }
 # The gallery's live analyser runs on the audio package's FFT.
-orange-audio = { path = "../../services/orange-audio", version = "=0.2.0-preview" }
+orange-audio = { path = "../../services/orange-audio", version = "=0.2.1-preview" }
 # Native cameras and video decoding for the media demos.
-orange-media = { path = "../../services/orange-media", version = "=0.2.0-preview" }
+orange-media = { path = "../../services/orange-media", version = "=0.2.1-preview" }

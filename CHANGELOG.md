@@ -7,7 +7,10 @@ Notable changes to OrangeEditor, newest first. Versions follow
 a patch version does not. Graph and package formats are versioned on their own
 ([12](docs/12-graph-data-structures.md), [04](docs/04-expansion-plugins.md)).
 
-## Unreleased
+## 0.2.1-preview (2026-12-02)
+
+Windows fixes from trying 0.2.0-preview, and license notices for every download. The
+embedding API only gains the `Editor::licenses` field; nothing is removed or changed.
 
 - Windows: opening OrangeEditor no longer opens a console window as well. Problems
   that stop it from starting appear in a dialog.
