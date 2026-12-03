@@ -28,10 +28,21 @@ node tools/check-cargo-metadata.mjs          # core stays free of UI, engine and
 node --test tools/*.test.mjs                 # repository scripts
 node tools/check-automation.mjs --offline    # acceptance suite; --network adds the socket checks
 node tools/public-api.mjs                    # embedding API matches app/api; --bless records it
+node tools/licenses.mjs --check              # built-in license notices match Cargo.lock
 ```
 
+After any change to `Cargo.lock`, run `node tools/licenses.mjs` and commit
+`app/crates/apps/orange-desktop/licenses/licenses.json`. It needs the pinned
+`cargo-about` (`cargo install --locked cargo-about --version 0.9.3 --features cli`).
+The file holds OrangeEditor's own license and the license text of every third-party
+crate compiled into the desktop program on its release platforms (`about.toml`),
+grouped by identical text. The program builds it in and shows it in Settings →
+Licenses, so every download, including the bare Windows `.exe`, carries the notices
+those licenses ask a binary to include.
+
 CI (`.github/workflows/checks.yml`) runs, in order: formatting, Clippy and rustdoc;
-repository and workflow rules; `cargo-deny` for advisories, licenses and sources; the
+repository and workflow rules; `cargo-deny` for advisories, licenses and sources, and
+`cargo-about` for current built-in license notices; the
 workspace tests (with `cargo nextest` and the `ci` profile in `.config/nextest.toml`,
 plus doctests) on Linux x64, Windows x64 and macOS ARM64 for pull requests, adding Linux
 ARM64 and Windows ARM64 on pushes, the weekly run and release validation; optimized

@@ -776,6 +776,26 @@ settings-extensions = Extensiones
 native-plugins = Complementos nativos
 manage-native-plugins = Gestionar complementos con acceso total
 native-plugins-hint = Las bibliotecas de complementos nativos se ejecutan con todos tus permisos. Elige cuáles pueden cargarse.
+settings-licenses = Licencias
+licenses-section-words = licencias licencia legal derechos de autor copyright código abierto avisos terceros atribución acerca de
+licenses-intro = { $product } se publica bajo { $expression }. Puedes usarlo bajo cualquiera de las dos licencias.
+licenses-third-party = Software de terceros
+licenses-third-party-help =
+    { $count ->
+        [one] { $product } incluye un paquete de código abierto. Su licencia pide que este aviso acompañe al programa.
+       *[other] { $product } incluye { $count } paquetes de código abierto. Sus licencias piden que estos avisos acompañen al programa.
+    }
+licenses-packages-more =
+    { $count ->
+        [one] { $names } y uno más
+       *[other] { $names } y { $count } más
+    }
+licenses-source = Código fuente
+licenses-package-count =
+    { $count ->
+        [one] { $count } paquete
+       *[other] { $count } paquetes
+    }
 package-no-permissions = Este paquete no solicita permisos adicionales.
 package-imported = Se instaló { $name }.
 package-import-failed = La instalación del paquete informó de un error. { $error }

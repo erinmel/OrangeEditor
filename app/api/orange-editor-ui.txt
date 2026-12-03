@@ -352,6 +352,7 @@ impl core::marker::StructuralPartialEq for orange_editor_ui::NoteLevel
 pub struct orange_editor_ui::Editor
 pub orange_editor_ui::Editor::docs_url: core::option::Option<alloc::string::String>
 pub orange_editor_ui::Editor::file_dialogs: bool
+pub orange_editor_ui::Editor::licenses: core::option::Option<orange_editor_ui::Licenses>
 pub orange_editor_ui::Editor::native_plugins: bool
 pub orange_editor_ui::Editor::panels: orange_editor_ui::Panels
 pub orange_editor_ui::Editor::window_toolbar: bool
@@ -476,6 +477,53 @@ impl core::default::Default for orange_editor_ui::Editor
 pub fn orange_editor_ui::Editor::default() -> orange_editor_ui::Editor
 impl core::fmt::Debug for orange_editor_ui::Editor
 pub fn orange_editor_ui::Editor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct orange_editor_ui::LicenseText
+pub orange_editor_ui::LicenseText::id: alloc::string::String
+pub orange_editor_ui::LicenseText::name: alloc::string::String
+pub orange_editor_ui::LicenseText::packages: alloc::vec::Vec<orange_editor_ui::LicensedPackage>
+pub orange_editor_ui::LicenseText::text: alloc::string::String
+impl core::clone::Clone for orange_editor_ui::LicenseText
+pub fn orange_editor_ui::LicenseText::clone(&self) -> orange_editor_ui::LicenseText
+impl core::cmp::Eq for orange_editor_ui::LicenseText
+impl core::cmp::PartialEq for orange_editor_ui::LicenseText
+pub fn orange_editor_ui::LicenseText::eq(&self, &orange_editor_ui::LicenseText) -> bool
+impl core::default::Default for orange_editor_ui::LicenseText
+pub fn orange_editor_ui::LicenseText::default() -> orange_editor_ui::LicenseText
+impl core::fmt::Debug for orange_editor_ui::LicenseText
+pub fn orange_editor_ui::LicenseText::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::LicenseText
+pub struct orange_editor_ui::LicensedPackage
+pub orange_editor_ui::LicensedPackage::authors: alloc::string::String
+pub orange_editor_ui::LicensedPackage::name: alloc::string::String
+pub orange_editor_ui::LicensedPackage::source: alloc::string::String
+pub orange_editor_ui::LicensedPackage::version: alloc::string::String
+impl core::clone::Clone for orange_editor_ui::LicensedPackage
+pub fn orange_editor_ui::LicensedPackage::clone(&self) -> orange_editor_ui::LicensedPackage
+impl core::cmp::Eq for orange_editor_ui::LicensedPackage
+impl core::cmp::PartialEq for orange_editor_ui::LicensedPackage
+pub fn orange_editor_ui::LicensedPackage::eq(&self, &orange_editor_ui::LicensedPackage) -> bool
+impl core::default::Default for orange_editor_ui::LicensedPackage
+pub fn orange_editor_ui::LicensedPackage::default() -> orange_editor_ui::LicensedPackage
+impl core::fmt::Debug for orange_editor_ui::LicensedPackage
+pub fn orange_editor_ui::LicensedPackage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::LicensedPackage
+pub struct orange_editor_ui::Licenses
+pub orange_editor_ui::Licenses::expression: alloc::string::String
+pub orange_editor_ui::Licenses::own: alloc::vec::Vec<orange_editor_ui::LicenseText>
+pub orange_editor_ui::Licenses::product: alloc::string::String
+pub orange_editor_ui::Licenses::third_party: alloc::vec::Vec<orange_editor_ui::LicenseText>
+impl orange_editor_ui::Licenses
+pub fn orange_editor_ui::Licenses::package_count(&self) -> usize
+impl core::clone::Clone for orange_editor_ui::Licenses
+pub fn orange_editor_ui::Licenses::clone(&self) -> orange_editor_ui::Licenses
+impl core::cmp::Eq for orange_editor_ui::Licenses
+impl core::cmp::PartialEq for orange_editor_ui::Licenses
+pub fn orange_editor_ui::Licenses::eq(&self, &orange_editor_ui::Licenses) -> bool
+impl core::default::Default for orange_editor_ui::Licenses
+pub fn orange_editor_ui::Licenses::default() -> orange_editor_ui::Licenses
+impl core::fmt::Debug for orange_editor_ui::Licenses
+pub fn orange_editor_ui::Licenses::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for orange_editor_ui::Licenses
 pub struct orange_editor_ui::MenuEntry
 pub orange_editor_ui::MenuEntry::command: orange_editor_ui::Command
 pub orange_editor_ui::MenuEntry::enabled: bool

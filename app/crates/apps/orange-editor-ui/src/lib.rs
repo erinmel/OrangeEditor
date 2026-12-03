@@ -46,6 +46,8 @@ pub mod icons;
 #[cfg(test)]
 mod interaction_regressions;
 mod keymap;
+mod licenses;
+pub use licenses::{LicenseText, LicensedPackage, Licenses};
 mod menu;
 mod node_ergonomics;
 mod organise;
@@ -564,6 +566,9 @@ pub struct Editor {
     pub file_dialogs: bool,
     /// Whether the host enables the native plugins page in Settings.
     pub native_plugins: bool,
+    /// The application's own license and those of the software built into it, shown
+    /// in Settings → Licenses. `None`, the default, hides that page.
+    pub licenses: Option<Licenses>,
     /// Draw native window commands and a drag region in the toolbar. Opt in only
     /// when the embedding window disables its own decorations.
     pub window_toolbar: bool,

@@ -1,0 +1,33 @@
+# cargo-about configuration for the third-party notices built into the desktop
+# application (app/crates/apps/orange-desktop/licenses/third-party.json).
+# Regenerate with `node tools/licenses.mjs`; CI fails when the file is stale.
+# Keep `accepted` in step with [licenses] allow in deny.toml.
+
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Every platform the desktop application is released for: one file covers them all.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
+
+# Development and build-only crates are not shipped in the program.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Workspace crates are OrangeEditor itself, covered by its own license.
+private = { ignore = true }

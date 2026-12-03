@@ -136,6 +136,7 @@ jobs:
     timeout-minutes: 20
     env:
       CARGO_DENY_VERSION: 0.20.2
+      CARGO_ABOUT_VERSION: 0.9.3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,6 +162,29 @@ jobs:
         run: cargo deny --locked check advisories bans licenses sources
       - name: Check the guest SDK workspace under the same policy
         run: cargo deny --locked --manifest-path sdk/Cargo.toml --config deny.toml check advisories bans licenses sources
+      # The desktop program builds in the license notices of every crate it compiles
+      # (Settings → Licenses); they must match Cargo.lock.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.18.0
+          package-manager-cache: false
+      - name: Restore pinned cargo-about installation
+        id: about_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cargo-about
+          key: cargo-about-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ env.CARGO_ABOUT_VERSION }}
+      - name: Install pinned cargo-about on cache miss
+        if: steps.about_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo install --locked --root "$RUNNER_TEMP/cargo-about" cargo-about --version "$CARGO_ABOUT_VERSION" --features cli
+      - name: Add pinned cargo-about to PATH
+        shell: bash
+        run: |
+          echo "$RUNNER_TEMP/cargo-about/bin" >> "$GITHUB_PATH"
+          test "$("$RUNNER_TEMP/cargo-about/bin/cargo-about" --version)" = "cargo-about $CARGO_ABOUT_VERSION"
+      - name: Check the built-in license notices are current
+        run: node tools/licenses.mjs --check
 
   test:
     name: 2 · test / ${{ matrix.label }}

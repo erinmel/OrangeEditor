@@ -88,6 +88,15 @@ Enter to accept and bare Escape to cancel. Manage packages and graph bundles in
 Settings → Extensions → Packages. Native library approvals are on the Native
 plugins page.
 
+Settings → Licenses appears when the host sets `Editor::licenses`. It states the
+application's own license, then one row per third-party license (MIT, Apache-2.0, ...)
+with the number of packages under it. Inside, each distinct text of that license (crates
+often carry their own copy with their own copyright line) is named by its first
+packages. Opened, it shows every package it covers (version, authors, source link) and
+the full text. License texts are shown word for word and never
+translated; only the page's own words follow the interface language. The settings
+search finds the page by words such as license, copyright and open source.
+
 ## Finding nodes and connecting distant sections
 
 In Nodes, Conversions expands into groups by source type. The catalogue generally

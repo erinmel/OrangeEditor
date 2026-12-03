@@ -13,6 +13,10 @@ a patch version does not. Graph and package formats are versioned on their own
   that stop it from starting appear in a dialog.
 - Windows: the download is the bare `orange-editor-…-windows-x86_64.exe` instead of a
   zip.
+- Settings → Licenses shows OrangeEditor's license and the license notices of every
+  open-source package built into the program, on all platforms. Embedding hosts can
+  show their own through the new `Editor::licenses` field (`Licenses`, `LicenseText`,
+  `LicensedPackage`); leaving it `None` hides the page.
 
 ## 0.2.0-preview (2026-12-02)
 

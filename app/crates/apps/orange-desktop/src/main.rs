@@ -13,6 +13,7 @@ mod automation;
 #[cfg(test)]
 mod gallery;
 mod keyboard;
+mod licenses;
 mod logbook;
 mod native;
 mod picture;
@@ -655,6 +656,7 @@ fn start(
     editor.file_dialogs = true;
     editor.native_plugins = screenshot.is_none();
     editor.docs_url = Some(DOCS_URL.to_owned());
+    editor.licenses = licenses::built_in();
     let mut bare = None;
     let title = window_title(path.as_deref()).into_owned();
     if let Some(path) = path {

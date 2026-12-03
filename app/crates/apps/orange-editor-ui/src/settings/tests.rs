@@ -599,3 +599,55 @@ fn settings_search_opens_the_preview_preference_and_preserves_title_contrast() {
     assert_eq!(editor.settings_tab, Section::NodeSearch);
     assert!(seen_title && seen_names && seen_preview);
 }
+
+#[test]
+fn the_licenses_page_appears_only_when_the_host_gives_licenses() {
+    let (mut host, _) = Host::new(orange_host::HostOptions::default()).unwrap();
+    let mut editor = Editor::new();
+    editor.settings_open = true;
+    editor.settings_search = t("settings-licenses").to_owned();
+    let ctx = egui::Context::default();
+    theme::apply(&ctx);
+    let shown = |editor: &mut Editor, host: &mut Host, wanted: &str| {
+        let mut seen = false;
+        for _ in 0..3 {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                editor.settings_window(ui.ctx(), host).unwrap();
+            });
+            seen |= output.shapes.iter().any(|shape| {
+                matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text().contains(wanted))
+            });
+            output.drop_without_applying_deltas();
+        }
+        seen
+    };
+
+    // Without licenses from the host the search finds no page.
+    assert!(shown(&mut editor, &mut host, t("settings-empty")));
+    assert_ne!(editor.settings_tab, Section::Licenses);
+
+    editor.licenses = Some(Licenses {
+        product: "Example".into(),
+        expression: "MIT".into(),
+        own: vec![LicenseText {
+            id: "MIT".into(),
+            name: "MIT License".into(),
+            text: "Permission is hereby granted".into(),
+            packages: Vec::new(),
+        }],
+        third_party: vec![LicenseText {
+            id: "ISC".into(),
+            name: "ISC License".into(),
+            text: "Permission to use".into(),
+            packages: vec![LicensedPackage {
+                name: "tiny-crate".into(),
+                version: "1.0.0".into(),
+                authors: "A. Author".into(),
+                source: "https://example.com/tiny-crate".into(),
+            }],
+        }],
+    });
+    assert!(shown(&mut editor, &mut host, "ISC License"));
+    assert_eq!(editor.settings_tab, Section::Licenses);
+}
