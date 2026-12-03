@@ -3408,7 +3408,7 @@ dependencies = [
 
 [[package]]
 name = "orange-audio"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "claxon",
  "cpal",
@@ -3427,7 +3427,7 @@ dependencies = [
 
 [[package]]
 name = "orange-bundled"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "jiff",
  "orange-compiler",
@@ -3443,7 +3443,7 @@ dependencies = [
 
 [[package]]
 name = "orange-cli"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-audio",
  "orange-files",
@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "orange-compiler"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-kernel",
  "orange-model",
@@ -3466,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "orange-desktop"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -3492,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "orange-docs-web"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "eframe",
  "js-sys",
@@ -3506,7 +3506,7 @@ dependencies = [
 
 [[package]]
 name = "orange-editor-ui"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "egui 0.37.0",
  "orange-audio",
@@ -3520,7 +3520,7 @@ dependencies = [
 
 [[package]]
 name = "orange-files"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-host",
  "orange-model",
@@ -3532,7 +3532,7 @@ dependencies = [
 
 [[package]]
 name = "orange-guest"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-bundled",
  "orange-compiler",
@@ -3549,7 +3549,7 @@ dependencies = [
 
 [[package]]
 name = "orange-host"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -3574,7 +3574,7 @@ dependencies = [
 
 [[package]]
 name = "orange-kernel"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-model",
  "thiserror 2.0.21",
@@ -3582,7 +3582,7 @@ dependencies = [
 
 [[package]]
 name = "orange-measure"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-bundled",
  "orange-compiler",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "orange-media"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "windows",
  "windows-core",
@@ -3601,7 +3601,7 @@ dependencies = [
 
 [[package]]
 name = "orange-model"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "indexmap",
  "proptest",
@@ -3614,7 +3614,7 @@ dependencies = [
 
 [[package]]
 name = "orange-native"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "libloading 0.9.0",
  "orange-host",
@@ -3627,7 +3627,7 @@ dependencies = [
 
 [[package]]
 name = "orange-net"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-host",
  "orange-model",
@@ -3645,7 +3645,7 @@ dependencies = [
 
 [[package]]
 name = "orange-packages"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-model",
  "proptest",
@@ -3657,14 +3657,14 @@ dependencies = [
 
 [[package]]
 name = "orange-plugin-example"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-sdk",
 ]
 
 [[package]]
 name = "orange-runtime"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-compiler",
  "orange-model",
@@ -3676,7 +3676,7 @@ dependencies = [
 
 [[package]]
 name = "orange-sandbox"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "rustix 1.1.6",
  "same-file",
@@ -3684,7 +3684,7 @@ dependencies = [
 
 [[package]]
 name = "orange-sdk"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "orange-kernel",
  "orange-model",
@@ -3694,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "orange-testkit"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "egui 0.37.0",
  "orange-model",
@@ -3703,7 +3703,7 @@ dependencies = [
 
 [[package]]
 name = "orange-ui-controls"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "ashpd",
  "block2 0.6.2",
@@ -3729,7 +3729,7 @@ dependencies = [
 
 [[package]]
 name = "orange-vault"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 dependencies = [
  "keyring",
  "orange-sdk",
