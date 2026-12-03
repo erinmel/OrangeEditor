@@ -68,7 +68,7 @@ export function inspectReceipt(receipt, platform, version, commit, unsigned = fa
   }
   if (!Array.isArray(receipt.files) || !receipt.files.length || new Set(receipt.files).size !== receipt.files.length) throw new Error('Release receipt must list unique package files.');
   for (const file of receipt.files) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.(zip|tar\.gz|msi|dmg|pkg|deb|rpm|AppImage)$/.test(file) || file !== path.basename(file)) throw new Error('Invalid release package filename.');
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.(exe|zip|tar\.gz|msi|dmg|pkg|deb|rpm|AppImage)$/.test(file) || file !== path.basename(file)) throw new Error('Invalid release package filename.');
   }
   return receipt.files;
 }

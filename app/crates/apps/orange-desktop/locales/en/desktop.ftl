@@ -19,6 +19,7 @@ desktop-outside-named-folder = This path is outside { $folder }. Choose a path i
 
 desktop-package-filter = OrangeEditor package
 desktop-package-error = Could not read package
+desktop-start-error = OrangeEditor could not start
 desktop-package-too-large = The archive exceeds the package size limit.
 
 desktop-bundle-filter = Shared OrangeEditor graph

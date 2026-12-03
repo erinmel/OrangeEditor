@@ -5,11 +5,15 @@
 //! file adds only what a desktop program has: a window, files named on the command
 //! line or chosen in the system's file dialogs, and the built-in service packages.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+// A Windows release build is a window program: opening it does not also open a
+// console. Debug builds keep the console for their log output.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #[cfg(test)]
 mod automation;
 #[cfg(test)]
 mod gallery;
 mod keyboard;
+mod licenses;
 mod logbook;
 mod native;
 mod picture;
@@ -652,6 +656,7 @@ fn start(
     editor.file_dialogs = true;
     editor.native_plugins = screenshot.is_none();
     editor.docs_url = Some(DOCS_URL.to_owned());
+    editor.licenses = licenses::built_in();
     let mut bare = None;
     let title = window_title(path.as_deref()).into_owned();
     if let Some(path) = path {
@@ -699,27 +704,44 @@ fn start(
     })
 }
 
+/// Reports a problem that stops the program before or while it opens its window.
+///
+/// The message always goes to the error output. A Windows release build has no
+/// console, so it also shows the message in a dialog, except in an automated run
+/// (`--screenshot`), whose caller reads the error output and must not wait on a dialog.
+fn refuse(message: &str, automated: bool) {
+    eprintln!("{message}");
+    if cfg!(all(windows, not(debug_assertions))) && !automated {
+        trouble(t("desktop-start-error"), message);
+    }
+}
+
 fn main() -> ExitCode {
     let _ = i18n::add_application_catalogs(CATALOGS);
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let automated = words.iter().any(|word| word == "--screenshot");
     let (mut graph, mut screenshot, mut canvas_only) = (None, None, false);
-    let mut words = std::env::args().skip(1);
+    let mut words = words.into_iter();
     while let Some(word) = words.next() {
         match word.as_str() {
             "--screenshot" => match words.next() {
                 Some(path) if path.ends_with(".png") => screenshot = Some(path),
                 _ => {
-                    eprintln!("--screenshot needs a file ending in .png\n{USAGE}");
+                    refuse(
+                        &format!("--screenshot needs a file ending in .png\n{USAGE}"),
+                        automated,
+                    );
                     return ExitCode::from(2);
                 }
             },
             "--canvas-only" => canvas_only = true,
             option if option.starts_with("--") => {
-                eprintln!("unknown option {option}\n{USAGE}");
+                refuse(&format!("unknown option {option}\n{USAGE}"), automated);
                 return ExitCode::from(2);
             }
             _ if graph.is_none() => graph = Some(word),
             _ => {
-                eprintln!("one graph at a time\n{USAGE}");
+                refuse(&format!("one graph at a time\n{USAGE}"), automated);
                 return ExitCode::from(2);
             }
         }
@@ -727,7 +749,7 @@ fn main() -> ExitCode {
     let desktop = match start(graph, canvas_only, screenshot) {
         Ok(desktop) => desktop,
         Err(message) => {
-            eprintln!("{message}");
+            refuse(&message, automated);
             return ExitCode::FAILURE;
         }
     };
@@ -757,7 +779,10 @@ fn main() -> ExitCode {
     match shown {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("the window could not be opened: {error}");
+            refuse(
+                &format!("the window could not be opened: {error}"),
+                automated,
+            );
             ExitCode::FAILURE
         }
     }

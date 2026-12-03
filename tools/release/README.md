@@ -10,7 +10,7 @@ Before the first release, the package needs a reviewed license declaration (the 
 
 **Rehearsals.** A manual run of the workflow rehearses by default: it builds, packages, installs and launches every platform from the chosen commit without a tag, qualification or license, and never publishes. Use one to qualify the adapters before tagging.
 
-**Packages and baselines.** Linux builds and packages on Ubuntu 22.04 (glibc 2.35), so the packages also run on Ubuntu 24.04 and later, Debian 12 and later, Fedora and Arch: a `.tar.gz` and a `.deb` that depends on libc6 2.35 and ALSA. Windows ships a `.zip`. macOS ships a `.dmg` holding an ad-hoc-signed `OrangeEditor.app` for macOS 11 or later. Each adapter checks the real package: it unpacks or installs it fresh and launches the installed program with `--screenshot`, which draws the window and closes it. Linux launches on an Xvfb display with Mesa's software renderers.
+**Packages and baselines.** Linux builds and packages on Ubuntu 22.04 (glibc 2.35), so the packages also run on Ubuntu 24.04 and later, Debian 12 and later, Fedora and Arch: a `.tar.gz` and a `.deb` that depends on libc6 2.35 and ALSA. Windows ships the bare `.exe`, with no archive. macOS ships a `.dmg` holding an ad-hoc-signed `OrangeEditor.app` for macOS 11 or later. Each adapter checks the real package: it unpacks, installs or copies it fresh and launches the installed program with `--screenshot`, which draws the window and closes it. Linux launches on an Xvfb display with Mesa's software renderers.
 
 The executable work unit also chooses release features, assets and runtime baselines. The three native adapters below implement packaging. `qualified` is an explicit maintainer declaration backed by the applicable WU-12/G5 or documented early-preview qualification evidence; it is not inferred from passing unit tests. Any later feature/target change requires renewed review.
 
@@ -37,7 +37,7 @@ Required receipt checks:
 | Windows | `x86_64-pc-windows-msvc` | `signature`, `timestamp`, `installation`, `launch` |
 | macOS | `aarch64-apple-darwin` | `signature`, `notarization`, `staple`, `installation`, `launch` |
 
-Write `receipt.json` with exactly `target`, `version`, `commit`, `checks`, `files`. The files array lists unique nonempty regular package files in the same directory; filenames must include a platform-specific name and use zip, tar.gz, msi, dmg, pkg, deb, rpm or AppImage extensions. There must be no extra output files, nested paths or symlinks. The verifier computes SHA-256 from package bytes with bounded memory and rejects a missing platform or colliding filename at collection. The workflow uploads the native executable without secrets, then packages it in a separate job; publish consumes only those verified packages from the same run without rebuilding.
+Write `receipt.json` with exactly `target`, `version`, `commit`, `checks`, `files`. The files array lists unique nonempty regular package files in the same directory; filenames must include a platform-specific name and use exe, zip, tar.gz, msi, dmg, pkg, deb, rpm or AppImage extensions. There must be no extra output files, nested paths or symlinks. The verifier computes SHA-256 from package bytes with bounded memory and rejects a missing platform or colliding filename at collection. The workflow uploads the native executable without secrets, then packages it in a separate job; publish consumes only those verified packages from the same run without rebuilding.
 
 ## Credentials and publication
 

@@ -779,6 +779,26 @@ settings-extensions = Extensions
 native-plugins = Native plugins
 manage-native-plugins = Manage full-access plugins
 native-plugins-hint = Native plugin libraries run with all of your rights. Choose which ones may load.
+settings-licenses = Licenses
+licenses-section-words = licenses licence legal copyright open source notices third-party attribution about
+licenses-intro = { $product } is released under { $expression }. You may use it under either license.
+licenses-third-party = Third-party software
+licenses-third-party-help =
+    { $count ->
+        [one] { $product } includes one open-source package. Its license asks that this notice comes with the program.
+       *[other] { $product } includes { $count } open-source packages. Their licenses ask that these notices come with the program.
+    }
+licenses-packages-more =
+    { $count ->
+        [one] { $names } and one more
+       *[other] { $names } and { $count } more
+    }
+licenses-source = Source
+licenses-package-count =
+    { $count ->
+        [one] { $count } package
+       *[other] { $count } packages
+    }
 package-no-permissions = This package requests no additional permissions.
 package-imported = Installed { $name }.
 package-import-failed = Package installation reported an error. { $error }

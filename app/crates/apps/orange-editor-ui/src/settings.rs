@@ -85,10 +85,11 @@ pub(crate) enum Section {
     Shortcuts,
     Extensions,
     Plugins,
+    Licenses,
 }
 
 impl Section {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Search,
         Self::NodeSearch,
         Self::Display,
@@ -98,6 +99,7 @@ impl Section {
         Self::Shortcuts,
         Self::Extensions,
         Self::Plugins,
+        Self::Licenses,
     ];
 
     fn title_key(self) -> &'static str {
@@ -111,6 +113,7 @@ impl Section {
             Self::Shortcuts => "shortcuts-heading",
             Self::Extensions => "packages",
             Self::Plugins => "native-plugins",
+            Self::Licenses => "settings-licenses",
         }
     }
 
@@ -197,6 +200,7 @@ impl Section {
                 "open-shared-graph",
                 "share-with-packages",
             ],
+            Self::Licenses => &["licenses-section-words", "licenses-third-party"],
         });
         i18n::message_relevance(query, &labels, &[])
     }
@@ -285,7 +289,9 @@ impl Editor {
         let query = self.settings_search.trim().to_owned();
         let prepared = orange_host::SearchQuery::new(&query);
         let ranks = Section::ALL.map(|section| {
-            if section == Section::Plugins && !self.native_plugins {
+            if (section == Section::Plugins && !self.native_plugins)
+                || (section == Section::Licenses && self.licenses.is_none())
+            {
                 return None;
             }
             let rank = section.relevance(&prepared);
@@ -336,6 +342,11 @@ impl Editor {
                     egui::ScrollArea::vertical()
                         .id_salt("native-plugins")
                         .show(&mut page, plugins);
+                }
+                Section::Licenses => {
+                    egui::ScrollArea::vertical()
+                        .id_salt("licenses")
+                        .show(&mut page, |ui| self.licenses_page(ui));
                 }
                 Section::Shortcuts => self.keybindings_ui(
                     &mut page,
@@ -504,6 +515,11 @@ impl Editor {
                         icons::PACKAGES,
                         [Section::Extensions, Section::Plugins].as_slice(),
                     ),
+                    (
+                        "settings-licenses",
+                        icons::GRAPH_INFO,
+                        [Section::Licenses].as_slice(),
+                    ),
                 ] {
                     if !pages.iter().copied().any(found) {
                         continue;
@@ -517,8 +533,9 @@ impl Editor {
                         || searching
                         || (pages.contains(&self.settings_tab)
                             && self.settings_tab != self.last_settings_tab);
-                    if title == "shortcuts-heading" {
-                        self.settings_tree_row(ui, Section::Shortcuts, glyph);
+                    // A group of one page is a single row, not a folder.
+                    if let [only] = pages {
+                        self.settings_tree_row(ui, *only, glyph);
                         continue;
                     }
                     if orange_ui_controls::navigation::sidebar_row(

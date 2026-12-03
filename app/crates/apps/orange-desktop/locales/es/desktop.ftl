@@ -18,6 +18,7 @@ desktop-outside-named-folder = Esta ruta está fuera de { $folder }. Elige una r
 
 desktop-package-filter = Paquete de OrangeEditor
 desktop-package-error = No se pudo leer el paquete
+desktop-start-error = OrangeEditor no pudo iniciarse
 desktop-package-too-large = El archivo excede el límite de tamaño del paquete.
 
 desktop-bundle-filter = Grafo compartido de OrangeEditor
