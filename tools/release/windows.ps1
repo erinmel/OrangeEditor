@@ -1,5 +1,5 @@
-# Packages the Windows x64 executable as a zip, unpacks it fresh and launches it.
-# Unsigned previews only: signing is not set up yet (tools/release/README.md).
+# Publishes the Windows x64 executable on its own, copies it somewhere fresh and
+# launches it. Unsigned previews only: signing is not set up yet (tools/release/README.md).
 param(
     [Parameter(Mandatory)][string]$BinaryPath,
     [Parameter(Mandatory)][string]$OutputDirectory,
@@ -10,22 +10,15 @@ param(
 
 Assert-UnsignedPreview 'Windows'
 $output = Initialize-Output $OutputDirectory
-$work = New-WorkDirectory 'windows'
-$name = "orange-editor-$Version-windows-x86_64"
 
-# The folder people unpack: the program and its license.
-$folder = Join-Path $work $name
-$null = New-Item -ItemType Directory -Path $folder
-Copy-Item -LiteralPath $BinaryPath -Destination (Join-Path $folder 'orange-editor.exe')
-foreach ($file in Get-LicenseFiles) { Copy-Item -LiteralPath $file.FullName -Destination $folder }
-$zip = Join-Path $output "$name.zip"
-Compress-Archive -Path $folder -DestinationPath $zip -CompressionLevel Optimal
+# The download is the program itself: one self-contained executable, no archive.
+$package = Join-Path $output "orange-editor-$Version-windows-x86_64.exe"
+Copy-Item -LiteralPath $BinaryPath -Destination $package
 
-# Installation: unpack the published zip somewhere new, as a person would.
-$installed = Join-Path (New-WorkDirectory 'windows-install') 'unpacked'
-Expand-Archive -LiteralPath $zip -DestinationPath $installed
-$program = Join-Path $installed "$name/orange-editor.exe"
-if (-not (Test-Path -LiteralPath $program)) { throw 'The zip does not hold orange-editor.exe.' }
+# Installation: copy the published file to a new folder, as a person saving the
+# download would, and launch that copy.
+$program = Join-Path (New-WorkDirectory 'windows-install') 'orange-editor.exe'
+Copy-Item -LiteralPath $package -Destination $program
 $launch = Test-Launch $program
 
 Write-Receipt $output 'x86_64-pc-windows-msvc' $Version $Commit ([ordered]@{

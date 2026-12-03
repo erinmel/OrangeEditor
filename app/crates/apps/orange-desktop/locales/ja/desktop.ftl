@@ -15,6 +15,7 @@ desktop-outside-folder = ノードのルートフォルダー内のパスを選�
 desktop-outside-named-folder = このパスは { $folder } の外にあります。ルートフォルダー内のパスを選んでください。
 desktop-package-filter = OrangeEditor パッケージ
 desktop-package-error = パッケージを読み込めませんでした
+desktop-start-error = OrangeEditor を起動できませんでした
 desktop-package-too-large = アーカイブがパッケージのサイズ上限を超えています。
 desktop-bundle-filter = 共有 OrangeEditor グラフ
 desktop-bundle-error = 共有グラフを開けませんでした

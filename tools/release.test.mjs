@@ -94,6 +94,9 @@ test('failed signing or install checks block publication', () => {
 test('package paths and duplicate or empty artifact lists are rejected', () => {
   for (const files of [[], ['../escape.zip'], ['duplicate.zip', 'duplicate.zip'], ['script.sh']]) assert.throws(() => inspectReceipt({...receipt, files}, 'windows', '1.2.3', 'abc'));
   assert.deepEqual(inspectReceipt(receipt, 'windows', '1.2.3', 'abc'), receipt.files);
+  // Windows publishes the bare executable.
+  const exe = {...receipt, files: ['orange-editor-1.2.3-windows-x86_64.exe']};
+  assert.deepEqual(inspectReceipt(exe, 'windows', '1.2.3', 'abc'), exe.files);
 });
 
 test('package collection requires all three native receipts and hashes actual package bytes', t => {
