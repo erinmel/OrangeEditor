@@ -41,19 +41,84 @@ To remove it, move OrangeEditor from Applications to the Trash.
 
 ### Linux (x64)
 
-On Ubuntu 22.04 or later and Debian 12 or later, install the `.deb`:
+OrangeEditor needs glibc 2.35 or later (check with `ldd --version`) and the ALSA sound
+library. Everything else it uses, the X11 or Wayland libraries and the graphics driver
+(Vulkan or OpenGL through Mesa or your GPU vendor), comes with any desktop installation.
+
+#### Debian, Ubuntu and their relatives
+
+Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later, Pop!_OS 22.04 or
+later, and other Debian-based systems install the `.deb`, which also installs what it
+needs:
 
 ```sh
 sudo apt install ./orange-editor-<version>-linux-amd64.deb
 ```
 
-Then start **OrangeEditor** from the applications menu, or run `orange-editor`. Remove it
-with `sudo apt remove orange-editor`.
+Start **OrangeEditor** from the applications menu, or run `orange-editor`. Remove it with
+`sudo apt remove orange-editor`.
 
-On other distributions, such as Fedora or Arch, unpack
-`orange-editor-<version>-linux-x86_64.tar.gz` and run `orange-editor` from the folder.
-It needs glibc 2.35 or later and the ALSA library (`alsa-lib`). To remove it, delete the
-folder.
+#### Arch Linux, Manjaro and EndeavourOS
+
+```sh
+sudo pacman -S --needed alsa-lib libxkbcommon-x11 vulkan-icd-loader
+```
+
+Then install the tarball as described under [Other distributions](#other-distributions).
+
+#### Fedora
+
+```sh
+sudo dnf install alsa-lib libxkbcommon-x11 vulkan-loader mesa-libEGL
+```
+
+Then install the tarball as described under [Other distributions](#other-distributions).
+
+#### openSUSE Tumbleweed and Leap 15.6
+
+```sh
+sudo zypper install libasound2 libxkbcommon-x11-0 libvulkan1 Mesa-libEGL1
+```
+
+Then install the tarball as described under [Other distributions](#other-distributions).
+
+#### Other distributions
+
+Any x64 distribution with glibc 2.35 or later and ALSA can run the tarball. It is not
+for Alpine or other musl-based systems, and Red Hat Enterprise Linux 9 and its rebuilds
+ship glibc 2.34, which is too old. Unpack it and copy the program to a folder on your
+`PATH`:
+
+```sh
+tar -xzf orange-editor-<version>-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin
+cp orange-editor-<version>-linux-x86_64/orange-editor ~/.local/bin/
+```
+
+To also list it in the applications menu:
+
+```sh
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/orange-editor.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=OrangeEditor
+Comment=Node editor for automation and reactive graphs
+Exec=orange-editor %f
+Terminal=false
+Categories=Development;
+EOF
+```
+
+Remove it with `rm ~/.local/bin/orange-editor ~/.local/share/applications/orange-editor.desktop`.
+
+#### Optional on Linux
+
+- Saving credentials (passwords and tokens for HTTP, MQTT and other connections) uses
+  the desktop keyring through the Secret Service: GNOME Keyring or KWallet, which most
+  desktops already run.
+- Capturing the audio of one application needs PipeWire, the default sound server on
+  current Ubuntu, Fedora, Debian and Arch desktops.
 
 ### Opening a graph
 
