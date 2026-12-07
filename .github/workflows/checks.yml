@@ -79,7 +79,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.18.0
           package-manager-cache: false
@@ -164,7 +164,7 @@ jobs:
         run: cargo deny --locked --manifest-path sdk/Cargo.toml --config deny.toml check advisories bans licenses sources
       # The desktop program builds in the license notices of every crate it compiles
       # (Settings → Licenses); they must match Cargo.lock.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.18.0
           package-manager-cache: false
@@ -415,7 +415,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup show active-toolchain
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.18.0
       # cpal's ALSA backend (orange-audio) links the system library.
